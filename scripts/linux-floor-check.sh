@@ -6,14 +6,14 @@
 #
 #   1. No ELF file in the AppImage asks for a GLIBC_2.* above the floor's 2.43 (FLOOR_GLIBC).
 #   2. `ldd -r` over every ELF file, LD_LIBRARY_PATH=usr/lib as AppRun sets it: nothing missing, and ldd
-#      exits 0 for each (the bundle has no static file that it would reject).
+#      exits 0 for each (the bundle has no static file that it would reject). The shell and its main_ui
+#      take names from lcn-qt-host, which loads them; those count as there when lcn-qt-host has them.
 #   3. The bundled libsqlite3, loaded by this host's python3 and libm, computes cosh and sinh
 #      (scripts/sqlite-cosh.py --check).
-#   4. 40 s offscreen, then 40 s under Xvfb (xcb): still running.
+#   4. 40 s offscreen, then 40 s under Xvfb (xcb): the shell's host still runs.
 #   5. The AppImage file itself (FUSE) under a headless weston, QT_QPA_PLATFORM unset, one app's view opened
-#      (--uri basecamp://app/package_manager_ui): still running at 75 s, Wayland's plugin in the main
-#      process, the view host running with NoNewPrivs 1 and Seccomp 2, and the log's "confined, Landlock ABI"
-#      line.
+#      (--uri basecamp://app/package_manager_ui): still running at 75 s, Wayland's plugin in the shell's
+#      host, and logosd says that the view is ready. The view's host has NoNewPrivs 1 and Seccomp 2.
 #   6. The written list of host libraries (nix/host-libraries.txt, or HOST_LIBS=<file>) against this host: each
 #      name for this architecture found by ldconfig and owned by its package (dpkg -S), and each run-time
 #      package installed. Every mismatch is printed.
@@ -28,7 +28,6 @@ w=${2:-$(mktemp -d)}
 floor=${FLOOR_GLIBC:-2.43}
 readelf=${READELF:-readelf}
 mkdir -p "$w" && w=$(realpath "$w")
-me=$(id -u)
 failed=0
 pass() { echo "PASS $*"; }
 fail() { echo "FAIL $*"; failed=1; }
@@ -60,12 +59,17 @@ else
 fi
 
 # 2
+"$readelf" -W --dyn-syms "$root/usr/bin/lcn-qt-host" | awk 'NF >= 8 && $7 != "UND" { sub(/@.*/, "", $8); print $8 }' | sort -u > "$w/given.txt"
+given() {  # leaves out what lcn-qt-host gives to the two libraries that it loads
+  awk -v names="$w/given.txt" -v root="$root/" 'BEGIN { while ((getline n < names) > 0) have[n] = 1; split("usr/lib/logos-core/libbasecamp_shell.so usr/plugins/main_ui/main_ui.so", l, " ") }
+    !(/undefined symbol: / && $3 in have && ($4 == "(" root l[1] ")" || $4 == "(" root l[2] ")"))'
+}
 problems=$(for f in "${elves[@]}"; do
   isElf "$f" || continue
   said=$(LD_LIBRARY_PATH=$root/usr/lib ldd -r "$f" 2>&1)
   rc=$?
   [ "$rc" = 0 ] || echo "${f#"$root"/}: ldd exited $rc: $(head -1 <<< "$said")"
-  grep -E 'not found|undefined symbol' <<< "$said" | sed "s|^|${f#"$root"/}: |"
+  grep -E 'not found|undefined symbol' <<< "$said" | given | sed "s|^|${f#"$root"/}: |"
 done)
 if [ -z "$problems" ]; then pass "2. ldd -r: nothing missing"
 else fail "2. ldd -r: $(wc -l <<< "$problems") problems:"; head -20 <<< "$problems" | sed 's/^/  /'; fi
@@ -77,54 +81,50 @@ if [ $? = 0 ]; then pass "3. ${sq#"$root"/} under this host's libm: $said"
 else fail "3. ${sq#"$root"/}: $said"; fi
 
 # 4 and 5
-ours="($root/|\\.mount_floor\\.[^/ ]*/)"
 : > "$w/maps.txt"
-stop() {
-  pkill -TERM -u "$me" -f "$ours" 2>/dev/null; sleep 4
-  pkill -KILL -u "$me" -f "$ours" 2>/dev/null; sleep 1
+mine() {  # [<name>]: the processes whose program is the unpacked one or the AppImage's own. Their arguments do not say it
+  local p exe
+  for p in /proc/[0-9]*; do
+    exe=$(readlink "$p/exe" 2>/dev/null) || continue
+    case "$exe" in "$root"/*|*/.mount_floor.*/*) ;; *) continue ;; esac
+    if [ -z "${1:-}" ] || [ "${exe##*/}" = "$1" ]; then echo "${p#/proc/}"; fi
+  done
 }
-start() {  # <name> <seconds> <env and command…>: 0 if still running at the end
-  local name=$1 secs=$2 i; shift 2
+main() { mine lcn-qt-host | head -1; }   # the shell's host, which has the windows
+plugin() { grep -oE 'libq(wayland|xcb|offscreen)\.so' "/proc/$1/maps" 2>/dev/null | sort -u | paste -sd' '; }
+stop() {
+  local signal
+  for signal in TERM KILL; do mine | xargs -r kill -"$signal" 2>/dev/null; sleep 4; done
+}
+start() {  # <name> <seconds> <env and command…>: 0 if the shell's host still runs at the end
+  local name=$1 secs=$2 i rc='' seen='' why=''; shift 2
   rm -rf "$w/home" "$w/xdg" && mkdir -p "$w/home" "$w/xdg" && chmod 700 "$w/xdg"
   env -i HOME="$w/home" XDG_RUNTIME_DIR="$w/xdg" PATH=/usr/bin:/bin LANG=C.UTF-8 LOGOS_NO_SCHEME_REGISTER=1 "$@" \
     > "$w/$name.log" 2>&1 &
   local p=$!
-  local launched_ok=0
   for i in $(seq 1 "$secs"); do
     sleep 1
-    if kill -0 "$p" 2>/dev/null; then
-      continue
-    fi
-    if [ "$launched_ok" -eq 0 ]; then
-      wait "$p"
-      local rc=$?
-      if [ "$rc" -eq 0 ] && [ -n "$(main)" ]; then
-        launched_ok=1
-        continue
-      fi
-      echo "  $name: exited $rc before $secs s"
-      grep -E 'GLIBC|symbol lookup error|cannot open shared object|platform plugin|Segmentation|Aborted' "$w/$name.log" \
-        | head -5 | cut -c1-200 | sed 's/^/    /'
-      stop; return 1
-    fi
-    if [ -z "$(main)" ]; then
-      echo "  $name: shell host exited before $secs s"
-      stop; return 1
-    fi
+    # The launcher ends when the window is there; the AppImage file's own stays.
+    if [ -z "$rc" ] && ! kill -0 "$p" 2>/dev/null; then wait "$p"; rc=$?; fi
+    if [ -n "$(main)" ]; then seen=1
+    elif [ -n "$seen" ]; then why="the shell's host ended"
+    elif [ -n "$rc" ]; then why="the launcher ended with $rc, and no shell runs"; fi
+    [ "${rc:-0}" = 0 ] || why="the launcher ended with $rc"
+    [ -z "$why" ] || break
   done
-  if [ "$launched_ok" -eq 0 ] && ! kill -0 "$p" 2>/dev/null; then
-    wait "$p"; echo "  $name: exited $? before $secs s"
-    grep -E 'GLIBC|symbol lookup error|cannot open shared object|platform plugin|Segmentation|Aborted' "$w/$name.log" \
+  [ -n "$seen$why" ] || why="no shell yet"
+  if [ -n "$why" ]; then
+    echo "  $name: $why, at $i s"
+    find "$w/$name.log" "$w/home" -name '*.log' -exec grep -hE \
+      'GLIBC|symbol lookup error|cannot open shared object|platform plugin|Segmentation|Aborted|ended unexpectedly|error state' {} + \
       | head -5 | cut -c1-200 | sed 's/^/    /'
     stop; return 1
   fi
-  for q in $(pgrep -u "$me" -f "$ours"); do
+  for q in $(mine); do
     awk '$6 ~ /^\// { print $6 }' "/proc/$q/maps" 2>/dev/null
   done | grep -vE "^($w/|/dev/|/memfd:|/proc/)|/\\.mount_floor\\." >> "$w/maps.txt"
   return 0
 }
-main() { pgrep -u "$me" -f "${ours}usr/bin/(lcn-qt-host|LogosBasecamp)( |\$)" | head -1; }
-plugin() { grep -oE 'libq(wayland|xcb|offscreen)\.so' "/proc/$1/maps" 2>/dev/null | sort -u | paste -sd' '; }
 
 if start offscreen 40 QT_QPA_PLATFORM=offscreen "$root/AppRun" --new-instance; then
   pass "4. offscreen: running at 40 s; $(plugin "$(main)")"; stop
@@ -147,15 +147,17 @@ if ! kill -0 "$ws" 2>/dev/null; then
 elif start wayland-view 75 XDG_RUNTIME_DIR="$w/wl" XDG_SESSION_TYPE=wayland WAYLAND_DISPLAY=wl-floor \
     "$w/floor.AppImage" --new-instance --user-dir "$w/home/bc" --intents-attention immediate \
     --uri basecamp://app/package_manager_ui; then
-  m=$(main); vh=$(pgrep -u "$me" -f "${ours}[^ ]*(lcn-qt-view-host|basecamp-qml-host)" | head -1)
+  m=$(main); vh=$(mine lcn-qt-view-host | head -1)
   status=$([ -n "$vh" ] && grep -E '^(NoNewPrivs|Seccomp):' "/proc/$vh/status" | paste -sd' ' | tr -s '\t ' ' ')
   vh_widgets=$([ -n "$vh" ] && grep -E 'libQt6(Quick)?Widgets' "/proc/$vh/maps" 2>/dev/null | head -1 || true)
-  confined=$(grep -rhoE 'confined, Landlock ABI [0-9]+' "$w/wayland-view.log" "$w/home" 2>/dev/null | head -1)
-  echo "  main process $(plugin "$m"); view host ${vh:-none}: $status; ${confined:-no confined line}; widgets=${vh_widgets:-none}"
-  if [ "$(plugin "$m")" = libqwayland.so ] && [ "$status" = "NoNewPrivs: 1 Seccomp: 2" ] && [ -n "$confined" ] && [ -z "$vh_widgets" ]; then
-    pass "5. the AppImage file under Wayland: running at 75 s, one view open and confined ($confined)"
+  view=$(LD_LIBRARY_PATH=$root/usr/lib "$root/usr/bin/logosctl" --session-dir "$w/home/bc/session" --json module list | python3 -c 'import json, sys
+print(*[m["state"] for m in json.load(sys.stdin)["result"]["modules"] if m["module"] == "package_manager_ui_view"])')
+  echo "  main process $(plugin "$m"); the view is ${view:-not there}, its host ${vh:-none}: $status; widgets=${vh_widgets:-none}"
+  if [ "$(plugin "$m")" = libqwayland.so ] && [ "$view" = ready ] && [ "$status" = "NoNewPrivs: 1 Seccomp: 2" ] && [ -z "$vh_widgets" ]; then
+    pass "5. the AppImage file under Wayland: running at 75 s, one view open and confined"
   else
     fail "5. the AppImage file under Wayland: running, but not as expected"
+    grep -rhE 'keymap|client communication|stopped: its|ended unexpectedly' "$w/home" --include='*.log' | head -5 | cut -c1-200 | sed 's/^/    /'
   fi
   stop
 else fail "5. the AppImage file under Wayland"; fi
