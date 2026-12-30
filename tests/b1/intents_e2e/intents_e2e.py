@@ -1201,6 +1201,21 @@ def test():
         if FORM_B:
             assert window_group()["host_pid"] == host and not sheets(RESTART), window_group()
 
+    if FORM_B:
+        @step("logosd starts the window again: the old program ends, and the new one opens the app that was left to it")
+        def _():
+            old = window_group()["host_pid"]
+            must("module", "stop", SHIPPED_VIEW)   # so that nothing but the file brings it back
+            until(10, "it is stopped", lambda: not runs(SHIPPED_VIEW), every=0.2)
+            leave_to_reopen(SHIPPED)
+            must("group", "stop", "ui", "--start-again")
+            until(60, "the app in the new window",
+                  lambda: (g := window_group())["host_alive"] and g["host_pid"] != old and runs("basecamp_shell") and runs(SHIPPED_VIEW), every=0.3)
+            new = window_group()["host_pid"]
+            until(10, "the new window's program is the only one", lambda: pids_of("lcn-qt-host") == [new], every=0.3)
+            assert not os.path.exists(SESS + "/open-after-restart.cbor") and not sheets(RESTART)
+            open_managers()   # it had only the app to open
+
     @step("the app in front may ask for a file; the dialog goes when the app is left or ends, and one that was left gets none")
     def _():
         show_probe()
