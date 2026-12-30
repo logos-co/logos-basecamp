@@ -33,9 +33,11 @@ pkgs.stdenv.mkDerivation {
   buildPhase = ''
     runHook preBuild
     # run-standalone.sh resolves siblings by walking up from mock/tests, so it
-    # needs the repo laid out as <root>/mock/tests/.
+    # needs the repo laid out as <root>/mock/tests/. Copied from the store and
+    # not from ".": where cp comes upon its own target it stops, and leaves out
+    # what it has not reached yet, "mock" too by chance.
     mkdir -p workspace/logos-basecamp
-    cp -r . workspace/logos-basecamp/ 2>/dev/null || true
+    cp -r "$src"/. workspace/logos-basecamp/
     chmod -R u+w workspace
     runHook postBuild
   '';
