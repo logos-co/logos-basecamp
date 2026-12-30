@@ -146,8 +146,9 @@ def unreachable(path):
 
 for what, get, *words in (
     ("a green night", github((10, "nightly", "success"), (9, "nightly", "failure"))),
-    ("a red night", github((10, "nightly", "failure"), (9, "nightly", "success")), "was red", "2026-01-10", "url10"),
-    ("a night that somebody stopped, after a red one", github((10, "nightly", "cancelled"), (9, "nightly", "failure")), "was red", "url9"),
+    ("a red night", github((10, "nightly", "failure"), (9, "nightly", "success")), "the last night was red", "2026-01-10", "url10"),
+    ("a night that somebody stopped, after a red one", github((10, "nightly", "cancelled"), (9, "nightly", "failure")),
+     "the last night that came to its end was red", "url9"),
     ("a night that GitHub calls stopped, and whose last job is red", github((10, "nightly", "failure", "cancelled"), (9, "nightly", "success")),
      "somebody stopped", "ran out of time", "2026-01-10", "url10"),
     ("a run by hand of the level `push` that somebody stopped", github((10, "push", "failure", "cancelled"), (9, "nightly", "success"))),

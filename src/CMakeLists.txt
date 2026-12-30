@@ -210,6 +210,7 @@ qt_add_qml_module(basecamp_icons_qml
 # Qt compiles a module's QML while it builds, against the modules that it finds in the build folder, and does not wait for
 # the ones that it imports. Without this order the library's bytes depend on what the machine happens to build first.
 string(ASCII 1 _end)   # stands for the end of a block comment: one character, so that the pattern finds the nearest one
+string(ASCII 239 187 191 _mark)   # the byte-order mark that some editors write first in a file
 get_property(_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
 foreach(_module IN LISTS _targets)
     get_target_property(_uri ${_module} QT_QML_MODULE_URI)
@@ -219,6 +220,7 @@ foreach(_module IN LISTS _targets)
     qt_query_qml_module(${_module} QML_FILES _files)
     foreach(_file IN LISTS _files)
         file(READ "${_file}" _text)
+        string(REPLACE "${_mark}" "" _text "${_text}")
         string(REPLACE "*/" "${_end}" _text "\n${_text}")
         string(REGEX REPLACE "//[^\n]*|/[*][^${_end}]*${_end}" "" _text "${_text}")
         string(REGEX REPLACE "[;\r]" "\n" _text "${_text}")

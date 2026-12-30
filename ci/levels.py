@@ -83,7 +83,8 @@ def night_faults(get, repository, now):
                 stopped = stopped or [f"somebody stopped the last night, or a job of it ran out of time, {of}"]
             elif job["conclusion"] in ("success", "failure"):
                 age = now - datetime.datetime.fromisoformat(run["created_at"].replace("Z", "+00:00"))
-                return stopped + ([f"the last night was red, {of}"] if job["conclusion"] == "failure" else []) + \
+                last = "the last night that came to its end" if stopped else "the last night"
+                return stopped + ([f"{last} was red, {of}"] if job["conclusion"] == "failure" else []) + \
                     ([f"no night has ended for {age.days} days; the last one is {of}"] if age.days >= 2 else [])
     return stopped + ["no night has ended yet"]
 
