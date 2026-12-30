@@ -483,7 +483,6 @@ void MainUIBackend::refreshUiModules()
     m_uiPluginManager->refreshUiModules();
 }
 void MainUIBackend::onAppLauncherClicked(const QString& n)    { m_uiPluginManager->onAppLauncherClicked(n); }
-void MainUIBackend::setCurrentVisibleApp(const QString& n)    { m_uiPluginManager->setCurrentVisibleApp(n); }
 void MainUIBackend::setWorkspaceApp(const QString& n)         { m_uiPluginManager->setWorkspaceApp(n); }
 void MainUIBackend::setOverlayActive(bool active)             { m_overlayActive = active; }
 

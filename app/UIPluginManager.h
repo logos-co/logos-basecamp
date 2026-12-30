@@ -49,6 +49,7 @@ public:
     QString currentVisibleApp() const;
     // The app in the workspace's front tab, or none. Only the workspace says it: who may ask for a file or a secret goes by it.
     QString workspaceApp() const { return m_workspaceApp; }
+    void setWorkspaceApp(const QString& appName);   // the workspace says it, and no QML: not a slot
     QStringList loadingModules() const;
     QStringList stoppedApps() const { return m_stoppedApps; }
 
@@ -84,8 +85,6 @@ public slots:
     Q_INVOKABLE void refreshUiModules();
 
     void onAppLauncherClicked(const QString& appName);
-    void setCurrentVisibleApp(const QString& pluginName);
-    void setWorkspaceApp(const QString& appName);
 
 signals:
     void uiModulesChanged();
@@ -128,6 +127,7 @@ private:
         QString name;
     };
 
+    void setCurrentVisibleApp(const QString& pluginName);
     QStringList findAvailableUiPlugins() const;
     void reloadLoadedPluginIcon(const QString& name, QWidget* widget) const;
     QString resolveQmlViewPath(const QVariantMap& meta) const;

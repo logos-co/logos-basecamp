@@ -238,6 +238,9 @@ public:
 
     void answerOfflineCatalogue(bool yes);
 
+    // Which app is in the workspace's front tab. Only the workspace says it, through the shell's host, so no page's QML can: not a slot.
+    void setWorkspaceApp(const QString& appName);
+
 public slots:
     // Navigation
     void setCurrentActiveSectionIndex(int index);
@@ -379,8 +382,6 @@ public slots:
 
     // App Launcher operations — delegated to UIPluginManager.
     void onAppLauncherClicked(const QString& appName);
-    void setCurrentVisibleApp(const QString& pluginName);
-    void setWorkspaceApp(const QString& appName);
 
     // Pushed from OverlayDialogs.qml's anyDialogOpen binding. Read by the
     // intent presenter, which declines to auto-return while a dialog owns the

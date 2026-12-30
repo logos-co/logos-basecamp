@@ -20,6 +20,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLabel>
+#include <QMetaMethod>
 #include <QPointer>
 #include <QPushButton>
 #include <QScopeGuard>
@@ -394,6 +395,18 @@ private slots:
         section = ShellSection::Workspace;
         m_window->setWorkspaceApp({});   // the welcome page
         QVERIFY(!presenter.isAppFrontmost({}));
+    }
+
+    // The shell's own pages hold the window's object in their QML. What decides who may ask for a file or a secret is not theirs to say.
+    void noPageSaysWhichAppIsInFront()
+    {
+        for (const QMetaObject* object : {&MainUIBackend::staticMetaObject, &UIPluginManager::staticMetaObject}) {
+            QVERIFY(object->indexOfMethod("onAppLauncherClicked(QString)") >= 0);   // as what they may call is found
+            for (int i = 0; i < object->methodCount(); ++i) {
+                const QByteArray name = object->method(i).name();
+                QVERIFY2(name != "setWorkspaceApp" && name != "setCurrentVisibleApp", object->className());
+            }
+        }
     }
 
     // Each plan of an uninstall has its request's id, that for several packages too, which only an app in the shell asks for.
