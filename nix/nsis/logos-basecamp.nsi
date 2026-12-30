@@ -351,8 +351,18 @@ Section "Uninstall"
     ${EndIf}
     Call un.RefuseIfRunning
 
-    Delete "$SMPROGRAMS\${APPNAME}.lnk"
-    Delete "$DESKTOP\${APPNAME}.lnk"
+    ; The Start menu and a virus scanner read a new shortcut. One that they hold stays, and would then lead to nothing: up to eight seconds.
+    StrCpy $Tries 32
+    ${Do}
+        Delete "$SMPROGRAMS\${APPNAME}.lnk"
+        Delete "$DESKTOP\${APPNAME}.lnk"
+        ${IfNot} ${FileExists} "$SMPROGRAMS\${APPNAME}.lnk"
+        ${AndIfNot} ${FileExists} "$DESKTOP\${APPNAME}.lnk"
+            ${ExitDo}
+        ${EndIf}
+        IntOp $Tries $Tries - 1
+        Sleep 250
+    ${LoopUntil} $Tries == 0
     RMDir /r "$INSTDIR"
     ; The folders above that the setup program made go as well, from the lowest
     ; to the highest, while nothing is in them: RMDir without /r removes no other.

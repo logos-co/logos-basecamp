@@ -7,6 +7,7 @@
 #   - The usual folder, an update over it, and the uninstaller.
 #   - The uninstaller takes the folders above along that the setup program made, and no other one, nor one with something in it.
 #   - The uninstaller while one of Basecamp's programs is in use: it waits for a moment, and otherwise removes nothing and names the program.
+#     It waits for its shortcut too.
 #   - Where Windows does not run the small program of the setup program: the usual folder is taken, another one is not.
 param(
     [Parameter(Mandatory = $true)][string]$Setup,
@@ -175,6 +176,12 @@ try {
     Row "a program in use for two seconds more: the uninstaller waits" {
         Need ((Run-Setup "").code -eq 0) "it did not install"
         $end = [Lcn.Held]::For("$usual\bin\logosd.exe", 2000)
+        Uninstall $usual
+        Need ($end.Result) "nobody had it open"
+    }
+    Row "the shortcut in use for two seconds more, as by the Start menu that reads it: it goes too" {
+        Need ((Run-Setup "").code -eq 0) "it did not install"
+        $end = [Lcn.Held]::For($shortcut, 2000)
         Uninstall $usual
         Need ($end.Result) "nobody had it open"
     }
