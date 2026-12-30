@@ -1454,6 +1454,16 @@ PY
         phase5-e2e-test = self.packages.${system}.phase5-e2e-test;
         # [q1 item 5 plan §6] What is released is built and audited by the checks too.
         bin-bundle-dir = self.packages.${system}.bin-bundle-dir;
+        # src/Basecamp/Installer is a copy of basecamp-installer-common's QML, at the revision that the flake pins, and the
+        # sentences that it has are not written a second time in Basecamp's own sources.
+        shared-installer-words = pkgs.runCommand "logos-basecamp-shared-installer-words" { nativeBuildInputs = [ pkgs.python3 ]; } ''
+          cd ${./.}
+          diff -r ${basecamp-installer-common}/qml/Installer src/Basecamp/Installer \
+            || { echo "src/Basecamp/Installer is not the pinned basecamp-installer-common: run scripts/sync-installer-common.sh"; exit 1; }
+          python3 ${basecamp-installer-common}/tools/shared-words-check ${basecamp-installer-common}/qml/Installer src \
+            --skip src/Basecamp/Installer --allow tests/shared-words-allow.txt
+          touch $out
+        '';
         # [q1 item 5 plan §9.1; Fable's plan review §1] The two instances of basecamp-installer-common
         # are one revision: the apps' (logos-sdk-common's nixpkgs) and Basecamp's (hostPkgs).
         installer-revisions = pkgs.runCommand "logos-basecamp-installer-revisions" { } ''
