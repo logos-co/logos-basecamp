@@ -103,16 +103,6 @@ private slots:
         QCOMPARE(appInFront(ShellSection::PackageManager, "wallet_ui"), QString("package_manager_ui"));
         QCOMPARE(appInFront(ShellSection::Settings, "wallet_ui"), QString());
     }
-
-    // An intent opens a manager and names it as the app shown last; a click on Workspace changes the section only. The manager's
-    // page is not on screen then, and has no right to a file dialog over the app that is.
-    void aManagerIsNotInFrontInTheWorkspace()
-    {
-        for (const QString& manager : defaultapps::apps()) {
-            QCOMPARE(appInFront(defaultapps::sectionOf(manager), manager), manager);
-            QCOMPARE(appInFront(ShellSection::Workspace, manager), QString());
-        }
-    }
 };
 
 QTEST_GUILESS_MAIN(TestPlanGuards)

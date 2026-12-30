@@ -45,7 +45,10 @@ public:
     QVariantList uiModules() const;
     QVariantList launcherApps() const;
     QVariantList recentlyClosedApps() const;
+    // The app that was asked for last. It may still be starting, may never have started, and may have a page of its own.
     QString currentVisibleApp() const;
+    // The app in the workspace's front tab, or none. Only the workspace says it: who may ask for a file or a secret goes by it.
+    QString workspaceApp() const { return m_workspaceApp; }
     QStringList loadingModules() const;
     QStringList stoppedApps() const { return m_stoppedApps; }
 
@@ -82,6 +85,7 @@ public slots:
 
     void onAppLauncherClicked(const QString& appName);
     void setCurrentVisibleApp(const QString& pluginName);
+    void setWorkspaceApp(const QString& appName);
 
 signals:
     void uiModulesChanged();
@@ -89,6 +93,7 @@ signals:
     void recentlyClosedAppsChanged();
     void loadingModulesChanged();
     void currentVisibleAppChanged();
+    void workspaceAppChanged();
     void navigateToApps();
     void coreModulesChanged();
 
@@ -154,6 +159,7 @@ private:
     QSet<QString> m_loadedApps;
     QStringList m_stoppedApps;
     QString m_currentVisibleApp;
+    QString m_workspaceApp;
 
     std::unique_ptr<RecentlyClosedStore> m_recentlyClosed;
     QMap<QString, QVariantMap> m_uiPluginMetadata;

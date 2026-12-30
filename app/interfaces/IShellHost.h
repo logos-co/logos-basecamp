@@ -87,6 +87,7 @@ public:
     virtual void unloadUiModule(const QString& name) = 0;
     // Close and reopen an app, in order (a stopped app's "Reopen").
     virtual void restartUiModule(const QString& name) = 0;
+    // The app in the workspace's front tab, at each change; empty for the Welcome page.
     virtual void setCurrentVisibleApp(const QString& name) = 0;
 
     // Human-readable label for a module name, falling back to the name itself.

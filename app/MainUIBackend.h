@@ -187,6 +187,7 @@ public:
     QVariantList launcherApps() const;
     QVariantList recentlyClosedApps() const;
     QString      currentVisibleApp() const;
+    QString      workspaceApp() const;   // UIPluginManager's: the app in the workspace's front tab
     QStringList  loadingModules() const;
     QStringList  stoppedApps() const;
 
@@ -379,6 +380,7 @@ public slots:
     // App Launcher operations — delegated to UIPluginManager.
     void onAppLauncherClicked(const QString& appName);
     void setCurrentVisibleApp(const QString& pluginName);
+    void setWorkspaceApp(const QString& appName);
 
     // Pushed from OverlayDialogs.qml's anyDialogOpen binding. Read by the
     // intent presenter, which declines to auto-return while a dialog owns the
@@ -411,6 +413,7 @@ signals:
     void launcherAppsChanged();
     void recentlyClosedAppsChanged();
     void currentVisibleAppChanged();
+    void workspaceAppChanged();
     void loadingModulesChanged();
     void stoppedAppsChanged();
     void navigateToApps();

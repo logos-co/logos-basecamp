@@ -510,6 +510,14 @@ void UIPluginManager::setCurrentVisibleApp(const QString& pluginName)
     }
 }
 
+void UIPluginManager::setWorkspaceApp(const QString& appName)
+{
+    setCurrentVisibleApp(appName);
+    if (m_workspaceApp == appName) return;
+    m_workspaceApp = appName;
+    emit workspaceAppChanged();
+}
+
 QString UIPluginManager::currentVisibleApp() const
 {
     return m_currentVisibleApp;

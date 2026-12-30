@@ -1455,7 +1455,7 @@ private:
                 updateActiveView();
                 updateConsentForeground();
             };
-            connect(m_window->backend(), &MainUIBackend::currentVisibleAppChanged, this, frontChanged);
+            connect(m_window->backend(), &MainUIBackend::workspaceAppChanged, this, frontChanged);
             connect(m_window->backend(), &MainUIBackend::currentActiveSectionIndexChanged, this, frontChanged);
         }
 
@@ -1729,7 +1729,7 @@ private:
     // Whether its view runs or not, and whichever was mounted last.
     QString appInFront() const {
         const MainUIBackend* backend = m_window ? m_window->backend() : nullptr;
-        return backend ? logos::appInFront(backend->currentActiveSectionIndex(), backend->currentVisibleApp()) : QString();
+        return backend ? logos::appInFront(backend->currentActiveSectionIndex(), backend->workspaceApp()) : QString();
     }
 
     // The view that the person looks at, a section's page or the workspace's front tab, has `Host.active` and may open a file

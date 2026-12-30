@@ -2,10 +2,12 @@
 //
 // PluginLoader makes the view's surface and gives it away with surfaceLoaded. From then on
 // UIPluginManager holds it, by a plain pointer, until the app is closed, uninstalled or the shell ends.
+// It also keeps which app is in the workspace's front tab, as the workspace says it.
 // A view can fail after that (a view host that breaks its protocol, a timer that comes too late), and
 // the loader deleted the surface then: the next close, uninstall or shutdown used freed memory.
 #include "PluginLoader.h"
 #include "UIPluginManager.h"
+#include "utils/Frontmost.h"
 #include "views/IViewSurfaceHost.h"
 
 #include <QPointer>
@@ -249,6 +251,46 @@ private slots:
         QCOMPARE(m_record->unloads + m_record->stops, 0);
         QCOMPARE(notice.count() + stopped.count(), 0);
         QVERIFY(m_manager->stoppedApps().isEmpty());
+    }
+
+    // Who may ask for a file or a secret goes by the workspace's front tab. A click on an app names it before it has a tab, and it
+    // may never get one: the app in the front tab was then refused, with nothing to be seen in its place.
+    void anAppWithoutATabIsNotTheWorkspaces() {
+        m_surface->becomeReady();
+        m_manager->setWorkspaceApp(kApp);   // the workspace has it in its front tab
+        QSignalSpy changed(m_manager.get(), &UIPluginManager::workspaceAppChanged);
+        const auto inFront = [this] { return logos::appInFront(ShellSection::Workspace, m_manager->workspaceApp()); };
+
+        m_surface = nullptr;
+        m_manager->onAppLauncherClicked(QStringLiteral("absent_app"));
+        QCOMPARE(m_manager->currentVisibleApp(), QStringLiteral("absent_app"));
+        QCOMPARE(inFront(), kApp);
+        QTRY_VERIFY(m_surface);
+        m_surface->fail(QStringLiteral("no such app"));
+        letTheLoopRun();
+        QCOMPARE(inFront(), kApp);
+        QCOMPARE(changed.count(), 0);
+    }
+
+    // A manager has a page of its own. An intent that opens it names it too, and a click on Workspace then changes the section only.
+    void aManagerIsNotTheWorkspaces() {
+        m_surface->becomeReady();
+        m_manager->setWorkspaceApp(kApp);
+        const QString managerApp = logos::defaultapps::apps().first();
+        const QVariantList installed{QVariantMap{
+            {QStringLiteral("name"), managerApp},
+            {QStringLiteral("view"), QStringLiteral("Main.qml")},
+            {QStringLiteral("installDir"), m_dir.filePath(managerApp)},
+            {QStringLiteral("installType"), QStringLiteral("embedded")}}};
+        QVERIFY(QMetaObject::invokeMethod(m_manager.get(), "onUiPluginsFetched", Q_ARG(QVariantList, installed)));
+        m_surface = nullptr;
+        m_manager->loadUiModule(managerApp);
+        QTRY_VERIFY(m_surface);
+        m_surface->becomeReady();
+        m_manager->activateApp(managerApp);
+        QCOMPARE(m_manager->currentVisibleApp(), managerApp);
+        QCOMPARE(logos::appInFront(ShellSection::Workspace, m_manager->workspaceApp()), kApp);
+        QCOMPARE(logos::appInFront(logos::defaultapps::sectionOf(managerApp), m_manager->workspaceApp()), managerApp);
     }
 
     void anAppOpensAgainAfterItsViewFailed() {

@@ -21,13 +21,12 @@ inline bool isFrontmost(const QString& app, int appSection, int section, int wor
     return currentVisibleApp == app && section == workspaceSection;
 }
 
-// The app that is on screen: the one whose page the section selected is, or the workspace's front tab. Empty in the settings,
-// and in the workspace while the app shown last is one with a page of its own: an intent opened it, and it has no tab here.
-inline QString appInFront(int section, const QString& currentVisibleApp)
+// The app that is on screen: the one whose page the section selected is, or `workspaceApp`, the one in the workspace's front tab as
+// the workspace says it (UIPluginManager::workspaceApp). Empty in the settings.
+inline QString appInFront(int section, const QString& workspaceApp)
 {
     if (const auto* page = defaultapps::appInSection(section)) return page->app;
-    if (section != ShellSection::Workspace || defaultapps::sectionOf(currentVisibleApp) >= 0) return QString();
-    return currentVisibleApp;
+    return section == ShellSection::Workspace ? workspaceApp : QString();
 }
 
 }  // namespace logos

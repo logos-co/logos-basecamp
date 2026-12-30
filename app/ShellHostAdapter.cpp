@@ -104,7 +104,7 @@ void ShellHostAdapter::restartUiModule(const QString& name)
 
 void ShellHostAdapter::setCurrentVisibleApp(const QString& name)
 {
-    if (m_backend) m_backend->setCurrentVisibleApp(name);
+    if (m_backend) m_backend->setWorkspaceApp(name);   // the shell's workspace is the only one that calls this
 }
 
 QString ShellHostAdapter::displayNameFor(const QString& name) const

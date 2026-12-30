@@ -520,6 +520,7 @@ bool WorkspaceArea::addPluginDock(QWidget* pluginWidget,
     QTimer::singleShot(0, this, [this, moduleName]() {
         styleAllTabBars();
         activatePluginDock(moduleName);
+        tellAppInFront();   // its tab may have come to the front before the bar was listened to
     });
     updateQmlPluginActiveStates();
     syncWelcomeVisibility();

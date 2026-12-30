@@ -447,6 +447,7 @@ def settled(manager, name):
 # ── the managers' pages, as a person uses them: with the mouse, by what they show ──
 
 INSTALL, UNINSTALL = "ed7b58", "fb3748"   # the design system's `primary`, a button's, and `error`, the words "Uninstall"
+WORKSPACE = 48, 125                       # the sidebar's first button
 DETAILS = 834, 600                        # where the details have their buttons: right of the list, and at the bottom
 PACKAGE_UNINSTALL = 1183, 745             # Package Manager's, which has no colour of its own
 
@@ -690,6 +691,15 @@ def file_answer(number):
     assert (got["number"], got["stage"]) == (number, "file"), got
     print("   the view got", got["text"])
     return got["text"]
+
+
+def gets_a_file():
+    """The probe's view is in front, so it may ask."""
+    asked = file_question()
+    dialogs = file_dialogs()
+    assert dialogs, "no dialog for the app in front: " + file_answer(asked)
+    person.close(dialogs[0])
+    assert file_answer(asked) == "CANCELLED"
 
 
 def no_file():
@@ -1201,11 +1211,6 @@ def test():
     if not WINDOWS:   # it needs the mouse
         @step("side by side: the app that is clicked may ask for a file, and so may the one that stays when the other is closed")
         def _():
-            def may_ask():
-                asked = file_question()
-                person.close(until(5, "a dialog", file_dialogs)[0])
-                assert file_answer(asked) == "CANCELLED"
-
             def other_layout():
                 person.press(person.find(MAIN_WINDOW)[0], ["ctrl+shift+l"])
                 time.sleep(1)
@@ -1219,16 +1224,16 @@ def test():
             no_file()                    # the other was opened last
             person.click(x, y + 100)
             time.sleep(1)
-            may_ask()
+            gets_a_file()
             person.click(other, y)
             time.sleep(1)
             no_file()
             person.click(close_other, 36)
             until(10, "the other is closed", lambda: not runs(SHIPPED_VIEW), every=0.3)
             time.sleep(1)
-            may_ask()
+            gets_a_file()
             other_layout()
-            may_ask()
+            gets_a_file()
 
     @step("the app whose tab comes to the front because the one before it is gone may ask for a file")
     def _():
@@ -1241,6 +1246,27 @@ def test():
         asked = file_question()
         person.close(until(5, "a dialog", file_dialogs)[0])
         assert file_answer(asked) == "CANCELLED"
+
+    @step("a link to an app that nobody has takes nothing from the app in front")
+    def _():
+        show_probe()
+        gets_a_file()
+        link("basecamp://app/an_app_that_nobody_has")
+        time.sleep(3)
+        for notice in person.find("Couldn.t Load App"):   # it would be in front of the window
+            person.close(notice)
+        gets_a_file()
+
+    if not WINDOWS:   # it needs the mouse
+        @step("somebody who comes back from a manager's page has the app of the front tab in front again")
+        def _():
+            show_probe()
+            link("basecamp://app/package_manager_ui")
+            time.sleep(1)
+            no_file()
+            person.click(*WORKSPACE)
+            time.sleep(1)
+            gets_a_file()
 
     @step("an app that asks for a secret waits until somebody opens it, behind a manager's page and behind the settings")
     def _():

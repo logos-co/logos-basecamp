@@ -236,6 +236,8 @@ MainUIBackend::MainUIBackend(ICoreRuntime* core,
            this,              &MainUIBackend::stoppedAppsChanged);
     reemit(m_uiPluginManager, &UIPluginManager::currentVisibleAppChanged,
            this,              &MainUIBackend::currentVisibleAppChanged);
+    reemit(m_uiPluginManager, &UIPluginManager::workspaceAppChanged,
+           this,              &MainUIBackend::workspaceAppChanged);
     reemit(m_uiPluginManager, &UIPluginManager::navigateToApps,
            this,              &MainUIBackend::navigateToApps);
     reemit(m_uiPluginManager, &UIPluginManager::packageInstallFailedNotice,
@@ -460,6 +462,7 @@ void MainUIBackend::refreshCoreModulesModel()
 QVariantList MainUIBackend::launcherApps() const     { return m_uiPluginManager->launcherApps(); }
 QVariantList MainUIBackend::recentlyClosedApps() const { return m_uiPluginManager->recentlyClosedApps(); }
 QString      MainUIBackend::currentVisibleApp() const{ return m_uiPluginManager->currentVisibleApp(); }
+QString      MainUIBackend::workspaceApp() const     { return m_uiPluginManager->workspaceApp(); }
 QStringList  MainUIBackend::loadingModules() const   { return m_uiPluginManager->loadingModules(); }
 QStringList  MainUIBackend::stoppedApps() const      { return m_uiPluginManager->stoppedApps(); }
 
@@ -481,6 +484,7 @@ void MainUIBackend::refreshUiModules()
 }
 void MainUIBackend::onAppLauncherClicked(const QString& n)    { m_uiPluginManager->onAppLauncherClicked(n); }
 void MainUIBackend::setCurrentVisibleApp(const QString& n)    { m_uiPluginManager->setCurrentVisibleApp(n); }
+void MainUIBackend::setWorkspaceApp(const QString& n)         { m_uiPluginManager->setWorkspaceApp(n); }
 void MainUIBackend::setOverlayActive(bool active)             { m_overlayActive = active; }
 
 // PackageCoordinator — package_manager IPC and package-lifecycle cascade.

@@ -1811,6 +1811,21 @@ private slots:
         QCOMPARE(front.name, QString());   // the welcome page
     }
 
+    // From the workspace alone: a link opens an app before the window is shown, and nobody clicks on a tab.
+    void anAppThatComesBeforeTheWindowIsNamed()
+    {
+        QObject stubBackend;
+        WorkspaceArea ws(&stubBackend);
+        QString named;
+        connect(&ws, &WorkspaceArea::activeAppChanged, &ws, [&](const QString& app) { named = app; });
+        ws.addPluginDock(makePluginWidget("A"), "A", "App A");
+        for (int i = 0; i < 20; ++i) QCoreApplication::processEvents();
+        QCOMPARE(named, QStringLiteral("A"));
+        ws.show();
+        for (int i = 0; i < 20; ++i) QCoreApplication::processEvents();
+        QCOMPARE(named, QStringLiteral("A"));
+    }
+
     // An app may have tabs of its own; they say nothing about the workspace.
     void anAppsOwnTabsAreNotTheWorkspaces()
     {
