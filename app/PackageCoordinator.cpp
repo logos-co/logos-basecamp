@@ -249,7 +249,7 @@ void PackageCoordinator::beginPackageConfirmation(const QString& dispatchId,
         const QStringList deps = dependentsOfBatch(names);
         emit uninstallPlanRequested(buildPlanPayload(names, deps,
                                                      multi ? QStringLiteral("packages") : QStringLiteral("app"),
-                                                     multi, requesterName));
+                                                     multi, dispatchId, requesterName));
         return;
     }
 
@@ -261,7 +261,10 @@ void PackageCoordinator::confirmInstallGate(const QString& name,
                                             const QVariantMap& optionalVersionPins,
                                             bool trustPublishers)
 {
-    if (m_pendingInstallName != name || m_pendingInstallRequestId.isEmpty()) return;
+    if (m_pendingInstallName != name || m_pendingInstallRequestId.isEmpty()) {
+        tellRequestEnded(name, /*install=*/true);
+        return;
+    }
     const QString requestId = m_pendingInstallRequestId;
     m_pendingInstallRequestId.clear();
     m_pendingInstallName.clear();
@@ -302,6 +305,12 @@ void PackageCoordinator::openApp(const QString& name,
     emit installRequested(name, repositoryUrl);
 }
 
+void PackageCoordinator::tellRequestEnded(const QString& name, bool install)
+{
+    const auto n = logos::lcn::withdrawnBeforeChange(name, install);
+    emit changeNotice(n.title, name, n.message);
+}
+
 void PackageCoordinator::whenStillAsked(const QString& requestId, const QString& name, std::function<void()> change)
 {
     if (!m_beforeChange || requestId.isEmpty()) {
@@ -317,8 +326,7 @@ void PackageCoordinator::whenStillAsked(const QString& requestId, const QString&
             return;
         case logos::lcn::PendingRoute::Ended: {
             qWarning().noquote() << "Uninstall of" << name << "not carried out: the request is no longer pending";
-            const auto n = logos::lcn::withdrawnBeforeChange(name, false);
-            emit self->changeNotice(n.title, name, n.message);
+            self->tellRequestEnded(name, /*install=*/false);
             self->finishIntent(requestId, false, QStringLiteral("cancelled"));
             return;
         }
@@ -339,8 +347,10 @@ void PackageCoordinator::confirmUninstallCascade(const QString& moduleName,
                                                  const QVariantMap& optionalVersionPins,
                                                  bool trustPublishers)
 {
-    if (m_pendingAction.op != PendingOp::UninstallCascade || m_pendingAction.name != moduleName)
+    if (m_pendingAction.op != PendingOp::UninstallCascade || m_pendingAction.name != moduleName) {
+        tellRequestEnded(moduleName, /*install=*/false);
         return;
+    }
     const PendingAction action = m_pendingAction;
     m_pendingAction = {};
 
@@ -375,12 +385,15 @@ void PackageCoordinator::confirmUninstallCascade(const QString& moduleName,
 
 void PackageCoordinator::confirmUninstallMultiCascade(const QStringList& moduleNames)
 {
-    if (m_pendingAction.op != PendingOp::MultiUninstallCascade) return;
+    const QString names = moduleNames.join(QStringLiteral(", "));
+    if (m_pendingAction.op != PendingOp::MultiUninstallCascade) {
+        tellRequestEnded(names, /*install=*/false);
+        return;
+    }
     const PendingAction action = m_pendingAction;
     m_pendingAction = {};
 
     QPointer<PackageCoordinator> self(this);
-    const QString names = moduleNames.join(QStringLiteral(", "));
     auto answer = [self, action, names](const QStringList& failed) {
         if (!self) return;
         if (!failed.isEmpty()) {
@@ -969,6 +982,7 @@ QVariantMap PackageCoordinator::buildPlanPayload(const QStringList& batch,
                                                  const QStringList& installedDependents,
                                                  const QString& kind,
                                                  bool multi,
+                                                 const QString& requestId,
                                                  const QString& requesterName) const
 {
     const QSet<QString> loaded = loadedNames();
@@ -1001,6 +1015,7 @@ QVariantMap PackageCoordinator::buildPlanPayload(const QStringList& batch,
         {QStringLiteral("removable"), removable},
         {QStringLiteral("kept"), QVariantList{}},
         {QStringLiteral("dependents"), deps},
+        {QStringLiteral("requestId"), requestId},
         {QStringLiteral("requesterName"), requesterName},
         {QStringLiteral("requesterBundled"), requesterIsBundled(requesterName)},
     };

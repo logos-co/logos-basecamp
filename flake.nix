@@ -888,7 +888,7 @@ PY
 
           phase5E2ETest = import ./nix/phase5-e2e-test.nix {
             inherit pkgs common src logosSdkCpp logosViewModule logosViewModuleRuntime
-                    basecampInstallerCommon lcnQtGuard lcnQtHost lcnViewKit logosdPkg logosctlPkg lcnPkg
+                    basecampInstallerCommon lcnQtGuard lcnQtHost qtHostPkg lcnViewKit logosdPkg logosctlPkg lcnPkg
                     httpsFetchModule intentsModule
                     appPackageManagerUi appAppManagerUi appStorageUi
                     appDeliveryDemo appBlockchainUi appOpenmetricsUi;

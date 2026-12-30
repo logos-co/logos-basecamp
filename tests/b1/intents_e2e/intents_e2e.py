@@ -438,7 +438,7 @@ def shipped_state():
 
 
 def settled(manager, name):
-    """How the manager's request about `name` ended: 2 approved, 3 denied, 4 cancelled, 5 failed."""
+    """How the manager's request about `name` ended: 2 approved, 3 denied, 4 cancelled, 5 failed, 7 not known."""
     r = until(40, lambda: f"an outcome for {name}: {row(manager, name)}",
               lambda: (r := row(manager, name)) and r["request_state"] > 1 and r, every=0.5)
     return r["request_state"], r["request_message"]
@@ -1058,13 +1058,16 @@ def test():
         print("   routes to intents_module:", len(routes))
         assert routes and not any("intents_twin" in json.dumps(r) for r in routes), routes
 
-    @step("after a restart of intents_module both managers' requests are answered again")
+    @step("after a restart of intents_module the sheet of before is gone, and both managers' requests are answered again")
     def _():
+        ask(PACKAGES, "request_uninstall", PROBE_APP, "Uninstall")
         # The shell asks whether an instance of the module runs.
         must("module", "stop", "intents_module", "--instance", "intents_twin")
         must("module", "stop", "intents_module", "--instance", "intents")
         until(30, "stopped", lambda: modules()["intents"]["state"] != "ready", every=0.3)
         until(60, "the shell starts it again", lambda: modules()["intents"]["state"] == "ready", every=0.3)
+        until(20, "the sheet of before is gone", lambda: not sheets("Uninstall"), every=0.3)
+        assert settled(PACKAGES, PROBE_APP)[0] == 7, row(PACKAGES, PROBE_APP)   # not known; till then it is asked for already
         for manager, name in ((APPS, SHIPPED), (PACKAGES, PROBE_APP)):
             ask(manager, "request_uninstall", name, "Uninstall")
             answer("Uninstall", "no")

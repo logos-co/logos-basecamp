@@ -1,0 +1,304 @@
+// A request to install or to uninstall that ends while its sheet is open: its app took it back, it ran out, or intents_module
+// started again. The sheet goes with it, and a Yes that comes too late is answered in words. MainUIBackend, IntentsModuleHost,
+// PackageCoordinator and the sheets are the window's own; intents_module is played.
+#include "MainUIBackend.h"
+#include "PackageCoordinator.h"
+#include "dialogs/TrustedDialogsController.h"
+#include "dialogs/TrustedInstallDialog.h"
+#include "dialogs/TrustedNoticeDialog.h"
+#include "dialogs/TrustedUninstallDialog.h"
+#include "interfaces/ICoreRuntime.h"
+#include "intents/IntentsModuleHost.h"
+
+#include <QApplication>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QLabel>
+#include <QPointer>
+#include <QPushButton>
+#include <QSignalSpy>
+#include <QTemporaryDir>
+#include <QTest>
+
+#include <memory>
+
+namespace {
+
+using logos::dialogs::TrustedInstallDialog;
+using logos::dialogs::TrustedNoticeDialog;
+using logos::dialogs::TrustedUninstallDialog;
+
+// A node on which only intents_module runs.
+class PlayedCore final : public ICoreRuntime {
+public:
+    void start() override {}
+    QStringList knownModules() const override { return {QStringLiteral("intents_module")}; }
+    QStringList loadedModules() const override { return knownModules(); }
+    bool loadModule(const QString&, LoadPolicy) override { return true; }
+    bool unloadModule(const QString&, bool) override { return true; }
+    void refreshModules() override {}
+    QVariantList allStats() const override { return {}; }
+};
+
+// Its requests that are open, and what the shell answered.
+class PlayedIntents {
+public:
+    QJsonArray open;
+    QList<QStringList> answers;   // the handle, and the answer
+
+    void restart() { m_secret.clear(); open = {}; }
+    void end(const QString& handle)
+    {
+        QJsonArray left;
+        for (const QJsonValue& v : std::as_const(open))
+            if (v.toObject().value(QStringLiteral("handle")).toString() != handle) left.append(v);
+        open = left;
+    }
+    void ask(const QString& handle, const QString& kind, const QString& package)
+    {
+        open.append(QJsonObject{
+            {QStringLiteral("handle"), handle},
+            {QStringLiteral("kind"), QStringLiteral("confirm-") + kind},
+            {QStringLiteral("intent"), QStringLiteral("basecamp.confirm_") + kind},
+            {QStringLiteral("requester"), QStringLiteral("package_manager_ui")},
+            {QStringLiteral("candidate_providers"), QJsonArray()},
+            {QStringLiteral("package_name"), package},
+            {QStringLiteral("version"), QStringLiteral("1.2.0")}});
+    }
+
+    IntentsModuleHost::Call call()
+    {
+        return [this](const QString& method, const QVariantList& args, IntentsModuleHost::Reply reply) {
+            QJsonObject r{{QStringLiteral("ok"), true}};
+            if (method == QLatin1String("claim")) {
+                r[QStringLiteral("ok")] = m_secret.isEmpty();
+                if (m_secret.isEmpty()) m_secret = QStringLiteral("s%1").arg(++m_claims);
+                r[QStringLiteral("secret")] = m_secret;
+                r[QStringLiteral("presenter_id")] = QStringLiteral("basecamp_shell");
+            } else if (args.value(0).toString() != m_secret) {
+                r[QStringLiteral("ok")] = false;
+            } else if (method == QLatin1String("next_work")) {
+                r[QStringLiteral("items")] = open;
+            } else if (method == QLatin1String("answer")) {
+                answers.append({args.value(1).toString(), args.value(2).toString()});
+            }
+            reply(QString::fromUtf8(QJsonDocument(r).toJson(QJsonDocument::Compact)));
+        };
+    }
+
+private:
+    QString m_secret;
+    int m_claims = 0;
+};
+
+template <typename Sheet>
+QList<Sheet*> shown()
+{
+    QList<Sheet*> sheets;
+    for (QWidget* w : QApplication::topLevelWidgets())
+        if (auto* sheet = qobject_cast<Sheet*>(w); sheet && sheet->isVisible()) sheets.append(sheet);
+    return sheets;
+}
+
+// The two sheets, each with its package.
+QList<QDialog*> sheets()
+{
+    QList<QDialog*> all;
+    for (auto* s : shown<TrustedInstallDialog>()) all.append(s);
+    for (auto* s : shown<TrustedUninstallDialog>()) all.append(s);
+    return all;
+}
+QString packageOf(const QDialog* sheet)
+{
+    if (const auto* s = qobject_cast<const TrustedInstallDialog*>(sheet)) return s->packageName();
+    return qobject_cast<const TrustedUninstallDialog*>(sheet)->spec().targets.value(0);
+}
+QPushButton* yes(QDialog* sheet)
+{
+    if (const auto* s = qobject_cast<TrustedInstallDialog*>(sheet)) return s->confirmButton();
+    return qobject_cast<TrustedUninstallDialog*>(sheet)->confirmButton();
+}
+QString words(const TrustedNoticeDialog* notice)
+{
+    QStringList all{notice->windowTitle()};
+    for (const auto* label : notice->findChildren<QLabel*>()) all.append(label->text());
+    return all.join(QLatin1Char('\n'));
+}
+
+const QString kInstall = QStringLiteral("install"), kUninstall = QStringLiteral("uninstall");
+
+}  // namespace
+
+class RequestEndTest : public QObject {
+    Q_OBJECT
+
+    QTemporaryDir m_dir;
+    PlayedCore m_core;
+    std::unique_ptr<PlayedIntents> m_module;
+    std::unique_ptr<QWidget> m_parent;
+    std::unique_ptr<MainUIBackend> m_window;
+    std::unique_ptr<logos::dialogs::TrustedDialogsController> m_dialogs;
+    QPointer<IntentsModuleHost> m_host;
+    lcn_trusted_qt_host_v1_t m_trust{};
+
+    static void eachKind()
+    {
+        QTest::addColumn<QString>("kind");
+        QTest::newRow("install") << kInstall;
+        QTest::newRow("uninstall") << kUninstall;
+    }
+    void look() { m_host->pullWork(); }
+
+private slots:
+    void initTestCase()
+    {
+        QVERIFY(m_dir.isValid());
+        qputenv("LOGOS_USER_DIR", m_dir.path().toUtf8());
+        m_trust.version = LCN_TRUSTED_QT_HOST_VERSION;
+        m_trust.size = sizeof m_trust;
+        m_trust.trust_dialog = [](void*, void* dialog) { return dialog; };
+    }
+
+    void init()
+    {
+        LogosBasecamp::HostProfile profile;
+        profile.useUserModules = false;
+        profile.intentsModule = true;
+        m_module = std::make_unique<PlayedIntents>();
+        m_host = new IntentsModuleHost(m_module->call());
+        m_window = std::make_unique<MainUIBackend>(&m_core, profile, m_host);
+        m_parent = std::make_unique<QWidget>();
+        m_parent->show();
+        m_dialogs = std::make_unique<logos::dialogs::TrustedDialogsController>(m_window.get(), m_parent.get(), &m_trust);
+        m_host->claim();
+        m_host->setInstalled({});
+        QTRY_VERIFY(m_host->isReady());
+    }
+
+    void cleanup()
+    {
+        m_window->beginShutdown();
+        m_dialogs.reset();
+        m_window.reset();
+        m_parent.reset();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    }
+
+    void theSheetGoesWithItsRequest_data() { eachKind(); }
+    void theSheetGoesWithItsRequest()
+    {
+        QFETCH(QString, kind);
+        m_module->ask(QStringLiteral("h1"), kind, QStringLiteral("chat_ui"));
+        m_module->ask(QStringLiteral("h2"), kind, QStringLiteral("notes_ui"));
+        look();
+        QTRY_COMPARE(sheets().size(), 1);
+        QCOMPARE(packageOf(sheets().first()), QStringLiteral("chat_ui"));
+
+        // The one behind it comes up in its place.
+        m_module->end(QStringLiteral("h1"));
+        look();
+        QTRY_COMPARE(sheets().size(), 1);
+        QTRY_COMPARE(packageOf(sheets().first()), QStringLiteral("notes_ui"));
+
+        m_module->end(QStringLiteral("h2"));
+        look();
+        QTRY_COMPARE(sheets().size(), 0);
+        // Nobody pressed anything: nothing is answered, and there is nothing to tell.
+        QVERIFY(m_module->answers.isEmpty());
+        QVERIFY(shown<TrustedNoticeDialog>().isEmpty());
+    }
+
+    void theSheetGoesWhenTheModuleStartsAgain_data() { eachKind(); }
+    void theSheetGoesWhenTheModuleStartsAgain()
+    {
+        QFETCH(QString, kind);
+        m_module->ask(QStringLiteral("h1"), kind, QStringLiteral("chat_ui"));
+        look();
+        QTRY_COMPARE(sheets().size(), 1);
+        m_module->restart();
+        m_host->restarted();   // as the new route says it
+        QTRY_COMPARE(sheets().size(), 0);
+        QVERIFY(m_module->answers.isEmpty());
+    }
+
+    // The app took it back a moment before, and the shell has not looked since.
+    void aYesToARequestThatJustEndedIsAnsweredInWords()
+    {
+        m_module->ask(QStringLiteral("h1"), kUninstall, QStringLiteral("chat_ui"));
+        look();
+        QTRY_COMPARE(sheets().size(), 1);
+        m_module->end(QStringLiteral("h1"));
+        yes(sheets().first())->click();
+        QTRY_COMPARE(shown<TrustedNoticeDialog>().size(), 1);
+        const QString said = words(shown<TrustedNoticeDialog>().first());
+        QVERIFY2(said.contains(QLatin1String("Not uninstalled")) && said.contains(QLatin1String("chat_ui was not uninstalled")),
+                 qUtf8Printable(said));
+        QTRY_COMPARE(sheets().size(), 0);
+        QVERIFY(m_module->answers.isEmpty());
+    }
+
+    // The same when the shell knows already that it is over.
+    void aYesWithNoRequestIsAnsweredInWords_data()
+    {
+        QTest::addColumn<QStringList>("packages");
+        QTest::addColumn<bool>("install");
+        QTest::newRow("install") << QStringList{QStringLiteral("chat_ui")} << true;
+        QTest::newRow("uninstall") << QStringList{QStringLiteral("chat_ui")} << false;
+        QTest::newRow("uninstall of several") << QStringList{QStringLiteral("chat_ui"), QStringLiteral("notes_ui")} << false;
+    }
+    void aYesWithNoRequestIsAnsweredInWords()
+    {
+        QFETCH(QStringList, packages);
+        QFETCH(bool, install);
+        if (install) m_window->confirmInstallGate(packages.first());
+        else if (packages.size() == 1) m_window->confirmUninstallCascade(packages.first());
+        else m_window->confirmUninstallMultiCascade(packages);
+        QTRY_COMPARE(shown<TrustedNoticeDialog>().size(), 1);
+        const QString said = words(shown<TrustedNoticeDialog>().first());
+        QVERIFY2(said.contains(packages.join(QLatin1String(", ")) + (install ? QLatin1String(" was not installed")
+                                                                             : QLatin1String(" was not uninstalled"))),
+                 qUtf8Printable(said));
+        QVERIFY(m_module->answers.isEmpty());
+    }
+
+    // The control: one that is still open is carried out and answered, and nobody is told that it ended.
+    void aYesInTimeIsAnswered_data() { eachKind(); }
+    void aYesInTimeIsAnswered()
+    {
+        QFETCH(QString, kind);
+        m_module->ask(QStringLiteral("h1"), kind, QStringLiteral("chat_ui"));
+        look();
+        QTRY_COMPARE(sheets().size(), 1);
+        yes(sheets().first())->click();
+        QTRY_COMPARE(m_module->answers.size(), 1);
+        QCOMPARE(m_module->answers.first().first(), QStringLiteral("h1"));
+        QVERIFY2(m_module->answers.first().last().contains(QLatin1String("\"approved\":true")), qUtf8Printable(m_module->answers.first().last()));
+        QTRY_COMPARE(sheets().size(), 0);
+        QVERIFY(shown<TrustedNoticeDialog>().isEmpty());
+    }
+
+    // Each plan of an uninstall has its request's id, that for several packages too, which only an app in the shell asks for.
+    void aPlanNamesItsRequest_data()
+    {
+        QTest::addColumn<QStringList>("packages");
+        QTest::newRow("one") << QStringList{QStringLiteral("chat_ui")};
+        QTest::newRow("several") << QStringList{QStringLiteral("chat_ui"), QStringLiteral("notes_ui")};
+    }
+    void aPlanNamesItsRequest()
+    {
+        QFETCH(QStringList, packages);
+        PackageCoordinator packagesOf(nullptr, nullptr, nullptr, {});
+        QSignalSpy plan(&packagesOf, &PackageCoordinator::uninstallPlanRequested);
+        QSignalSpy ended(&packagesOf, &PackageCoordinator::confirmationWithdrawn);
+        packagesOf.beginPackageConfirmation(QStringLiteral("h1"), QStringLiteral("basecamp.confirm_uninstall"),
+                                            {{QStringLiteral("names"), packages}}, QStringLiteral("package_manager_ui"));
+        QCOMPARE(plan.size(), 1);
+        packagesOf.shellIntentEnded(QStringLiteral("h1"));
+        QCOMPARE(ended.size(), 1);
+        QCOMPARE(plan.first().first().toMap().value(QStringLiteral("requestId")), ended.first().first());
+    }
+};
+
+QTEST_MAIN(RequestEndTest)
+#include "request_end_test.moc"

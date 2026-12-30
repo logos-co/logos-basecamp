@@ -21,6 +21,7 @@ set(BASECAMP_APP "${CMAKE_CURRENT_SOURCE_DIR}/../../app")
 
 set(LCN_STUBCHECK_DIR "" CACHE PATH "Prefix holding liblcn_stubcheck.a, liblcn_viewstub.a, liblcn_blake3.a")
 set(LCN_VIEW_KIT_DIR "" CACHE PATH "Prefix holding liblcn_view_kit_core.a and include/lcn/view_kit/")
+set(LCN_QT_HOST_INCLUDE_DIR "" CACHE PATH "Directory holding lcn/trusted_qt_host.h")
 find_library(LCN_STUBCHECK_LIB NAMES lcn_stubcheck PATHS "${LCN_STUBCHECK_DIR}/lib" NO_DEFAULT_PATH REQUIRED)
 find_library(LCN_VIEWSTUB_LIB NAMES lcn_viewstub PATHS "${LCN_STUBCHECK_DIR}/lib" NO_DEFAULT_PATH REQUIRED)
 find_library(LCN_BLAKE3_LIB NAMES lcn_blake3 PATHS "${LCN_STUBCHECK_DIR}/lib" NO_DEFAULT_PATH REQUIRED)
@@ -212,7 +213,20 @@ add_executable(unread_packages_test
     ${BASECAMP_APP}/views/ViewHostConfinement.cpp
 )
 target_compile_definitions(unread_packages_test PRIVATE LOGOS_BASECAMP_SHELL_MODULE=1)
-set(VIEW_OWNER_TESTS surface_ownership_test unread_packages_test)
+# A request that ends while its sheet is open, as the window has both.
+get_target_property(WINDOW_SOURCES phase5_e2e_test SOURCES)
+list(REMOVE_ITEM WINDOW_SOURCES phase5_e2e_test.cpp)
+file(GLOB TRUSTED_DIALOG_SOURCES CONFIGURE_DEPENDS ${BASECAMP_APP}/dialogs/Trusted*.h ${BASECAMP_APP}/dialogs/Trusted*.cpp)
+add_executable(request_end_test
+    request_end_test.cpp
+    ${WINDOW_SOURCES}
+    ${TRUSTED_DIALOG_SOURCES}
+    ${BASECAMP_APP}/dialogs/ConsentPromptDialog.cpp
+    ${BASECAMP_APP}/dialogs/SecretInputWidget.cpp
+)
+target_compile_definitions(request_end_test PRIVATE LOGOS_BASECAMP_SHELL_MODULE=1)
+target_include_directories(request_end_test PRIVATE "${LCN_QT_HOST_INCLUDE_DIR}")
+set(VIEW_OWNER_TESTS surface_ownership_test unread_packages_test request_end_test)
 
 if(UNIX AND NOT APPLE)
     # The same in the older start, with its real surface and a script in the view host's place. The test

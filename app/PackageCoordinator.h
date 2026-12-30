@@ -153,6 +153,7 @@ signals:
     void changeNotice(const QString& title, const QString& name, const QString& message);
     void installRequested(const QString& name, const QString& repositoryUrl);
     void installedPackagesRead(const QVariantList& packages);
+    // `requestId` in the plan is the one whose end closes the sheet (confirmationWithdrawn).
     void uninstallPlanRequested(const QVariantMap& plan);
     void dependencyDataReadyChanged();
     void installedUnknownChanged();
@@ -233,7 +234,8 @@ private:
                                  const QStringList& installedDependents,
                                  const QString& kind,
                                  bool multi,
-                                 const QString& requesterName = QString()) const;
+                                 const QString& requestId,
+                                 const QString& requesterName) const;
     QVariantMap installedRecord(const QString& name) const;
     void configureTrust();
 
@@ -248,6 +250,8 @@ private:
     std::function<QByteArray(const QString&)> m_inspectedSigner;
     // Runs `change` once m_beforeChange lets it; else tells the person and answers the request.
     void whenStillAsked(const QString& requestId, const QString& name, std::function<void()> change);
+    // The person said yes to a request that has ended: nothing was done, and they read it.
+    void tellRequestEnded(const QString& name, bool install);
 
     QString m_pendingInstallRequestId;
     QString m_pendingInstallName;

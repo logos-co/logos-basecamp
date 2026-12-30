@@ -26,6 +26,7 @@
 , basecampInstallerCommon
 , lcnQtGuard  # [G1159] logos-qt-host's guard library (LcnQt::guard)
 , lcnQtHost
+, qtHostPkg  # lcn/trusted_qt_host.h
 , lcnViewKit
 , logosdPkg
 , logosctlPkg
@@ -83,7 +84,8 @@ common.stdenv.mkDerivation {
       -DCMAKE_OSX_DEPLOYMENT_TARGET=14.4 \
       -DCMAKE_PREFIX_PATH="${logosSdkCpp};${logosViewModule};${logosViewModuleRuntime};${basecampInstallerCommon};${lcnQtGuard}" \
       -DLCN_STUBCHECK_DIR="${lcnQtHost}" \
-      -DLCN_VIEW_KIT_DIR="${lcnViewKit}"
+      -DLCN_VIEW_KIT_DIR="${lcnViewKit}" \
+      -DLCN_QT_HOST_INCLUDE_DIR="${qtHostPkg}/include"
     cmake --build build-phase5-e2e
     runHook postBuild
   '';
