@@ -231,7 +231,7 @@ logosctl policy add-rule --file merged.cbor --merge-into-existing --kind issue -
 ## 3. Automated Test Suites & CI Gates
 
 ```bash
-# Full verification suite for the current host platform (39 checks on x86_64-linux, 21 on aarch64-darwin)
+# Full verification suite for the current host platform
 nix flake check --no-update-lock-file
 
 # Unit, QML, mock, and QML guard checks
@@ -257,3 +257,22 @@ On native Windows 11, run `tests/windows/run-basecamp-win-e2e.ps1` against the e
 it starts Basecamp for persons whose folder has a space, an accent or Cyrillic letters, and with a `logosd` that is slow or
 hangs. While the `ucrt-gate` names
 programs without a UTF-8 manifest, give it `-ManifestsBeside` too.
+
+### What CI runs, and when
+
+Every check runs in one job of `.github/workflows/checks.yml`, at one level for each system. The table is in `ci/levels.py`:
+
+| Level | When | What |
+|---|---|---|
+| `push` | a push to `master`, a pull request | x86-64 Linux without the launcher's and Form B's tests, the AppImage on Ubuntu 26.04, macOS unit tests and the app, the Windows installer |
+| `nightly` | 03:00 UTC on `master` | arm64 Linux, the launcher, Form B, the offline catalogue, macOS with a real `logosd`, the test programs for Windows |
+| `full` | a push to `release/**`, before the release is made | both |
+
+Any level by hand, on any branch: `gh workflow run nightly.yml --ref <branch> -f level=push`.
+
+A new check in `flake.nix` needs a place in `checks.yml`. Until it has one, and whenever a workflow or a file in `ci/` names something
+that the flake does not have, this is red:
+
+```bash
+nix build .#checks.x86_64-linux.ci-workflows -L   # or aarch64-linux, aarch64-darwin: the same check
+```

@@ -1454,6 +1454,11 @@ PY
         phase5-e2e-test = self.packages.${system}.phase5-e2e-test;
         # [q1 item 5 plan §6] What is released is built and audited by the checks too.
         bin-bundle-dir = self.packages.${system}.bin-bundle-dir;
+        ci-workflows = import ./nix/ci-workflows.nix {
+          inherit pkgs;
+          src = ./.;
+          names = lib.mapAttrs (_: lib.mapAttrs (_: builtins.attrNames)) { inherit (self) packages checks; };
+        };
         # src/Basecamp/Installer is a copy of basecamp-installer-common's QML, at the revision that the flake pins, and the
         # sentences that it has are not written a second time in Basecamp's own sources.
         shared-installer-words = pkgs.runCommand "logos-basecamp-shared-installer-words" { nativeBuildInputs = [ pkgs.python3 ]; } ''

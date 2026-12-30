@@ -39,7 +39,8 @@ pipeline {
   stages {
     stage('Smoke Test') {
       steps { script {
-        nix.flake('smoke-test-bundle')
+        /* Starts bin/LogosBasecamp until its first QML engine. Nothing starts the packed .app yet. */
+        nix.flake('qml-debugger-test')
       } }
     }
 

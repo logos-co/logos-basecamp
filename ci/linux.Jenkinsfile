@@ -46,7 +46,8 @@ pipeline {
   stages {
     stage('Smoke Test') {
       steps { script {
-        nix.flake('smoke-test')
+        /* Starts bin/LogosBasecamp with a real logosd. */
+        nix.flake('b1-e2e-test')
       } }
     }
 

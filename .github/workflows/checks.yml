@@ -1,0 +1,419 @@
+name: Checks
+
+# What Basecamp's CI builds and tests, for build.yml (pushes, pull requests, releases) and nightly.yml. No run starts from this file.
+#
+# Every check of the flake is in one job here, and every job in one level: ci/levels.py has the table. `push` is what each push and
+# pull request pays for; `nightly` is the rest; `full` is both, for a release. The flake's check `ci-workflows` holds this file, the
+# table and the flake together, so a check that nobody runs, or a name that is not there, is red on any machine.
+#
+# Nix and the Logos cache come from logos-co/setup-nix-cache-action: it chooses the cache (public on master, ci elsewhere), and without
+# a token, as in a pull request from a fork, it only reads.
+
+on:
+  workflow_call:
+    inputs:
+      level:
+        description: push, nightly or full
+        required: true
+        type: string
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      linux: ${{ steps.plan.outputs.linux }}
+      linux-long: ${{ steps.plan.outputs.linux-long }}
+      appimage: ${{ steps.plan.outputs.appimage }}
+      linux-floor: ${{ steps.plan.outputs.linux-floor }}
+      macos: ${{ steps.plan.outputs.macos }}
+      macos-long: ${{ steps.plan.outputs.macos-long }}
+      macos-app: ${{ steps.plan.outputs.macos-app }}
+      windows: ${{ steps.plan.outputs.windows }}
+      windows-long: ${{ steps.plan.outputs.windows-long }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: The jobs of this level
+        id: plan
+        env:
+          LEVEL: ${{ inputs.level }}
+        run: python3 ci/levels.py plan "$LEVEL" | tee -a "$GITHUB_OUTPUT"
+
+  linux:
+    needs: plan
+    if: needs.plan.outputs.linux != '[]'
+    environment: ${{ github.ref == 'refs/heads/master' && 'public-cache' || '' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.linux) }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: logos-co/setup-nix-cache-action@v1
+        with:
+          attic-token-ci: ${{ secrets.ATTIC_TOKEN_CI }}
+          attic-token-public: ${{ secrets.ATTIC_TOKEN_PUBLIC }}
+
+      # Seconds each. Basecamp goes by sentences of the core's (state-words, crash-words, opening-words), and
+      # shows the words of basecamp-installer-common.
+      - name: Texts that must agree with other repositories, and the workflows themselves
+        run: >-
+          nix build --no-link -L --keep-going
+          .#checks.${{ matrix.arch }}.ci-workflows .#checks.${{ matrix.arch }}.state-words .#checks.${{ matrix.arch }}.crash-words
+          .#checks.${{ matrix.arch }}.opening-words .#checks.${{ matrix.arch }}.shared-installer-words
+          .#checks.${{ matrix.arch }}.installer-revisions .#checks.${{ matrix.arch }}.theme-literals .#generated-current
+          .#evil-app-same
+
+      - name: Unit tests
+        if: ${{ !cancelled() }}
+        run: >-
+          nix build --no-link -L --keep-going
+          .#unit-tests .#b1-unit-tests .#qml-tests .#mock-tests .#sandbox-test
+
+      # A gate that was never seen to fail is like a broken one, so each comes with its negative.
+      - name: One runtime, one shell, one build of each library; and each gate's control
+        if: ${{ !cancelled() }}
+        run: >-
+          nix build --no-link -L --keep-going
+          .#symbol-gate .#symbol-gate-negative .#shell-single-image-gate .#shell-single-image-gate-bundle
+          .#shell-single-image-gate-negative .#link-gate .#link-gate-negative .#direct-static-modules .#bin-bundle-dir
+
+      - name: What the bundle asks of the host
+        if: ${{ !cancelled() }}
+        run: >-
+          nix build --no-link -L --keep-going
+          .#glibc-gate .#glibc-gate-negative .#glibc-repoint-test .#host-sonames-gate .#host-sonames-gate-negative
+
+      - name: The shell with a real logosd, and the catalogue
+        if: ${{ !cancelled() }}
+        run: >-
+          nix build --no-link -L --keep-going
+          .#live-daemon-test .#phase5-e2e-test .#b1-e2e-test .#catalogue-test
+
+      - name: The whole program, with what the apps ask, in Form A
+        if: ${{ !cancelled() }}
+        run: >-
+          nix build --no-link -L --keep-going
+          .#intents-e2e-test
+
+  linux-long:
+    needs: plan
+    if: needs.plan.outputs.linux-long != '[]'
+    environment: ${{ github.ref == 'refs/heads/master' && 'public-cache' || '' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.linux-long) }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: logos-co/setup-nix-cache-action@v1
+        with:
+          attic-token-ci: ${{ secrets.ATTIC_TOKEN_CI }}
+          attic-token-public: ${{ secrets.ATTIC_TOKEN_PUBLIC }}
+
+      - name: The launcher
+        run: >-
+          nix build --no-link -L --keep-going
+          .#launcher-end-test .#launcher-waits-test .#launcher-renew-test .#launcher-own-rules-test .#launcher-own-rules-apps-test
+          .#launcher-web-install-test
+
+      - name: The offline catalogue, and the apps' store
+        if: ${{ !cancelled() }}
+        run: >-
+          nix build --no-link -L --keep-going
+          .#offline-catalogue-e2e-test .#b2-e2e-test
+
+      - name: Form B, all views in one process
+        if: ${{ !cancelled() }}
+        run: >-
+          nix build --no-link -L --keep-going
+          .#intents-form-b-e2e-test .#b2-form-b-e2e-test .#launcher-end-form-b-test .#launcher-renew-form-b-test
+
+      - name: Form B's gates and packages, and no QML debugger in either form
+        if: ${{ !cancelled() }}
+        run: >-
+          nix build --no-link -L --keep-going
+          .#symbol-gate-form-b .#link-gate-form-b .#shell-single-image-gate-form-b .#shell-single-image-gate-bundle-form-b
+          .#glibc-gate-form-b .#host-sonames-gate-form-b .#no-wayland-gate-form-b .#bin-bundle-dir-form-b .#bin-appimage-form-b
+          .#qml-debugger-test
+
+  appimage:
+    needs: plan
+    if: needs.plan.outputs.appimage != '[]'
+    environment: ${{ github.ref == 'refs/heads/master' && 'public-cache' || '' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.appimage) }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: logos-co/setup-nix-cache-action@v1
+        with:
+          attic-token-ci: ${{ secrets.ATTIC_TOKEN_CI }}
+          attic-token-public: ${{ secrets.ATTIC_TOKEN_PUBLIC }}
+
+      - name: The AppImage
+        run: nix build .#bin-appimage --out-link result-appimage -L
+
+      - name: Rename it with its architecture
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          src=$(find -L result-appimage -name '*.AppImage' -type f -print -quit)
+          cp "$src" "logos-basecamp-${ARCH%%-*}.AppImage"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: appimage-${{ matrix.arch }}
+          path: logos-basecamp-*.AppImage
+          if-no-files-found: error
+
+  # [G1202] The Linux floor. The AppImage asks the host for glibc 2.43 at most, so it runs on Ubuntu 26.04 or later: the gates of
+  # `linux` check that in Nix, and here the file that `appimage` made, which is the one a release publishes, starts on the runner,
+  # 26.04 itself (scripts/linux-floor-check.sh: needs, ldd -r, the bundled sqlite under the host's libm, offscreen and xcb starts, and
+  # the AppImage file under Wayland with one app's view open and confined). The README's "Ubuntu 26.04 or later" rests on this job.
+  linux-floor:
+    needs: [plan, appimage]
+    if: needs.plan.outputs.linux-floor != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.linux-floor) }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: appimage-${{ matrix.arch }}
+          path: ${{ runner.temp }}/appimage
+
+      # The host libraries are the list's packages (nix/host-libraries.txt), not what the image happens to carry.
+      - name: What the start check needs from the runner, and the list's packages
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          mapfile -t libs < <(awk -v a="${ARCH%%-*}" '{ sub(/#.*/, "") } NF == 0 { next } $1 == "run-time" { print $2; next }
+            NF == 2 || $3 == a { print $2 }' nix/host-libraries.txt | sort -u)
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends fuse3 xvfb weston binutils python3 "${libs[@]}"
+
+      - name: The AppImage on Ubuntu 26.04
+        run: |
+          app=$(find "$RUNNER_TEMP/appimage" -name '*.AppImage' -type f -print -quit)
+          HOST_FILES="$RUNNER_TEMP/floor/host-files.txt" scripts/linux-floor-check.sh "$app" "$RUNNER_TEMP/floor"
+          cat "$RUNNER_TEMP/floor/host-files.txt"
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: linux-floor-${{ matrix.arch }}
+          path: |
+            ${{ runner.temp }}/floor/*.log
+            ${{ runner.temp }}/floor/*.txt
+            ${{ runner.temp }}/floor/home/**/*.log
+
+  macos:
+    needs: plan
+    if: needs.plan.outputs.macos != '[]'
+    environment: ${{ github.ref == 'refs/heads/master' && 'public-cache' || '' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.macos) }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: logos-co/setup-nix-cache-action@v1
+        with:
+          attic-token-ci: ${{ secrets.ATTIC_TOKEN_CI }}
+          attic-token-public: ${{ secrets.ATTIC_TOKEN_PUBLIC }}
+
+      - name: Texts that must agree with other repositories, and the workflows themselves
+        run: >-
+          nix build --no-link -L --keep-going
+          .#checks.${{ matrix.arch }}.ci-workflows .#checks.${{ matrix.arch }}.state-words .#checks.${{ matrix.arch }}.crash-words
+          .#checks.${{ matrix.arch }}.opening-words .#checks.${{ matrix.arch }}.shared-installer-words
+          .#checks.${{ matrix.arch }}.installer-revisions .#checks.${{ matrix.arch }}.theme-literals .#generated-current
+          .#evil-app-same
+
+      - name: Unit tests
+        if: ${{ !cancelled() }}
+        run: >-
+          nix build --no-link -L --keep-going
+          .#unit-tests .#b1-unit-tests .#qml-tests .#mock-tests .#sandbox-test
+
+  macos-long:
+    needs: plan
+    if: needs.plan.outputs.macos-long != '[]'
+    environment: ${{ github.ref == 'refs/heads/master' && 'public-cache' || '' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.macos-long) }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: logos-co/setup-nix-cache-action@v1
+        with:
+          attic-token-ci: ${{ secrets.ATTIC_TOKEN_CI }}
+          attic-token-public: ${{ secrets.ATTIC_TOKEN_PUBLIC }}
+
+      - name: The shell with a real logosd, and the catalogue
+        run: >-
+          nix build --no-link -L --keep-going
+          .#live-daemon-test .#phase5-e2e-test .#catalogue-test
+
+      - name: One shell in each process, no QML debugger, and the bundle's folder
+        if: ${{ !cancelled() }}
+        run: >-
+          nix build --no-link -L --keep-going
+          .#shell-single-image-gate .#shell-single-image-gate-bundle .#shell-single-image-gate-negative .#qml-debugger-test
+          .#bin-bundle-dir
+
+  macos-app:
+    needs: plan
+    if: needs.plan.outputs.macos-app != '[]'
+    environment: ${{ github.ref == 'refs/heads/master' && 'public-cache' || '' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.macos-app) }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: logos-co/setup-nix-cache-action@v1
+        with:
+          attic-token-ci: ${{ secrets.ATTIC_TOKEN_CI }}
+          attic-token-public: ${{ secrets.ATTIC_TOKEN_PUBLIC }}
+
+      - name: The app
+        run: nix build .#bin-macos-app --out-link result -L
+
+      - name: One runtime, one build of each library; and each gate's control
+        if: ${{ !cancelled() }}
+        run: >-
+          nix build --no-link -L --keep-going
+          .#symbol-gate .#symbol-gate-negative .#link-gate .#link-gate-negative
+
+      - name: Package app bundle as tarball
+        run: |
+          app=$(find result/ -name '*.app' -maxdepth 1 -print -quit)
+          tar -czf logos-basecamp-aarch64-unsigned.app.tar.gz -C result "$(basename "$app")"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-app-aarch64-darwin
+          path: logos-basecamp-aarch64-unsigned.app.tar.gz
+          if-no-files-found: error
+
+  # Windows is cross-built on Linux and never started here: its programs run on a Windows machine (tests/windows). So what a build can
+  # see is all there is: PE has no symbol interposition, and a second runtime that Linux and macOS would merge is fatal there.
+  windows:
+    needs: plan
+    if: needs.plan.outputs.windows != '[]'
+    environment: ${{ github.ref == 'refs/heads/master' && 'public-cache' || '' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.windows) }}
+    # Self-hosted when the repository's variable WINDOWS_RUNNER holds a JSON label array (["self-hosted","linux","x64"]).
+    runs-on: ${{ fromJSON(vars.WINDOWS_RUNNER || '["ubuntu-latest"]') }}
+    # The Qt for Windows takes more than 90 minutes on a runner that finds none in the cache.
+    timeout-minutes: 300
+    steps:
+      # Frees a self-hosted workspace that an earlier run left read-only. Before the checkout, whose own clean fails on one.
+      - name: Make the persisted workspace writable
+        run: chmod -R u+w . || true
+
+      - uses: actions/checkout@v4
+
+      - uses: logos-co/setup-nix-cache-action@v1
+        with:
+          attic-token-ci: ${{ secrets.ATTIC_TOKEN_CI }}
+          attic-token-public: ${{ secrets.ATTIC_TOKEN_PUBLIC }}
+
+      - name: One runtime, only the UCRT; and the gate's control
+        run: >-
+          nix build --no-link -L --keep-going
+          .#packages.x86_64-windows.ucrt-gate .#packages.x86_64-windows.symbol-gate .#packages.x86_64-windows.symbol-gate-negative
+
+      # No release while a program of the package lacks the UTF-8 manifest: a person whose folder has an accent
+      # could not start Basecamp (G1464). With a VERSION file the installer below needs this gate too.
+      - name: UTF-8 manifests, for a release
+        if: startsWith(github.ref, 'refs/heads/release/')
+        run: nix build .#packages.x86_64-windows.ucrt-gate-release --no-link -L
+
+      # The installer is the only Windows artifact. nix/windows-installer.nix builds bin-bundle-dir and looks at what it packs.
+      - name: The installer
+        run: nix build .#packages.x86_64-windows.bin-installer -L -o result-installer
+
+      - name: Stage the installer
+        run: |
+          set -euo pipefail
+          cp -L result-installer/*-setup.exe .
+          ls -la ./*-setup.exe
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x86_64
+          path: '*-setup.exe'
+          if-no-files-found: error
+
+  windows-long:
+    needs: plan
+    if: needs.plan.outputs.windows-long != '[]'
+    environment: ${{ github.ref == 'refs/heads/master' && 'public-cache' || '' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.windows-long) }}
+    runs-on: ${{ fromJSON(vars.WINDOWS_RUNNER || '["ubuntu-latest"]') }}
+    timeout-minutes: 300
+    steps:
+      # Frees a self-hosted workspace that an earlier run left read-only. Before the checkout, whose own clean fails on one.
+      - name: Make the persisted workspace writable
+        run: chmod -R u+w . || true
+
+      - uses: actions/checkout@v4
+
+      - uses: logos-co/setup-nix-cache-action@v1
+        with:
+          attic-token-ci: ${{ secrets.ATTIC_TOKEN_CI }}
+          attic-token-public: ${{ secrets.ATTIC_TOKEN_PUBLIC }}
+
+      - name: The test programs and the apps' test for a Windows machine still build
+        run: >-
+          nix build --no-link -L --keep-going
+          .#packages.x86_64-windows.win-tests .#packages.x86_64-windows.win-apps-test
+
+  # One word for the level. GitHub counts a job that was skipped as green, so this one holds each job against the plan.
+  complete:
+    name: complete (${{ inputs.level }})
+    needs: [plan, linux, linux-long, appimage, linux-floor, macos, macos-long, macos-app, windows, windows-long]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Every job of this level is green
+        env:
+          LEVEL: ${{ inputs.level }}
+          RESULTS: ${{ toJSON(needs) }}
+        run: python3 ci/levels.py complete "$LEVEL" "$RESULTS"

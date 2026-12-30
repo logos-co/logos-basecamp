@@ -45,8 +45,8 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
     `linux-floor-check.sh` (check 6) finds each name on the runner with `ldconfig` and its package with
     `dpkg -S`. The README's list of host libraries names exactly the list's packages.
   - CI's `linux-floor` job starts the AppImage it builds on GitHub's Ubuntu 26.04 runners, x86-64 and arm64
-    (`scripts/linux-floor-check.sh`), and `release` waits for it. Once `build-appimage` is repaired, the job is
-    to test the AppImage that job uploads, which `release` publishes.
+    (`scripts/linux-floor-check.sh`), and `release` waits for it. It is the file of the job `appimage`, which `release`
+    publishes. x86-64 is in the push level and arm64 in the nightly; a release has both (`ci/levels.py`).
   - `doctests.yml`'s run job is set to `ubuntu-26.04` too, for when its bundle is back: `bin-bundle-dir-inspector`
     has not been in the flake since 9f7b6dc4. When it returns, it must go through `dirBundler`, or it asks for
     2.44.
