@@ -207,6 +207,23 @@ qt_add_qml_module(basecamp_icons_qml
         Basecamp/Icons/workspace.svg
 )
 
+# Qt compiles a module's QML while it builds, against the modules that it finds in the build folder, and does not wait for
+# the ones that it imports. Without this order the library's bytes depend on what the machine happens to build first.
+get_property(_modules DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
+list(FILTER _modules INCLUDE REGEX "^basecamp_[a-z]+_qml$")
+foreach(_module IN LISTS _modules)
+    qt_query_qml_module(${_module} QML_FILES _files)
+    foreach(_file IN LISTS _files)
+        file(STRINGS "${_file}" _imports REGEX "^ *[.]?import +Basecamp[.]")
+        foreach(_import IN LISTS _imports)
+            string(REGEX REPLACE "^ *[.]?import +Basecamp[.]([A-Za-z]+).*$" "basecamp_\\1_qml" _imported "${_import}")
+            string(TOLOWER "${_imported}" _imported)
+            if(NOT _imported STREQUAL _module)
+                add_dependencies(${_module} ${_imported})
+            endif()
+        endforeach()
+    endforeach()
+endforeach()
 
 # Registers the STATIC qml module plugins with this target. Without it the
 # resource roots exist but nothing imports them.
