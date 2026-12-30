@@ -316,6 +316,64 @@ private slots:
         QCOMPARE(hidden.size(), 0);
     }
 
+    // The Quit has failed while the person works in another program: nothing opens, and an app that asks has the mark and one message.
+    void whoIsNotThereIsTold() {
+        QSignalSpy tells(m_gate.get(), &SheetGate::tell), hidden(m_gate.get(), &SheetGate::hiddenChanged);
+        QList<bool> marks;
+        connect(m_gate.get(), &SheetGate::appWaits, this, [&](bool waits) { marks << waits; });
+        const auto asks = [this](const char* name) {
+            m_gate->openForApp(sheet(QString::fromLatin1(name)), [] { QFAIL("refused, although the window is there or its icon"); });
+        };
+        const auto comes = [this] {
+            m_gate->goOn();
+            m_gate->openNext(sheet(QStringLiteral("quitFailedDialog")));
+            for (const char* name : {"quitFailedDialog", "first", "second"}) {
+                QTRY_COMPARE(onTheScreen(*m_window), QStringList{QString::fromLatin1(name)});
+                named(QString::fromLatin1(name))->reject();
+            }
+            QTRY_COMPARE(onTheScreen(*m_window), QStringList());
+        };
+        m_gate->stop();
+        m_gate->goOn(false);
+        m_gate->windowShown();
+        asks("first");
+        asks("second");
+        QTest::qWait(50);
+        QCOMPARE(onTheScreen(*m_window), QStringList());
+        QCOMPARE(tells.count(), 1);
+        QCOMPARE(marks, QList<bool>{true});
+        comes();
+        QCOMPARE(marks, (QList<bool>{true, false}));
+        QCOMPARE(hidden.count(), 0);
+
+        // The X before they come: hidden as ever, which says once more that somebody waits. The window alone brings nothing.
+        m_gate->stop();
+        m_gate->goOn(false);
+        asks("first");
+        theX();
+        QCOMPARE(hidden.count(), 1);
+        asks("second");
+        QCOMPARE(tells.count(), 3);
+        back();
+        QTest::qWait(50);
+        QCOMPARE(onTheScreen(*m_window), QStringList());
+        comes();
+        QCOMPARE(tells.count(), 3);
+
+        // Without an icon nothing opens either; an app waits for as long as the window is there, and is refused after the X.
+        m_icon = false;
+        m_gate->stop();
+        m_gate->goOn(false);
+        bool refused = false;
+        auto* asked = sheet(QStringLiteral("confirm"));
+        m_gate->openForApp(asked, [&refused, asked] { refused = true; asked->reject(); });
+        QTest::qWait(50);
+        QCOMPARE(onTheScreen(*m_window), QStringList());
+        QVERIFY(!refused);
+        theX();
+        QTRY_VERIFY(refused);
+    }
+
     // A sheet that was open before the Quit stays in front, and is answered first.
     void whatWasOpenBeforeTheQuitStaysInFront() {
         m_gate->openForApp(sheet(QStringLiteral("confirm")), [] { QFAIL("refused, although the window is there"); });

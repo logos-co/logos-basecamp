@@ -1050,10 +1050,10 @@ def quit_failed():
     return sheet
 
 
-def quit_fails_behind(silence, put_away, meanwhile=lambda: None):
-    """The person quits, puts the window away and works in another program, and logosd does not answer. Then their keys are still that
-    program's, and Basecamp says what happened: on Linux it asks to be looked at, and says it once they come. Whether its window was on the
-    screen before that, and the sheet."""
+@contextlib.contextmanager
+def quit_failed_behind(silence, put_away, meanwhile=lambda: None):
+    """The person has quit, put the window away and works in another program, and logosd did not answer. Their keys are still that program's,
+    and on Linux nothing opens before they come. Its window, and whether that is on the screen."""
     window, words = main_window()[0], "did not end Basecamp at the Quit"
     before = shell_log().count(words)
 
@@ -1074,10 +1074,16 @@ def quit_fails_behind(silence, put_away, meanwhile=lambda: None):
         until(60, "the Quit fails", lambda: shell_log().count(words) > before)
         time.sleep(2)
         assert person.is_in_front(other), "Basecamp takes the keys"
-        there = bool(seen())
         if not WINDOWS:
             assert not person.find("Basecamp .* Could Not Quit"), "a sheet while the person works elsewhere: on X it would have the keys"
             assert person.is_asked_to_look_at(window), "nothing asks the person to come"
+        yield window, bool(seen())
+
+
+def quit_fails_behind(silence, put_away, meanwhile=lambda: None):
+    """The same, and then the person comes and reads what happened. Whether the window was on the screen before that, and the sheet."""
+    with quit_failed_behind(silence, put_away, meanwhile) as (window, there):
+        if not WINDOWS:
             person.to_front(window)
         sheet = quit_failed()
         if WINDOWS:
@@ -1923,6 +1929,24 @@ def test():
                 is_told(lambda: ask(APPS, "request_install", SHIPPED))
                 person.click(*icon)
                 says_no()
+
+                # So it is after a Quit that failed while the person worked elsewhere, also when they have closed the window since. They read
+                # first what became of their Quit.
+                for closed in False, True:
+                    with quit_failed_behind(DeafToAQuit(), person.minimise) as (window, there):
+                        if closed:
+                            person.close(window)
+                            until(5, "the shell hears that it is hidden", lambda: os.path.exists(SESS + "/window-hidden"))
+                        assert len(is_told(lambda: ask(APPS, "request_install", SHIPPED))) == 1, "the icon has its mark, and no message"
+                        person.click(*icon)
+                        sheet = quit_failed()
+                        time.sleep(1)
+                        assert not sheets("Install"), "the app's question beside it"
+                    keep_open(sheet)
+                    says_no()
+                stop()   # the Quit has stopped the apps, and their tabs say so
+                started_again()
+                open_managers()
 
                 # The panel goes, and with it what could say that somebody waits.
                 show_probe()

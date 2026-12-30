@@ -93,8 +93,9 @@ void SheetGate::stop() {
     m_watch.stop();
 }
 
-void SheetGate::goOn() {
+void SheetGate::goOn(bool somebodyIsThere) {
     m_stopped = false;
+    m_alone = !somebodyIsThere;
     lookSoon();
 }
 
@@ -109,7 +110,7 @@ void SheetGate::lookSoon() {
 }
 
 bool SheetGate::mayOpen() const {
-    return !m_stopped && !m_hidden && !m_beforeHiding && m_window && m_window->isVisible() && !isAway();
+    return !m_stopped && !m_alone && !m_hidden && !m_beforeHiding && m_window && m_window->isVisible() && !isAway();
 }
 
 bool SheetGate::isBusy() const {
@@ -136,8 +137,8 @@ void SheetGate::look() {
         emit nobodyToTell();
     }
 
-    const bool unseen = m_hidden || isAway();
-    if (!m_hidden && !(m_away && m_away())) m_told = false;
+    const bool unseen = m_hidden || m_alone || isAway();
+    if (!m_hidden && !m_alone && !(m_away && m_away())) m_told = false;
     const bool app = m_secrets > 0 || std::any_of(m_waiting.cbegin(), m_waiting.cend(), [](const Waiting& w) { return bool(w.refused); });
     if (const bool waits = unseen && app; waits != m_marked) {
         m_marked = waits;

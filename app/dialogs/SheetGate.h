@@ -52,7 +52,9 @@ public:
     // Basecamp ends: nothing opens any more, and nobody hears of the window. Before the window is taken down, which closes its sheets.
     // Whatever leaves the window usable still goes when the window does.
     void stop();
-    void goOn();   // it did not end after all
+    // It did not end after all. While nobody is there to read that, nothing opens, and of an app that asks the person is told as of a hidden
+    // window, until it goes on again with them.
+    void goOn(bool somebodyIsThere = true);
     bool isStopped() const { return m_stopped; }
 
     // How many secrets wait. They have a queue of their own, since each waits for its app too.
@@ -101,7 +103,7 @@ private:
     QPointer<QDialog> m_beforeHiding;
     QTimer m_soon, m_watch;
     int m_secrets = 0;
-    bool m_hidden = false, m_stopped = false, m_marked = false, m_told = false;
+    bool m_hidden = false, m_stopped = false, m_alone = false, m_marked = false, m_told = false;
 };
 
 }  // namespace logos::dialogs
