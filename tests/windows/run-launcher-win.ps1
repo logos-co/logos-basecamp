@@ -8,6 +8,7 @@
 #   - The X hides the window and Basecamp goes on, in windows of Windows' own; a start brings the window back, and so does what the
 #     Explorer says to a program about its icon beside the clock (G1483).
 #   - An error that nothing expected is told, in the session's log too.
+#   - A package without the built-in apps' view libraries: the launcher makes them in the session, and the apps run.
 #   - A package, a session or data in a folder that other accounts can change: Basecamp does not start and says which folder
 #     that is and what helps (G1480). Copies of the package are made for it, in a new folder directly under C:\ too.
 # Every row is tried; the exit code is 1 when any failed. Only programs of BundleDir and of those copies are ended.
@@ -400,6 +401,45 @@ try {
         Need ($end.code -eq 1 -and $end.text.Contains("an unexpected error ended the start: ")) "it is not told"
         Need ([IO.File]::ReadAllText("$base\s\logs\launcher.log").Contains("an unexpected error ended the start: ")) "it is not in the log"
         Starts $launcher "$base\s" $arguments
+    }
+
+    # The macOS app is such a package. The launcher writes the file with the rights of this person alone.
+    Row "a package without its view libraries: the launcher makes them, and the apps run" {
+        $base = Join-Path $WorkDir "views"
+        $arguments = @("--session-dir", "$base\s", "--user-dir", "$base\u")
+        New-Folder $base
+        $apps = @(Get-ChildItem -LiteralPath (Join-Path $BundleDir "share\logos-basecamp\builtins") -Recurse -Filter builtin.json | ForEach-Object {
+            $app = Get-Content -Raw -LiteralPath $_.FullName | ConvertFrom-Json
+            @{ modules = @($app.backend, $app.view); file = (Join-Path $_.DirectoryName $app.stub); made = "$base\s\built-in-views\$($app.stub_digest)\$($app.stub)" }
+        })
+        Need ($apps.Count -eq 2) "$($apps.Count) built-in apps"
+        foreach ($app in $apps) { Move-Item -LiteralPath $app.file -Destination "$($app.file).away" }
+        try {
+            $end = Finish (Begin $launcher $arguments)
+            Need ($end.code -eq 0) "exit $($end.code): $($end.text)"
+            foreach ($app in $apps) {
+                Need (Test-Path -LiteralPath $app.made) "$($app.made) is not there"
+                $who = @((Get-Acl -LiteralPath $app.made).Access | ForEach-Object { "$($_.IdentityReference) $($_.FileSystemRights)" })
+                Write-Host "   made, for: $($who -join ', ')"
+                foreach ($module in $app.modules) {
+                    $one = @("--session-dir", "$base\s", "--timeout", "60s", "module")
+                    $started = Finish (Begin $logosctl ($one + @("start", $module, "--instance", $module)))
+                    $ready = Finish (Begin $logosctl ($one + @("wait", $module, "--instance", $module, "--state", "ready")))
+                    Need ($ready.code -eq 0) "$module is not ready: $($started.text) $($ready.text)"
+                }
+            }
+            $stop = Finish (Begin $logosctl @("--session-dir", "$base\s", "daemon", "stop", "--wait"))
+            Need ($stop.code -eq 0) "logosctl daemon stop: $($stop.text)"
+            for ($i = 0; $i -lt 20 -and (Mine).Count; $i++) { Start-Sleep -Milliseconds 250 }
+            # In place of their folder lies a file: the start ends and says why.
+            Remove-Item -Recurse -Force -LiteralPath "$base\s\built-in-views"
+            [IO.File]::WriteAllText("$base\s\built-in-views", "")
+            $end = Finish (Begin $launcher $arguments)
+            Write-Host "   exit $($end.code): $($end.text)"
+            Need ($end.code -eq 1 -and $end.text.Contains("The session's folder cannot be written: $base\s") -and $end.text.Contains("$base\s\built-in-views ")) "it is not told"
+        } finally {
+            foreach ($app in $apps) { Move-Item -LiteralPath "$($app.file).away" -Destination $app.file }
+        }
     }
 
     # [G1480] The places. A new folder directly under C:\ gives every account the right to change what is in it.
