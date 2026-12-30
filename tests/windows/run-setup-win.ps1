@@ -25,8 +25,11 @@ $work = Join-Path $env:LOCALAPPDATA "lcn-setup-$PID"
 $log = Join-Path $env:TEMP "$name setup.log"
 $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 $script:rows = @()
+$script:leftOut = @()
 
 function Need([bool]$holds, [string]$what) { if (-not $holds) { throw $what } }
+# What this computer cannot have, or was not given. It fails nothing, and the summary counts it as not run.
+function Left-Out([string]$what) { $script:leftOut += $what; Write-Host "[LEFT OUT] $what" }
 function Row([string]$title, [scriptblock]$body) {
     Write-Host "== $title"
     $ok = $true
@@ -150,8 +153,8 @@ try {
             Need ($end.code -eq 3 -and $end.said.Contains("on a disk that does not keep whose a file is")) "it did not refuse"
             Need (-not (Test-Path -LiteralPath (Join-Path $DiskWithoutLists "lcn-setup-$PID"))) "something was made"
         }
-    } else { Write-Host "[LEFT OUT] a disk without access lists: -DiskWithoutLists names none" }
-    if (-not $SecondDisk) { Write-Host "[LEFT OUT] a second disk: -SecondDisk names none" }
+    } else { Left-Out "a disk without access lists: -DiskWithoutLists names none" }
+    if (-not $SecondDisk) { Left-Out "a second disk: -SecondDisk names none" }
 
     Row "the usual folder, and an update over it" {
         foreach ($i in 1, 2) { Need ((Run-Setup "").code -eq 0) "it did not install" }
@@ -201,6 +204,7 @@ try {
 }
 
 $failed = @($script:rows | Where-Object { -not $_.ok })
-Write-Host "$($script:rows.Count - $failed.Count) of $($script:rows.Count) rows passed"
+Write-Host "$($script:rows.Count - $failed.Count) of $($script:rows.Count) rows passed, $($script:leftOut.Count) not run"
+foreach ($r in $script:leftOut) { Write-Host "NOT RUN: $r" }
 foreach ($r in $failed) { Write-Host "FAILED: $($r.name)" }
 exit $(if ($failed.Count -or -not $script:rows.Count) { 1 } else { 0 })

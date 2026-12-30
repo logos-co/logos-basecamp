@@ -629,6 +629,8 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
     session there either. A name that begins with the disk's number and not with a letter is refused as well.
   - A setup program that was started with another account's password makes the folder for that account.
   - It is no protection from a launcher that was replaced.
+  - A folder that is named through the network counts as another computer's, also when that name is this computer's own (`\\localhost\...`, or
+    a letter for it). Nobody then asks whether other accounts of this computer can change it.
 - **Verification:** on Windows 11, over SSH and so as an administrator: `tst_launcher_parts` (each place, by a link and by a letter of `subst` too,
   and what is made), `run-launcher-win.ps1` (copies of the package in a new folder directly under `C:\` and on a second disk, with a twin that
   starts for each refusal; red with the package before), `run-setup-win.ps1` (the setup program, silent, under a name of its own). Once by hand:

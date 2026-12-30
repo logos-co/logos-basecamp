@@ -30,6 +30,7 @@ $launcher = Join-Path $bin "LogosBasecamp.exe"
 $bare = Join-Path $bin "LogosBasecamp-no-manifest.exe"
 $logosctl = Join-Path $bin "logosctl.exe"
 $script:rows = @()
+$script:leftOut = @()
 
 Add-Type -Namespace Lcn -Name Resources -MemberDefinition @'
 [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] public static extern IntPtr BeginUpdateResourceW(string file, bool deleteAll);
@@ -124,6 +125,8 @@ function Finish($run, [int]$seconds = 90) {
 
 function Need([bool]$holds, [string]$what) { if (-not $holds) { throw $what } }
 
+# What this computer cannot have, or was not given. It fails nothing, and the summary counts it as not run.
+function Left-Out([string]$what) { $script:leftOut += $what; Write-Host "[LEFT OUT] $what" }
 function Row([string]$name, [scriptblock]$body) {
     if ($Only -ne "" -and $name -notmatch $Only) { return }
     Write-Host "== $name"
@@ -477,7 +480,7 @@ try {
         New-Item -ItemType Directory $made | Out-Null
         try {
             if (-not ((& icacls $made) -match "(Authenticated Users|Users|Everyone).*\((M|F|W)\)")) {
-                Write-Host "[LEFT OUT] the places on ${disk}: a new folder there is not open to others"
+                Left-Out "the places on ${disk}: a new folder there is not open to others"
                 continue
             }
             Row "a package in a new folder on $disk" {
@@ -542,8 +545,8 @@ try {
                 Refused $made @("Basecamp cannot start from $made. It is on a disk that does not keep whose a file is")
             } finally { Remove-Item -Recurse -Force -LiteralPath $made -ErrorAction SilentlyContinue }
         }
-    } else { Write-Host "[LEFT OUT] a disk without access lists: -DiskWithoutLists names none" }
-    if (-not $SecondDisk) { Write-Host "[LEFT OUT] a second disk: -SecondDisk names none" }
+    } else { Left-Out "a disk without access lists: -DiskWithoutLists names none" }
+    if (-not $SecondDisk) { Left-Out "a second disk: -SecondDisk names none" }
 } finally {
     foreach ($f in $beside + $bare) { Remove-Item -Force -LiteralPath $f -ErrorAction SilentlyContinue }
     foreach ($f in $beside) { (Get-Item -LiteralPath ($f -replace '\.manifest$', '')).LastWriteTime = Get-Date }   # there is none again
@@ -551,6 +554,7 @@ try {
 }
 
 $failed = @($script:rows | Where-Object { -not $_.ok })
-Write-Host "$($script:rows.Count - $failed.Count) of $($script:rows.Count) rows passed"
+Write-Host "$($script:rows.Count - $failed.Count) of $($script:rows.Count) rows passed, $($script:leftOut.Count) not run"
+foreach ($r in $script:leftOut) { Write-Host "NOT RUN: $r" }
 foreach ($r in $failed) { Write-Host "FAILED: $($r.name)" }
 exit $(if ($failed.Count -or -not $script:rows.Count) { 1 } else { 0 })

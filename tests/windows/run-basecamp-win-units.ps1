@@ -1,4 +1,5 @@
-# The unit test programs of Basecamp's Windows package (`win-tests`), one after the other. Each has to be there and to pass.
+# The unit test programs of Basecamp's Windows package (`win-tests`), one after the other. Each has to be there and to pass. A row that a
+# program leaves out, since this account or computer cannot have what it needs, fails nothing and is counted at the end as not run.
 # They run in a copy of the package's `bin`, whose libraries they need, so the package stays as it is. One opens a window for a moment: tst_still_starting.
 param(
     [Parameter(Mandatory = $true)][string]$BundleDir,
@@ -25,6 +26,7 @@ if ($LASTEXITCODE -ne 0) { throw "$WorkDir cannot be made private: icacls $LASTE
 $tempBefore = $env:TEMP, $env:TMP
 $env:TEMP = $env:TMP = (New-Item -ItemType Directory (Join-Path $WorkDir "tmp")).FullName
 $failed = @()
+$leftOut = @()
 try {
     Copy-Item -Recurse (Join-Path $BundleDir "bin") $WorkDir
     $env:QT_QPA_PLATFORM = "offscreen"
@@ -40,7 +42,7 @@ try {
         Push-Location (Join-Path $WorkDir "bin")
         # A program's own words on its errors are no error of this script's.
         $ErrorActionPreference = "Continue"
-        & ".\$t.exe" 2>&1 | ForEach-Object { "$_" }
+        & ".\$t.exe" 2>&1 | ForEach-Object { "$_"; if ("$_" -match '^\[LEFT OUT\] (.*)') { $leftOut += "${t}: $($Matches[1])" } }
         $code = $LASTEXITCODE
         $ErrorActionPreference = "Stop"
         Pop-Location
@@ -51,5 +53,6 @@ try {
     $env:TEMP, $env:TMP = $tempBefore
     Remove-Item -Recurse -Force -LiteralPath $WorkDir -ErrorAction SilentlyContinue
 }
+foreach ($row in $leftOut) { Write-Host "NOT RUN: $row" }
 if ($failed) { throw "Failed: $($failed -join ', ')" }
-Write-Host "=== $($programs.Count) TEST PROGRAMS PASSED ==="
+Write-Host "=== $($programs.Count) TEST PROGRAMS PASSED, $($leftOut.Count) ROWS NOT RUN ==="
