@@ -118,22 +118,25 @@ def test():
         shutil.rmtree(folder)
         open(folder, "w").close()
         with session.start() as s:
-            assert s.exit(30) == 1 and CANNOT + session.dir in s.said(), s.said()
+            assert s.exit(30) == 1 and f"{CANNOT}{session.dir} | {folder} cannot be made: " in s.said(), s.said()
         assert not session.daemons()
         os.remove(folder)
         session.starts()
 
-    @step("a package whose builtin.json names another library: the start ends")
+    @step("a package whose builtin.json names another library, or a path for its name: the start ends")
     def _(session):
         path, app = next(apps())
         with open(path) as f:
             text = f.read()
         try:
-            with open(path, "w") as f:
-                f.write(text.replace(app["stub_digest"], "0" * 64))
-            with session.start() as s:
-                assert s.exit(30) == 1 and "names another view library" in s.said(), s.said()
-            assert not session.daemons()
+            for old, new, words in ((app["stub_digest"], "0" * 64, "names another view library"),
+                                    (app["stub"], "../" + app["stub"], "incomplete built-in Q5 app metadata"),
+                                    (app["stub"], "/" + app["stub"], "incomplete built-in Q5 app metadata")):
+                with open(path, "w") as f:
+                    f.write(text.replace(old, new))
+                with session.start() as s:
+                    assert s.exit(30) == 1 and words in s.said(), s.said()
+                assert not session.daemons()
         finally:
             with open(path, "w") as f:
                 f.write(text)

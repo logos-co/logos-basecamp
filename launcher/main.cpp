@@ -163,32 +163,29 @@ bool writeFileAtomic(const fs::path& p, const std::vector<std::uint8_t>& bytes, 
     (void)mode;
     fault.clear();
     OwnAccessList sec;
-    if (!sec.valid) return false;
     const std::wstring tmpW = utf8ToWide(tmp.string());
     const std::wstring dstW = utf8ToWide(p.string());
-    HANDLE h = ::CreateFileW(tmpW.c_str(), GENERIC_WRITE, 0, &sec.sa, CREATE_NEW,
-                             FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
-    if (h == INVALID_HANDLE_VALUE) return false;
+    HANDLE h = INVALID_HANDLE_VALUE;
+    const auto failed = [&](const std::string& why) {
+        if (h != INVALID_HANDLE_VALUE) ::CloseHandle(h);
+        ::DeleteFileW(tmpW.c_str());
+        fault = p.string() + " could not be written: " + why;
+        return false;
+    };
+    const auto lastError = [] { return "Windows error " + std::to_string(::GetLastError()); };
+    if (!sec.valid) return failed("Windows does not say which account this is");
+    h = ::CreateFileW(tmpW.c_str(), GENERIC_WRITE, 0, &sec.sa, CREATE_NEW,
+                      FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return failed(lastError());
     std::size_t off = 0;
     while (off < bytes.size()) {
         const DWORD chunk = static_cast<DWORD>(std::min<std::size_t>(bytes.size() - off, 1u << 20));
         DWORD wrote = 0;
-        if (!::WriteFile(h, bytes.data() + off, chunk, &wrote, nullptr) || wrote == 0) {
-            ::CloseHandle(h);
-            ::DeleteFileW(tmpW.c_str());
-            return false;
-        }
+        if (!::WriteFile(h, bytes.data() + off, chunk, &wrote, nullptr) || wrote == 0) return failed(lastError());
         off += static_cast<std::size_t>(wrote);
     }
-    if (!::FlushFileBuffers(h)) {
-        ::CloseHandle(h);
-        ::DeleteFileW(tmpW.c_str());
-        return false;
-    }
-    if (!::CloseHandle(h)) {
-        ::DeleteFileW(tmpW.c_str());
-        return false;
-    }
+    if (!::FlushFileBuffers(h)) return failed(lastError());
+    if (!::CloseHandle(std::exchange(h, INVALID_HANDLE_VALUE))) return failed(lastError());
     // The former file cannot be replaced while a program has it open and does not share that: a virus scanner or an
     // indexer, for a moment. Any other error ends it at once.
     const ULONGLONG until = ::GetTickCount64() + 2000u;
@@ -1072,7 +1069,8 @@ static int startBasecamp(const std::vector<std::string>& args) {
                 const auto stubFile = extractJsonStringField(*metaTxt, "stub");
                 const auto stubDigest = extractJsonStringField(*metaTxt, "stub_digest");
                 if (!appId || !backendMod || !viewMod || !stubFile ||
-                    appId->empty() || backendMod->empty() || viewMod->empty() || stubFile->empty()) {
+                    appId->empty() || backendMod->empty() || viewMod->empty() || stubFile->empty() ||
+                    fs::path(*stubFile).filename() != fs::path(*stubFile)) {   // a name, since the launcher may write that file
                     logFailure(sessionDir, "incomplete built-in Q5 app metadata: " + metaPath.string());
                     return 1;
                 }
@@ -1379,10 +1377,14 @@ static int startBasecamp(const std::vector<std::string>& args) {
                                           &size, why, sizeof why) == 0;
             bytes.resize(made ? size : 0);
             const fs::path folder = view.file.parent_path();
-            if (!made || !ensureDir0700(folder.parent_path()) || !ensureDir0700(folder) || !writeFileAtomic(view.file, bytes, 0600) ||
-                blake3File(view.file) != view.digest) {
-                logFailure(sessionDir, made ? "The session's folder cannot be written: " + sessPath.string()
-                                            : "no view library for " + view.module + ": " + why, !configOnly);
+            std::string cannot;
+            if (!made) cannot = "no view library for " + view.module + ": " + why;
+            else if (!ensureDir0700(folder.parent_path()) || !ensureDir0700(folder) || !writeFileAtomic(view.file, bytes, 0600))
+                cannot = "The session's folder cannot be written: " + sessPath.string();
+            else if (blake3File(view.file) != view.digest)
+                cannot = "The view library of " + view.module + " was written and reads otherwise: " + view.file.string();
+            if (!cannot.empty()) {
+                logFailure(sessionDir, cannot, !configOnly);
                 return false;
             }
         }
