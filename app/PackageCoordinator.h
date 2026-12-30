@@ -95,7 +95,10 @@ public:
                                   const QString& requesterName);
 
 public slots:
-    Q_INVOKABLE void confirmInstallGate(const QString& name,
+    // A person's yes, with the id of the request that its sheet was made for: with another one than what is pending, nothing is carried
+    // out and the person is told so.
+    Q_INVOKABLE void confirmInstallGate(const QString& requestId,
+                                        const QString& name,
                                         const QStringList& optionalNames = {},
                                         const QVariantMap& optionalVersionPins = {},
                                         bool trustPublishers = false);
@@ -108,7 +111,8 @@ public slots:
                              const QString& repositoryUrl,
                              bool allowFastLaunch = true);
 
-    Q_INVOKABLE void confirmUninstallCascade(const QString& moduleName,
+    Q_INVOKABLE void confirmUninstallCascade(const QString& requestId,
+                                             const QString& moduleName,
                                              const QStringList& optionalNames = {},
                                              const QVariantMap& optionalVersionPins = {},
                                              bool trustPublishers = false);
@@ -117,7 +121,7 @@ public slots:
     Q_INVOKABLE void removeTrustedPublisher(const QString& keyName);
     Q_INVOKABLE QStringList installedFromPublisher(const QString& did) const;
 
-    Q_INVOKABLE void confirmUninstallMultiCascade(const QStringList& moduleNames);
+    Q_INVOKABLE void confirmUninstallMultiCascade(const QString& requestId, const QStringList& moduleNames);
     Q_INVOKABLE void cancelMultiUninstall(const QStringList& moduleNames);
     Q_INVOKABLE void cancelPendingAction(const QString& moduleName);
 

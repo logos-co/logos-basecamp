@@ -75,8 +75,8 @@ TrustedDialogsController::TrustedDialogsController(MainUIBackend* backend,
                 }
                 m_activeInstall = dlg;
                 connect(dlg, &TrustedInstallDialog::confirmed, this,
-                        [this](const QString& pkg, bool trustPub) {
-                            m_backend->confirmInstallGate(pkg, {}, {}, trustPub);
+                        [this, requestId](const QString& pkg, bool trustPub) {
+                            m_backend->confirmInstallGate(requestId, pkg, {}, {}, trustPub);
                         });
                 connect(dlg, &TrustedInstallDialog::cancelled, this,
                         [this](const QString& pkg) { m_backend->cancelInstallGate(pkg); });
@@ -109,8 +109,8 @@ TrustedDialogsController::TrustedDialogsController(MainUIBackend* backend,
                 }
                 m_activeInstall = dlg;
                 connect(dlg, &TrustedInstallDialog::confirmed, this,
-                        [this](const QString& pkg, bool trustPub) {
-                            m_backend->confirmUninstallCascade(pkg, {}, {}, trustPub);
+                        [this, requestId](const QString& pkg, bool trustPub) {
+                            m_backend->confirmUninstallCascade(requestId, pkg, {}, {}, trustPub);
                         });
                 connect(dlg, &TrustedInstallDialog::cancelled, this,
                         [this](const QString& pkg) { m_backend->cancelPendingAction(pkg); });
@@ -128,13 +128,15 @@ TrustedDialogsController::TrustedDialogsController(MainUIBackend* backend,
     // Closed for its app, not by the person: that is no answer. `finished` stays connected, for trackAndOpen().
     connect(m_backend, &MainUIBackend::confirmationWithdrawn, this, [this](const QString& requestId) {
         if (requestId.isEmpty()) return;
-        if (m_activeInstall && m_activeInstall->requestId() == requestId) {
-            disconnect(m_activeInstall, &TrustedInstallDialog::cancelled, this, nullptr);
-            m_activeInstall->close();
-        }
-        if (m_activeUninstall && m_activeUninstall->requestId() == requestId) {
-            disconnect(m_activeUninstall, &TrustedUninstallDialog::cancelled, this, nullptr);
-            m_activeUninstall->close();
+        const auto open = m_openDialogs;   // each one that is open: an unload's sheet may have come after it
+        for (QDialog* dlg : open) {
+            if (auto* install = qobject_cast<TrustedInstallDialog*>(dlg); install && install->requestId() == requestId) {
+                disconnect(install, &TrustedInstallDialog::cancelled, this, nullptr);
+                install->close();
+            } else if (auto* uninstall = qobject_cast<TrustedUninstallDialog*>(dlg); uninstall && uninstall->requestId() == requestId) {
+                disconnect(uninstall, &TrustedUninstallDialog::cancelled, this, nullptr);
+                uninstall->close();
+            }
         }
     });
 
@@ -158,10 +160,9 @@ TrustedDialogsController::TrustedDialogsController(MainUIBackend* backend,
             else if (!spec.targets.isEmpty()) m_backend->cancelPendingAction(spec.targets.first());
             return;
         }
-        m_activeUninstall = dlg;
         connect(dlg, &TrustedUninstallDialog::confirmed, this, [this](const UninstallDialogSpec& s) {
-            if (s.isMulti) m_backend->confirmUninstallMultiCascade(s.targets);
-            else if (!s.targets.isEmpty()) m_backend->confirmUninstallCascade(s.targets.first());
+            if (s.isMulti) m_backend->confirmUninstallMultiCascade(s.requestId, s.targets);
+            else if (!s.targets.isEmpty()) m_backend->confirmUninstallCascade(s.requestId, s.targets.first());
         });
         connect(dlg, &TrustedUninstallDialog::cancelled, this, [this](const UninstallDialogSpec& s) {
             if (s.isMulti) m_backend->cancelMultiUninstall(s.targets);
@@ -183,7 +184,6 @@ TrustedDialogsController::TrustedDialogsController(MainUIBackend* backend,
                     m_backend->cancelPendingAction(name);
                     return;
                 }
-                m_activeUninstall = dlg;
                 connect(dlg, &TrustedUninstallDialog::confirmed, this,
                         [this, name](const UninstallDialogSpec&) { m_backend->confirmUnloadCascade(name); });
                 connect(dlg, &TrustedUninstallDialog::cancelled, this,
@@ -338,7 +338,6 @@ void TrustedDialogsController::closeAll() {
     auto list = std::move(m_openDialogs);
     m_openDialogs.clear();
     m_activeInstall = nullptr;
-    m_activeUninstall = nullptr;
     m_activeIntentChooser = nullptr;
     for (const QPointer<QDialog>& p : list) {
         if (p) {

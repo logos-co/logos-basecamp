@@ -46,7 +46,6 @@ private:
     QList<QPointer<QDialog>> m_openDialogs;
     QPointer<TrustedInstallDialog> m_activeInstall;
     QVariantMap m_installTrust;   // the verdict that came last; an install's comes just before its sheet is asked for
-    QPointer<TrustedUninstallDialog> m_activeUninstall;
     QPointer<TrustedIntentChooserDialog> m_activeIntentChooser;
 };
 

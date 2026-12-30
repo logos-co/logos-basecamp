@@ -256,16 +256,16 @@ void PackageCoordinator::beginPackageConfirmation(const QString& dispatchId,
     finishIntent(dispatchId, false, QStringLiteral("unsupported"));
 }
 
-void PackageCoordinator::confirmInstallGate(const QString& name,
+void PackageCoordinator::confirmInstallGate(const QString& requestId,
+                                            const QString& name,
                                             const QStringList& optionalNames,
                                             const QVariantMap& optionalVersionPins,
                                             bool trustPublishers)
 {
-    if (m_pendingInstallName != name || m_pendingInstallRequestId.isEmpty()) {
+    if (requestId.isEmpty() || m_pendingInstallRequestId != requestId) {
         tellRequestEnded(name, /*install=*/true);
         return;
     }
-    const QString requestId = m_pendingInstallRequestId;
     m_pendingInstallRequestId.clear();
     m_pendingInstallName.clear();
 
@@ -342,12 +342,13 @@ void PackageCoordinator::whenStillAsked(const QString& requestId, const QString&
     });
 }
 
-void PackageCoordinator::confirmUninstallCascade(const QString& moduleName,
+void PackageCoordinator::confirmUninstallCascade(const QString& requestId,
+                                                 const QString& moduleName,
                                                  const QStringList& optionalNames,
                                                  const QVariantMap& optionalVersionPins,
                                                  bool trustPublishers)
 {
-    if (m_pendingAction.op != PendingOp::UninstallCascade || m_pendingAction.name != moduleName) {
+    if (m_pendingAction.op != PendingOp::UninstallCascade || requestId.isEmpty() || m_pendingAction.intentRequestId != requestId) {
         tellRequestEnded(moduleName, /*install=*/false);
         return;
     }
@@ -383,10 +384,10 @@ void PackageCoordinator::confirmUninstallCascade(const QString& moduleName,
     });
 }
 
-void PackageCoordinator::confirmUninstallMultiCascade(const QStringList& moduleNames)
+void PackageCoordinator::confirmUninstallMultiCascade(const QString& requestId, const QStringList& moduleNames)
 {
     const QString names = moduleNames.join(QStringLiteral(", "));
-    if (m_pendingAction.op != PendingOp::MultiUninstallCascade) {
+    if (m_pendingAction.op != PendingOp::MultiUninstallCascade || requestId.isEmpty() || m_pendingAction.intentRequestId != requestId) {
         tellRequestEnded(names, /*install=*/false);
         return;
     }

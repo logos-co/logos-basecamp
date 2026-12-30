@@ -259,6 +259,21 @@ private slots:
         QVERIFY(m_module->answers.isEmpty());
     }
 
+    // The sheet to stop other modules may have come after it.
+    void anUninstallsSheetGoesWithItsRequestBehindAnotherOne()
+    {
+        m_module->ask(QStringLiteral("h1"), kUninstall, QStringLiteral("chat_ui"));
+        look();
+        QTRY_COMPARE(sheets().size(), 1);
+        emit m_window->unloadCascadeConfirmationRequested(QStringLiteral("wallet_module"), {QStringLiteral("wallet_ui")});
+        QTRY_COMPARE(sheets().size(), 2);
+        m_module->end(QStringLiteral("h1"));
+        look();
+        QTRY_COMPARE(sheets().size(), 1);
+        QCOMPARE(packageOf(sheets().first()), QStringLiteral("wallet_module"));
+        QVERIFY(m_module->answers.isEmpty());
+    }
+
     void theChooserGoesWithItsRequest()
     {
         emit m_window->intentChooserRequested(QStringLiteral("c1"), QStringLiteral("wallet.send"), QStringLiteral("notes_ui"),
@@ -299,15 +314,43 @@ private slots:
     {
         QFETCH(QStringList, packages);
         QFETCH(bool, install);
-        if (install) m_window->confirmInstallGate(packages.first());
-        else if (packages.size() == 1) m_window->confirmUninstallCascade(packages.first());
-        else m_window->confirmUninstallMultiCascade(packages);
+        if (install) m_window->confirmInstallGate(QStringLiteral("h1"), packages.first());
+        else if (packages.size() == 1) m_window->confirmUninstallCascade(QStringLiteral("h1"), packages.first());
+        else m_window->confirmUninstallMultiCascade(QStringLiteral("h1"), packages);
         QTRY_COMPARE(shown<TrustedNoticeDialog>().size(), 1);
         const QString said = words(shown<TrustedNoticeDialog>().first());
         QVERIFY2(said.contains(packages.join(QLatin1String(", ")) + (install ? QLatin1String(" was not installed")
                                                                              : QLatin1String(" was not uninstalled"))),
                  qUtf8Printable(said));
         QVERIFY(m_module->answers.isEmpty());
+    }
+
+    // The app asked for the same once more. A yes to the first request is no yes to the second.
+    void aYesIsForItsOwnRequestOnly_data() { aYesWithNoRequestIsAnsweredInWords_data(); }
+    void aYesIsForItsOwnRequestOnly()
+    {
+        QFETCH(QStringList, packages);
+        QFETCH(bool, install);
+        PackageCoordinator packagesOf(nullptr, nullptr, nullptr, {});
+        QSignalSpy told(&packagesOf, &PackageCoordinator::changeNotice);
+        QSignalSpy ended(&packagesOf, &PackageCoordinator::confirmationWithdrawn);
+        const auto sayYes = [&](const QString& requestId) {
+            if (install) packagesOf.confirmInstallGate(requestId, packages.first());
+            else if (packages.size() == 1) packagesOf.confirmUninstallCascade(requestId, packages.first());
+            else packagesOf.confirmUninstallMultiCascade(requestId, packages);
+        };
+        packagesOf.beginPackageConfirmation(
+            QStringLiteral("h2"), install ? QStringLiteral("basecamp.confirm_install") : QStringLiteral("basecamp.confirm_uninstall"),
+            install ? QVariantMap{{QStringLiteral("name"), packages.first()}} : QVariantMap{{QStringLiteral("names"), packages}},
+            QStringLiteral("package_manager_ui"));
+        sayYes(QStringLiteral("h1"));
+        QCOMPARE(told.size(), 1);
+        QVERIFY2(told.first().last().toString().contains(packages.join(QLatin1String(", "))), qUtf8Printable(told.first().last().toString()));
+        sayYes(QString());
+        QCOMPARE(told.size(), 2);
+
+        packagesOf.shellIntentEnded(QStringLiteral("h2"));   // it was still open
+        QCOMPARE(ended.size(), 1);
     }
 
     // The control: one that is still open is carried out and answered, and nobody is told that it ended.

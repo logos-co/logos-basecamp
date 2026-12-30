@@ -1525,13 +1525,13 @@ void MainUIBackend::beginIntentInstall(const QString& providerName)
 QString MainUIBackend::displayNameFor(const QString& n) const {
     return m_packageCoordinator ? m_packageCoordinator->displayNameFor(n) : n;
 }
-void MainUIBackend::confirmUninstallCascade(const QString& n, const QStringList& optionalNames, const QVariantMap& optionalVersionPins, bool trustPublishers) { m_packageCoordinator->confirmUninstallCascade(n, optionalNames, optionalVersionPins, trustPublishers); }
-void MainUIBackend::confirmUninstallMultiCascade(const QStringList& names) { m_packageCoordinator->confirmUninstallMultiCascade(names); }
+void MainUIBackend::confirmUninstallCascade(const QString& requestId, const QString& n, const QStringList& optionalNames, const QVariantMap& optionalVersionPins, bool trustPublishers) { m_packageCoordinator->confirmUninstallCascade(requestId, n, optionalNames, optionalVersionPins, trustPublishers); }
+void MainUIBackend::confirmUninstallMultiCascade(const QString& requestId, const QStringList& names) { m_packageCoordinator->confirmUninstallMultiCascade(requestId, names); }
 void MainUIBackend::cancelMultiUninstall(const QStringList& names)         { m_packageCoordinator->cancelMultiUninstall(names); }
 void MainUIBackend::refreshOptionalPreview(const QString& n, const QVariantMap& selection,
                                             const QVariantMap& optionalPins)
 { m_packageCoordinator->refreshOptionalPreview(n, selection, optionalPins); }
-void MainUIBackend::confirmInstallGate(const QString& n, const QStringList& optionalNames, const QVariantMap& optionalVersionPins, bool trustPublishers) { m_packageCoordinator->confirmInstallGate(n, optionalNames, optionalVersionPins, trustPublishers); }
+void MainUIBackend::confirmInstallGate(const QString& requestId, const QString& n, const QStringList& optionalNames, const QVariantMap& optionalVersionPins, bool trustPublishers) { m_packageCoordinator->confirmInstallGate(requestId, n, optionalNames, optionalVersionPins, trustPublishers); }
 void MainUIBackend::cancelInstallGate(const QString& n)       { m_packageCoordinator->cancelInstallGate(n); }
 void MainUIBackend::openApp(const QString& name, const QString& repositoryUrl, bool allowFastLaunch)
 { m_packageCoordinator->openApp(name, repositoryUrl, allowFastLaunch); }

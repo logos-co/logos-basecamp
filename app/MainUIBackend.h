@@ -313,8 +313,8 @@ public slots:
     // UIPluginManager; uninstall/upgrade cascade lives on PackageCoordinator.
     // cancelPendingAction fans out to both so the un-involved one no-ops.
     Q_INVOKABLE void confirmUnloadCascade(const QString& moduleName);
-    Q_INVOKABLE void confirmUninstallCascade(const QString& moduleName, const QStringList& optionalNames = {}, const QVariantMap& optionalVersionPins = {}, bool trustPublishers = false);
-    Q_INVOKABLE void confirmUninstallMultiCascade(const QStringList& moduleNames);
+    Q_INVOKABLE void confirmUninstallCascade(const QString& requestId, const QString& moduleName, const QStringList& optionalNames = {}, const QVariantMap& optionalVersionPins = {}, bool trustPublishers = false);
+    Q_INVOKABLE void confirmUninstallMultiCascade(const QString& requestId, const QStringList& moduleNames);
     Q_INVOKABLE void cancelMultiUninstall(const QStringList& moduleNames);
     Q_INVOKABLE void cancelPendingAction(const QString& moduleName);
 
@@ -324,7 +324,7 @@ public slots:
     // confirmation; basecamp initiates no installs of its own.
     Q_INVOKABLE void refreshOptionalPreview(const QString& name, const QVariantMap& selection,
                                            const QVariantMap& optionalPins);
-    Q_INVOKABLE void confirmInstallGate(const QString& name, const QStringList& optionalNames = {}, const QVariantMap& optionalVersionPins = {}, bool trustPublishers = false);
+    Q_INVOKABLE void confirmInstallGate(const QString& requestId, const QString& name, const QStringList& optionalNames = {}, const QVariantMap& optionalVersionPins = {}, bool trustPublishers = false);
     Q_INVOKABLE void cancelInstallGate(const QString& name);
 
     // Launches an installed app, or asks App Manager for it — delegated to
