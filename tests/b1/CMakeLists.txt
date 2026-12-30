@@ -257,6 +257,8 @@ add_executable(tst_consent_prompt
     ../../app/dialogs/SecretInputWidget.cpp
     ../../app/dialogs/ConsentPromptDialog.h
     ../../app/dialogs/ConsentPromptDialog.cpp
+    ../../app/dialogs/SheetGate.h
+    ../../app/dialogs/SheetGate.cpp
     ../../app/lcn/ConsentPromptService.h
     ../../app/lcn/ConsentPromptService.cpp
 )
@@ -273,6 +275,37 @@ target_link_libraries(tst_consent_prompt PRIVATE
     Qt6::Widgets
 )
 add_test(NAME tst_consent_prompt COMMAND tst_consent_prompt)
+
+# 2b. tst_sheet_gate [G1483] (SheetGate + ConsentPromptService + HidingDialog, and no dialog in the sources that goes past the gate)
+find_package(Qt6 COMPONENTS Test REQUIRED)
+add_executable(tst_sheet_gate
+    tst_sheet_gate.cpp
+    ../../app/dialogs/TrustedDialogUtil.h
+    ../../app/dialogs/TrustedDialogUtil.cpp
+    ../../app/dialogs/SecretInputWidget.h
+    ../../app/dialogs/SecretInputWidget.cpp
+    ../../app/dialogs/ConsentPromptDialog.h
+    ../../app/dialogs/ConsentPromptDialog.cpp
+    ../../app/dialogs/HidingDialog.h
+    ../../app/dialogs/HidingDialog.cpp
+    ../../app/dialogs/SheetGate.h
+    ../../app/dialogs/SheetGate.cpp
+    ../../app/lcn/ConsentPromptService.h
+    ../../app/lcn/ConsentPromptService.cpp
+)
+target_include_directories(tst_sheet_gate PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../app"
+    "${LCN_QT_HOST_INCLUDE_DIR}"
+)
+target_link_libraries(tst_sheet_gate PRIVATE
+    LcnQt::guard_headers
+    LogosSdk::sdk
+    Qt6::Core
+    Qt6::Gui
+    Qt6::Test
+    Qt6::Widgets
+)
+add_test(NAME tst_sheet_gate COMMAND tst_sheet_gate)
 
 # 3. tst_trusted_dialogs (all 6 Widgets dialogs + FormACompositor focus revocation + OverlayDialogs check)
 add_executable(tst_trusted_dialogs

@@ -3,6 +3,7 @@
 
 #include "dialogs/ConsentPromptDialog.h"
 #include "dialogs/SecretInputWidget.h"
+#include "dialogs/SheetGate.h"
 #include "dialogs/TrustedDialogUtil.h"
 #include "lcn/ConsentPromptService.h"
 #include "ShellIntents.h"
@@ -114,7 +115,9 @@ void testMessageValidator() {
 void testLocalityAndRemoteRefusal() {
     QWidget parent;
     auto hostTable = makeHostTable();
-    logos::lcn::ConsentPromptService svc(&parent, &hostTable);
+    parent.show();
+    logos::dialogs::SheetGate sheets(&parent);
+    logos::lcn::ConsentPromptService svc(sheets, &parent, &hostTable);
     svc.setLocalRuntimeId("rt-local-1");
     svc.setCallerAppResolver([](const logos::lcn::ConsentCallerIdentity& c) {
         return logos::lcn::ConsentCallerApp{QString::fromStdString(c.instanceId), QStringLiteral("Wallet")};
@@ -203,7 +206,9 @@ void testForegroundRuleQueueCooldownAndZeroSensitiveLogs() {
     auto hostTable = makeHostTable();
     std::int64_t fakeNowMs = 100000;
 
-    logos::lcn::ConsentPromptService svc(&parent, &hostTable);
+    parent.show();
+    logos::dialogs::SheetGate sheets(&parent);
+    logos::lcn::ConsentPromptService svc(sheets, &parent, &hostTable);
     svc.setClock([&]() { return fakeNowMs; });
     svc.setLocalRuntimeId("rt-1");
     svc.setCallerAppResolver([](const logos::lcn::ConsentCallerIdentity& c) {

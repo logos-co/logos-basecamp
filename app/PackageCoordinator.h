@@ -127,6 +127,8 @@ public slots:
     Q_INVOKABLE void confirmUninstallMultiCascade(const QString& requestId, const QStringList& moduleNames);
     Q_INVOKABLE void cancelMultiUninstall(const QStringList& moduleNames);
     Q_INVOKABLE void cancelPendingAction(const QString& moduleName);
+    // The confirmation of `requestId` cannot be shown to anybody: `error` goes to the app that asked.
+    void refuseConfirmation(const QString& requestId, const QString& error);
 
     // Each reads its list from logosd on a thread beside the window, one reading at a time: the Package Manager may take up to
     // half a minute not to answer. What is asked while one is out that may be from before the change is read again after it.

@@ -1,9 +1,11 @@
 #include "TrustedDialogsController.h"
+#include "SheetGate.h"
 #include "TrustedCatalogueDialog.h"
 #include "TrustedInstallDialog.h"
 #include "TrustedIntentChooserDialog.h"
 #include "TrustedNoticeDialog.h"
 #include "TrustedUninstallDialog.h"
+#include "lcn/HiddenWindow.h"
 
 #include "../MainUIBackend.h"
 #include "../lcn/OfflineCatalogue.h"
@@ -14,6 +16,7 @@
 #include <QVariantList>
 #include <QVariantMap>
 
+#include <algorithm>
 #include <utility>
 
 namespace logos::dialogs {
@@ -33,12 +36,26 @@ void sayWhatCannotBeLimited(InstallDialogSpec& spec) {
 
 }  // namespace
 
+// Ends the sheet, one that waits too, which close() does not. The person's own no goes by reject(), which says `cancelled`.
+static void withoutAnswer(QDialog* sheet) { sheet->done(QDialog::Rejected); }
+
+// For a confirmation that an app asked for. The person's own has no request, and waits for as long as it takes.
+std::function<void()> TrustedDialogsController::refusalOf(QDialog* sheet, const QString& requestId) {
+    if (requestId.isEmpty()) return {};
+    return [this, sheet, requestId]() {
+        withoutAnswer(sheet);
+        m_backend->refuseConfirmation(requestId, QLatin1String(logos::lcn::kWindowClosed));
+    };
+}
+
 TrustedDialogsController::TrustedDialogsController(MainUIBackend* backend,
+                                                   SheetGate& gate,
                                                    QWidget* parentWindow,
                                                    const lcn_trusted_qt_host_v1_t* hostTable,
                                                    QObject* parent)
     : QObject(parent),
       m_backend(backend),
+      m_gate(gate),
       m_parentWindow(parentWindow),
       m_hostTable(hostTable) {
     if (!m_backend) return;
@@ -80,7 +97,7 @@ TrustedDialogsController::TrustedDialogsController(MainUIBackend* backend,
                         });
                 connect(dlg, &TrustedInstallDialog::cancelled, this,
                         [this](const QString& pkg) { m_backend->cancelInstallGate(pkg); });
-                trackAndOpen(dlg);
+                trackAndOpen(dlg, refusalOf(dlg, requestId));
             });
 
     // 2. Upgrade / downgrade / reinstall cascade (replaces QML `upgradeCascadeDialog`).
@@ -114,7 +131,7 @@ TrustedDialogsController::TrustedDialogsController(MainUIBackend* backend,
                         });
                 connect(dlg, &TrustedInstallDialog::cancelled, this,
                         [this](const QString& pkg) { m_backend->cancelPendingAction(pkg); });
-                trackAndOpen(dlg);
+                trackAndOpen(dlg, refusalOf(dlg, requestId));
             });
 
     connect(m_backend, &MainUIBackend::installTrustUpdated, this,
@@ -131,11 +148,9 @@ TrustedDialogsController::TrustedDialogsController(MainUIBackend* backend,
         const auto open = m_openDialogs;   // each one that is open: an unload's sheet may have come after it
         for (QDialog* dlg : open) {
             if (auto* install = qobject_cast<TrustedInstallDialog*>(dlg); install && install->requestId() == requestId) {
-                disconnect(install, &TrustedInstallDialog::cancelled, this, nullptr);
-                install->close();
+                withoutAnswer(install);
             } else if (auto* uninstall = qobject_cast<TrustedUninstallDialog*>(dlg); uninstall && uninstall->requestId() == requestId) {
-                disconnect(uninstall, &TrustedUninstallDialog::cancelled, this, nullptr);
-                uninstall->close();
+                withoutAnswer(uninstall);
             }
         }
     });
@@ -168,7 +183,7 @@ TrustedDialogsController::TrustedDialogsController(MainUIBackend* backend,
             if (s.isMulti) m_backend->cancelMultiUninstall(s.targets);
             else if (!s.targets.isEmpty()) m_backend->cancelPendingAction(s.targets.first());
         });
-        trackAndOpen(dlg);
+        trackAndOpen(dlg, refusalOf(dlg, spec.requestId));
     });
 
     connect(m_backend, &MainUIBackend::unloadCascadeConfirmationRequested, this,
@@ -228,13 +243,15 @@ TrustedDialogsController::TrustedDialogsController(MainUIBackend* backend,
                 connect(dlg, &TrustedIntentChooserDialog::cancelled, this,
                         [this](const QString& did) { m_backend->cancelIntentChooser(did); });
                 connect(dlg, &QDialog::finished, this, [this, dispatchId]() { m_backend->intentChooserClosed(dispatchId); });
-                trackAndOpen(dlg);
+                trackAndOpen(dlg, [this, dlg, dispatchId]() {
+                    withoutAnswer(dlg);
+                    m_backend->refuseIntentChooser(dispatchId, QLatin1String(logos::lcn::kWindowClosed));
+                });
             });
 
     connect(m_backend, &MainUIBackend::intentChooserDismissed, this, [this](const QString& dispatchId) {
         if (m_activeIntentChooser && m_activeIntentChooser->dispatchId() == dispatchId) {
-            disconnect(m_activeIntentChooser, &TrustedIntentChooserDialog::cancelled, this, nullptr);
-            m_activeIntentChooser->close();
+            withoutAnswer(m_activeIntentChooser);
         }
     });
 
@@ -297,8 +314,7 @@ TrustedDialogsController::TrustedDialogsController(MainUIBackend* backend,
                     QStringLiteral("Logos Basecamp — Missing Dependencies"),
                     QStringLiteral("\"%1\" cannot be loaded (%2).").arg(name, summary),
                     QString(), items, m_parentWindow, m_hostTable);
-                if (!dlg->isTrusted()) { delete dlg; return; }
-                trackAndOpen(dlg);
+                openNotice(dlg);
             });
 
     connect(m_backend, &MainUIBackend::installFailureNoticeRequested, this,
@@ -307,8 +323,7 @@ TrustedDialogsController::TrustedDialogsController(MainUIBackend* backend,
                     QStringLiteral("Logos Basecamp — Install Failed"),
                     QStringLiteral("\"%1\" could not be installed.").arg(name),
                     errorMessage, {}, m_parentWindow, m_hostTable);
-                if (!dlg->isTrusted()) { delete dlg; return; }
-                trackAndOpen(dlg);
+                openNotice(dlg);
             });
 
     connect(m_backend, &MainUIBackend::loadFailureNoticeRequested, this,
@@ -317,8 +332,7 @@ TrustedDialogsController::TrustedDialogsController(MainUIBackend* backend,
                     QStringLiteral("Logos Basecamp — Couldn't Load App"),
                     QStringLiteral("\"%1\" failed to load.").arg(name),
                     errorMessage, {}, m_parentWindow, m_hostTable);
-                if (!dlg->isTrusted()) { delete dlg; return; }
-                trackAndOpen(dlg);
+                openNotice(dlg);
             });
 
     connect(m_backend, &MainUIBackend::startupNoticeRequested, this,
@@ -326,8 +340,7 @@ TrustedDialogsController::TrustedDialogsController(MainUIBackend* backend,
                 auto* dlg = new TrustedNoticeDialog(
                     title.isEmpty() ? QStringLiteral("Logos Basecamp") : title,
                     name, message, {}, m_parentWindow, m_hostTable);
-                if (!dlg->isTrusted()) { delete dlg; return; }
-                trackAndOpen(dlg);
+                openNotice(dlg);
             });
 }
 
@@ -360,7 +373,7 @@ int TrustedDialogsController::openDialogCount() const {
     return count;
 }
 
-void TrustedDialogsController::trackAndOpen(QDialog* dlg) {
+void TrustedDialogsController::trackAndOpen(QDialog* dlg, std::function<void()> refused) {
     if (!dlg) return;
     m_openDialogs.append(dlg);
     if (m_backend) m_backend->setOverlayActive(true);
@@ -373,8 +386,26 @@ void TrustedDialogsController::trackAndOpen(QDialog* dlg) {
         dlg->deleteLater();
     });
 
-    // Normative G1109: NEVER exec(); always window-modal non-blocking open().
-    dlg->open();
+    // Now, or once the person sees the window: SheetGate.h.
+    if (refused) m_gate.openForApp(dlg, std::move(refused));
+    else m_gate.open(dlg);
+}
+
+// A person who comes back after days finds each notice once, and no endless row of them.
+void TrustedDialogsController::openNotice(TrustedNoticeDialog* notice) {
+    if (!notice->isTrusted()) { delete notice; return; }
+    if (!m_gate.isFree()) {
+        const bool there = std::any_of(m_openDialogs.cbegin(), m_openDialogs.cend(), [notice](const QPointer<QDialog>& p) {
+            const auto* other = qobject_cast<const TrustedNoticeDialog*>(p.data());
+            return other && !other->isVisible() && other->text() == notice->text();
+        });
+        if (there || m_gate.waiting() >= SheetGate::kMostWaiting) {
+            qWarning().noquote() << "basecamp: a notice is left out," << (there ? "it waits already:" : "too many wait:") << notice->text();
+            delete notice;
+            return;
+        }
+    }
+    trackAndOpen(notice);
 }
 
 }  // namespace logos::dialogs

@@ -11,6 +11,8 @@
 //   - §2.4 (rule S2): shows dialog immediately ONLY when caller's app is the active visible app
 //     AND the shell window is active; otherwise queues the prompt and signals `waitingAppsChanged`
 //     so the sidebar shows a waiting-prompt badge until the user switches to that app.
+//     While the window is hidden, Basecamp's icon says it (`SheetGate`); with no icon the answer is
+//     `unavailable` at once. What nobody has looked at for 30 minutes ends as `unavailable` too.
 //   - §2.5: max 1 pending prompt per caller instance, max 16 global pending prompts (`busy` beyond);
 //     after 3 consecutive `declined` answers within 60 s, holds back prompts from that caller for
 //     30 s (answering `declined` without showing UI).
@@ -27,6 +29,7 @@
 #include <QObject>
 #include <QSet>
 #include <QString>
+#include <QTimer>
 
 #include <chrono>
 #include <cstdint>
@@ -39,6 +42,10 @@
 #include <vector>
 
 class QWidget;
+
+namespace logos::dialogs {
+class SheetGate;
+}
 
 namespace logos::lcn {
 
@@ -113,10 +120,12 @@ public:
     static constexpr int kRefusalCooldownThreshold = 3;
     static constexpr std::int64_t kRefusalWindowMs = 60000;
     static constexpr std::int64_t kRefusalCooldownMs = 30000;
+    static constexpr std::int64_t kMaxWaitMs = 30 * 60 * 1000;  // as long as intents_module keeps a request
 
     using ClockFn = std::function<std::int64_t()>;
 
-    explicit ConsentPromptService(QWidget* parentWindow = nullptr,
+    explicit ConsentPromptService(logos::dialogs::SheetGate& sheets,
+                                  QWidget* parentWindow = nullptr,
                                   const lcn_trusted_qt_host_v1_t* hostTable = nullptr,
                                   QObject* parent = nullptr);
     ~ConsentPromptService() override;
@@ -148,6 +157,9 @@ public:
     // and completes all pending prompts with `unavailable`. Subsequent submits immediately fail `unavailable`.
     void shutdownDrain();
 
+    // Ends what has waited for kMaxWaitMs. Called by a timer of the service's own.
+    void endLate();
+
     // Inspection helpers.
     QSet<QString> waitingAppIds() const;
     std::size_t pendingCount() const noexcept;
@@ -168,6 +180,7 @@ private:
         std::uint16_t minBytes = 1u;
         std::uint16_t maxBytes = 1024u;
         ConsentReplyFn reply;
+        std::int64_t askedMs = 0;
         bool completed = false;
     };
 
@@ -185,7 +198,11 @@ private:
     void tryShowNextForForeground();
     void showEntry(std::shared_ptr<PendingEntry> entry);
     void emitWaitingAppsChanged();
+    // Ends each that waits and that `ends` says yes to, as `unavailable` with `detail`.
+    void endWaiting(const std::function<bool(const PendingEntry&)>& ends, const std::string& detail);
 
+    logos::dialogs::SheetGate& m_sheets;
+    QTimer m_late;
     QWidget* m_parentWindow = nullptr;
     const lcn_trusted_qt_host_v1_t* m_hostTable = nullptr;
     std::string m_localRuntimeId;

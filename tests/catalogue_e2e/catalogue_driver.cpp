@@ -15,6 +15,7 @@
 // what a refresh of the page says while no list is in use, `refresh: TEXT`.
 
 #include "MainUIBackend.h"
+#include "dialogs/SheetGate.h"
 #include "dialogs/TrustedCatalogueDialog.h"
 #include "dialogs/TrustedDialogsController.h"
 #include "lcn/CatalogueOps.h"
@@ -169,7 +170,9 @@ int main(int argc, char** argv) {
     host.version = LCN_TRUSTED_QT_HOST_VERSION;
     host.size = sizeof host;
     host.trust_dialog = [](void*, void* dialog) { return dialog; };
-    logos::dialogs::TrustedDialogsController dialogs(&window, &parent, &host);
+    logos::dialogs::SheetGate sheets(&parent);
+    window.setSheetGate(&sheets);
+    logos::dialogs::TrustedDialogsController dialogs(&window, sheets, &parent, &host);
     QString refused;
     QObject::connect(&window, &MainUIBackend::startupNoticeRequested, &parent, [&refused](const QString&, const QString&, const QString& text) { refused = text; });
 

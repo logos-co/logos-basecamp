@@ -29,6 +29,8 @@ public:
 
     QString onScreen() const { return m_onScreen; }
     int waiting() const { return int(m_waiting.size()); }
+    // Whether one of `requester`'s is on screen or waits.
+    bool holds(const QString& requester) const;
 
 signals:
     void show(const QString& dispatchId, const QString& intent, const QString& requesterName,
@@ -39,5 +41,6 @@ private:
     void next();
 
     QString m_onScreen;
+    QString m_onScreenFor;
     QList<Chooser> m_waiting;
 };

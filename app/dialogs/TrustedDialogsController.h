@@ -10,13 +10,17 @@
 #include <QPointer>
 #include <QVariantMap>
 
+#include <functional>
+
 class MainUIBackend;
 class QDialog;
 class QWidget;
 
 namespace logos::dialogs {
 
+class SheetGate;
 class TrustedInstallDialog;
+class TrustedNoticeDialog;
 class TrustedUninstallDialog;
 class TrustedIntentChooserDialog;
 
@@ -25,6 +29,7 @@ class TrustedDialogsController final : public QObject {
 
 public:
     explicit TrustedDialogsController(MainUIBackend* backend,
+                                      SheetGate& gate,
                                       QWidget* parentWindow,
                                       const lcn_trusted_qt_host_v1_t* hostTable = nullptr,
                                       QObject* parent = nullptr);
@@ -37,9 +42,13 @@ public:
     int openDialogCount() const;
 
 private:
-    void trackAndOpen(QDialog* dlg);
+    // `refused`: for a sheet that an app asked for, when nobody can be told of it (SheetGate.h). It answers the app.
+    void trackAndOpen(QDialog* dlg, std::function<void()> refused = {});
+    void openNotice(TrustedNoticeDialog* notice);
+    std::function<void()> refusalOf(QDialog* sheet, const QString& requestId);
 
     MainUIBackend* m_backend = nullptr;
+    SheetGate& m_gate;
     QWidget* m_parentWindow = nullptr;
     const lcn_trusted_qt_host_v1_t* m_hostTable = nullptr;
 

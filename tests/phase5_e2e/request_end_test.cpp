@@ -6,6 +6,7 @@
 #include "ShellSections.h"
 #include "UIPluginManager.h"
 #include "UIPluginPresenter.h"
+#include "dialogs/SheetGate.h"
 #include "dialogs/TrustedDialogUtil.h"
 #include "dialogs/TrustedDialogsController.h"
 #include "dialogs/TrustedInstallDialog.h"
@@ -14,6 +15,7 @@
 #include "dialogs/TrustedUninstallDialog.h"
 #include "interfaces/ICoreRuntime.h"
 #include "intents/IntentsModuleHost.h"
+#include "intents/PresenterAnswer.h"
 
 #include <QApplication>
 #include <QFileDialog>
@@ -70,13 +72,14 @@ public:
             if (v.toObject().value(QStringLiteral("handle")).toString() != handle) left.append(v);
         open = left;
     }
-    void ask(const QString& handle, const QString& kind, const QString& package)
+    void ask(const QString& handle, const QString& kind, const QString& package,
+             const QString& requester = QStringLiteral("package_manager_ui"))
     {
         open.append(QJsonObject{
             {QStringLiteral("handle"), handle},
             {QStringLiteral("kind"), QStringLiteral("confirm-") + kind},
             {QStringLiteral("intent"), QStringLiteral("basecamp.confirm_") + kind},
-            {QStringLiteral("requester"), QStringLiteral("package_manager_ui")},
+            {QStringLiteral("requester"), requester},
             {QStringLiteral("candidate_providers"), QJsonArray()},
             {QStringLiteral("package_name"), package},
             {QStringLiteral("version"), QStringLiteral("1.2.0")}});
@@ -152,6 +155,8 @@ class RequestEndTest : public QObject {
     PlayedCore m_core;
     std::unique_ptr<PlayedIntents> m_module;
     std::unique_ptr<QWidget> m_parent;
+    std::unique_ptr<logos::dialogs::SheetGate> m_gate;
+    bool m_icon = true;
     std::unique_ptr<MainUIBackend> m_window;
     std::unique_ptr<logos::dialogs::TrustedDialogsController> m_dialogs;
     QPointer<IntentsModuleHost> m_host;
@@ -185,7 +190,11 @@ private slots:
         m_window = std::make_unique<MainUIBackend>(&m_core, profile, m_host);
         m_parent = std::make_unique<QWidget>();
         m_parent->show();
-        m_dialogs = std::make_unique<logos::dialogs::TrustedDialogsController>(m_window.get(), m_parent.get(), &m_trust);
+        m_gate = std::make_unique<logos::dialogs::SheetGate>(m_parent.get());
+        m_icon = true;
+        m_gate->setIconProbe([this]() { return m_icon; });
+        m_window->setSheetGate(m_gate.get());
+        m_dialogs = std::make_unique<logos::dialogs::TrustedDialogsController>(m_window.get(), *m_gate, m_parent.get(), &m_trust);
         m_host->claim();
         m_host->setInstalled({});
         QTRY_VERIFY(m_host->isReady());
@@ -196,6 +205,7 @@ private slots:
         m_window->beginShutdown();
         m_dialogs.reset();
         m_window.reset();
+        m_gate.reset();
         m_parent.reset();
         QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
     }
@@ -310,6 +320,93 @@ private slots:
             chooser->close();   // by its own X
         }
         QTRY_COMPARE(shown<logos::dialogs::TrustedIntentChooserDialog>().size(), 0);
+    }
+
+    // The X hides the window [G1483]: no sheet comes up alone. One of each app waits, and is there once the window is back.
+    void whatIsAskedWhileTheWindowIsHiddenWaits_data() { eachKind(); }
+    void whatIsAskedWhileTheWindowIsHiddenWaits()
+    {
+        QFETCH(QString, kind);
+        QSignalSpy tells(m_gate.get(), &logos::dialogs::SheetGate::tell);
+        m_parent->hide();
+        m_gate->windowHidden();
+        m_module->ask(QStringLiteral("h1"), kind, QStringLiteral("chat_ui"));
+        m_module->ask(QStringLiteral("h2"), kind, QStringLiteral("notes_ui"));                                   // the same app's
+        m_module->ask(QStringLiteral("h3"), kind, QStringLiteral("mail_ui"), QStringLiteral("app_manager_ui"));   // another's
+        look();
+        QTRY_COMPARE(m_module->answers.size(), 1);
+        QCOMPARE(m_module->answers.first().first(), QStringLiteral("h2"));
+        QVERIFY2(m_module->answers.first().last().contains(QLatin1String("busy")), qUtf8Printable(m_module->answers.first().last()));
+        QTest::qWait(50);
+        QCOMPARE(sheets().size(), 0);
+        QCOMPARE(tells.count(), 1);
+
+        m_parent->show();
+        m_gate->windowShown();
+        for (const char* package : {"chat_ui", "mail_ui"}) {
+            QTRY_COMPARE(sheets().size(), 1);
+            QTRY_COMPARE(packageOf(sheets().first()), QString::fromLatin1(package));
+            sheets().first()->reject();
+        }
+        QTRY_COMPARE(m_module->answers.size(), 3);
+    }
+
+    // Taken back while it waits, and never seen: nothing is left of it.
+    void aRequestThatEndsWhileTheWindowIsHiddenIsGone()
+    {
+        m_parent->hide();
+        m_gate->windowHidden();
+        m_module->ask(QStringLiteral("h1"), kInstall, QStringLiteral("chat_ui"));
+        look();
+        QTRY_COMPARE(m_gate->waiting(), 1);
+        m_module->end(QStringLiteral("h1"));
+        look();
+        QTRY_COMPARE(m_gate->waiting(), 0);
+        m_parent->show();
+        m_gate->windowShown();
+        QTest::qWait(50);
+        QCOMPARE(sheets().size(), 0);
+        QVERIFY(m_module->answers.isEmpty());
+    }
+
+    // With no icon nobody could be told: the app hears it, at once, or when the panel goes while its question waits.
+    void withoutAnIconTheAppIsToldToOpenTheWindow_data() { eachKind(); }
+    void withoutAnIconTheAppIsToldToOpenTheWindow()
+    {
+        QFETCH(QString, kind);
+        m_parent->hide();
+        m_gate->windowHidden();
+        m_module->ask(QStringLiteral("h1"), kind, QStringLiteral("chat_ui"));
+        look();
+        QTRY_COMPARE(m_gate->waiting(), 1);
+        m_icon = false;
+        m_gate->look();
+        QTRY_COMPARE(m_module->answers.size(), 1);
+        m_module->end(QStringLiteral("h1"));
+        m_module->ask(QStringLiteral("h2"), kind, QStringLiteral("chat_ui"));
+        look();
+        QTRY_COMPARE(m_module->answers.size(), 2);
+        for (int i = 0; i < 2; ++i) {
+            QCOMPARE(m_module->answers.at(i).first(), i == 0 ? QStringLiteral("h1") : QStringLiteral("h2"));
+            const QVariantMap answer = logos::intents::respondIntentParams(
+                m_module->answers.at(i).first(), QJsonDocument::fromJson(m_module->answers.at(i).last().toUtf8()).object());
+            QCOMPARE(answer.value(QStringLiteral("approved")).toBool(), false);
+            QCOMPARE(answer.value(QStringLiteral("error_code")).toString(), QStringLiteral("unavailable"));
+            QCOMPARE(answer.value(QStringLiteral("error_message")).toString(),
+                     QStringLiteral("Logos Basecamp's window is closed. Open it and try again."));
+        }
+        QCOMPARE(sheets().size(), 0);
+    }
+
+    // A person who comes back finds each notice once.
+    void equalNoticesAreOne()
+    {
+        m_parent->hide();
+        m_gate->windowHidden();
+        for (int i = 0; i < 3; ++i) emit m_window->startupNoticeRequested(QStringLiteral("App Not Responding"), QStringLiteral("chat"), QStringLiteral("It hangs."));
+        for (int i = 0; i < 30; ++i) emit m_window->startupNoticeRequested(QStringLiteral("App %1").arg(i), QStringLiteral("chat"), QStringLiteral("It hangs."));
+        QCOMPARE(m_gate->waiting(), logos::dialogs::SheetGate::kMostWaiting);
+        QCOMPARE(shown<TrustedNoticeDialog>().size(), 0);
     }
 
     // The app took it back a moment before, and the shell has not looked since.

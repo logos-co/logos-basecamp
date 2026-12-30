@@ -7,6 +7,7 @@
 #include <QSystemTrayIcon>
 #include <QMenu>
 #include <QMenuBar>
+#include <QPainter>
 #include <QAction>
 #include <QKeySequence>
 #include <QShortcut>
@@ -21,6 +22,8 @@
 #include "LogosBasecampPaths.h"
 #include "MainUIBackend.h"
 #include "ShellHostAdapter.h"
+#include "dialogs/HidingDialog.h"
+#include "dialogs/SheetGate.h"
 #include "dialogs/TrustedDialogsController.h"
 #include "IShellHost.h"
 #include "IShellView.h"
@@ -43,14 +46,29 @@ Window::Window(ICoreRuntime* core,
     : QMainWindow(parent)
     , m_core(core)
     , m_quitHandler(std::move(quitHandler))
+    , m_hostTable(hostTable)
     , m_trayIcon(nullptr)
     , m_trayIconMenu(nullptr)
-    , m_showHideAction(nullptr)
     , m_quitAction(nullptr)
 {
     setObjectName(QStringLiteral("logosMainWindow"));
+    m_sheets = new logos::dialogs::SheetGate(this, this);
+    m_sheets->setIconProbe([this]() { return hasTrayIcon(); });
+    m_sheets->setAwayProbe([this]() {
+#ifdef Q_OS_MAC
+        if (macAppIsHidden()) return true;
+#endif
+        return isMinimized();
+    });
+    connect(m_sheets, &logos::dialogs::SheetGate::appWaits, this, &Window::setIcon);
+    connect(m_sheets, &logos::dialogs::SheetGate::tell, this, [this]() {
+        if (m_trayIcon && m_trayIcon->supportsMessages())
+            m_trayIcon->showMessage(tr("Logos Basecamp"), tr("An app waits for your answer. Click here to open the window."),
+                                    QSystemTrayIcon::Information);
+    });
     setupUi(hostProfile, intentsHost, hostTable);
-    createTrayIcon();
+    if (!hasTrayIcon())
+        qWarning() << "System tray is not available on this system";
 #ifdef Q_OS_MAC
     createMenuBar();
 #endif
@@ -74,6 +92,7 @@ Window::~Window()
     //      no late host callback reaches a destroyed observer.
     //   3. only then the backend: PackageCoordinator -> UIPluginManager ->
     //      CoreModuleManager, the order MainUIBackend.h documents.
+    m_sheets->stop();
     if (m_trustedDialogs) {
         m_trustedDialogs->closeAll();
         delete m_trustedDialogs;
@@ -120,7 +139,8 @@ void Window::setupUi(const LogosBasecamp::HostProfile& hostProfile,
     // destroys them explicitly and in order.
     m_backend     = new MainUIBackend(m_core, hostProfile, intentsHost, nullptr);
     m_hostAdapter = new ShellHostAdapter(m_backend, nullptr);
-    m_trustedDialogs = new logos::dialogs::TrustedDialogsController(m_backend, this, hostTable, nullptr);
+    m_backend->setSheetGate(m_sheets);
+    m_trustedDialogs = new logos::dialogs::TrustedDialogsController(m_backend, *m_sheets, this, hostTable, nullptr);
 
     QString pluginExtension;
     #if defined(Q_OS_WIN)
@@ -233,8 +253,10 @@ void Window::changeEvent(QEvent* event)
     // may predate a screen change, so re-check. Scheduled rather than immediate:
     // the macOS branch below deliberately resizes to w-1,h-1 and back via
     // singleShot(0), and the settle delay lands after that has finished.
-    if (event->type() == QEvent::WindowStateChange)
+    if (event->type() == QEvent::WindowStateChange) {
         scheduleFitToScreen();
+        QTimer::singleShot(0, m_sheets, &logos::dialogs::SheetGate::look);   // back from the taskbar or the Dock
+    }
 #ifdef Q_OS_MAC
     if (event->type() == QEvent::WindowStateChange) {
         const bool fullScreen = (windowState() & Qt::WindowFullScreen) != 0;
@@ -300,6 +322,7 @@ void Window::showEvent(QShowEvent* event)
 #ifdef Q_OS_MAC
     applyMacWindowRoundedCorners(this);
 #endif
+    m_sheets->windowShown();
 }
 
 void Window::scheduleFitToScreen()
@@ -413,8 +436,11 @@ void Window::setupMacOSDockReopen()
         // Qt puts a program in front that has just started: that is no click in the Dock.
         if (m_startedHidden.isValid() && m_startedHidden.elapsed() < 5000)
             return;
-        if (state == Qt::ApplicationActive && !isWindowShown())
+        if (state != Qt::ApplicationActive)
+            return;
+        if (!isWindowShown())
             restoreWindow();
+        m_sheets->look();   // back from Cmd+H, which nothing else tells
     });
 }
 
@@ -444,25 +470,27 @@ void Window::createMenuBar()
 }
 #endif
 
+bool Window::hasTrayIcon()
+{
+    if (!QSystemTrayIcon::isSystemTrayAvailable())
+        return false;
+    if (!m_trayIcon)
+        createTrayIcon();
+    return true;
+}
+
 void Window::createTrayIcon()
 {
-    if (!QSystemTrayIcon::isSystemTrayAvailable()) {
-        qWarning() << "System tray is not available on this system";
-        return;
-    }
-
-    // Create tray icon
     m_trayIcon = new QSystemTrayIcon(this);
-    setIcon();
-    m_trayIcon->setToolTip("Logos Basecamp");
-
-    // Create context menu
     m_trayIconMenu = new QMenu(this);
 
-    m_showHideAction = m_trayIconMenu->addAction(tr("Show/Hide"));
-    m_showHideAction->setObjectName(QStringLiteral("logosTrayShowHideAction"));
-    m_showHideAction->setCheckable(false);
-    connect(m_showHideAction, &QAction::triggered, this, &Window::showHideWindow);
+    m_appWaitsAction = m_trayIconMenu->addAction(tr("An app waits for your answer"));
+    m_appWaitsAction->setObjectName(QStringLiteral("logosTrayAppWaitsAction"));
+    connect(m_appWaitsAction, &QAction::triggered, this, &Window::restoreWindow);
+
+    m_openAction = m_trayIconMenu->addAction(tr("Open Basecamp"));
+    m_openAction->setObjectName(QStringLiteral("logosTrayOpenAction"));
+    connect(m_openAction, &QAction::triggered, this, &Window::restoreWindow);
 
     m_trayIconMenu->addSeparator();
 
@@ -472,14 +500,15 @@ void Window::createTrayIcon()
 
     m_trayIcon->setContextMenu(m_trayIconMenu);
 
-    // Connect icon activation signal
     connect(m_trayIcon, &QSystemTrayIcon::activated, this, &Window::iconActivated);
+    connect(m_trayIcon, &QSystemTrayIcon::messageClicked, this, &Window::restoreWindow);
 
-    // Show the tray icon
+    setIcon(false);
     m_trayIcon->show();
 }
 
-void Window::setIcon()
+// The words are the shell's, and name no app: they stand outside every trusted sheet.
+void Window::setIcon(bool appWaits)
 {
     if (!m_trayIcon) {
         return;
@@ -497,36 +526,65 @@ void Window::setIcon()
             icon = QIcon(pixmap);
         }
     }
+    if (appWaits) {
+        // A dot in the lower corner, wide enough to be seen at the 16 pixels that a panel gives an icon.
+        constexpr int kSide = 128, kDot = 60;
+        QPixmap marked = icon.pixmap(QSize(kSide, kSide), 1.0);
+        QPainter painter(&marked);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(QColor(0xE5, 0x3E, 0x3E));
+        painter.drawEllipse(marked.width() - kDot, marked.height() - kDot, kDot, kDot);
+        painter.end();
+        icon = QIcon(marked);
+    }
     m_trayIcon->setIcon(icon);
+    m_trayIcon->setToolTip(appWaits ? tr("Logos Basecamp: an app waits for your answer") : QStringLiteral("Logos Basecamp"));
+    m_appWaitsAction->setVisible(appWaits);
 }
 
 void Window::closeEvent(QCloseEvent *event)
 {
-    // Some panels come later than Basecamp.
-    if (!m_trayIcon)
-        createTrayIcon();
+    event->ignore();
+    // A sheet that has just been made may not hold the X back yet, and would then be left alone on the screen.
+    if (m_sheets->isBusy() || m_sheets->isStopped())
+        return;
 #ifdef Q_OS_MAC
     // In full screen, close only exits full screen (Discord-style); do not hide
     if (windowState() & Qt::WindowFullScreen) {
         setWindowState(Qt::WindowNoState);
-        event->ignore();
         return;
     }
+    hideWindow();   // a program that stays in the Dock without a window is the custom there
+#else
+    if (logos::dialogs::HidingDialog::wasShown(LogosBasecampPaths::baseDirectory())) hideWindow();
+    else explainHiding();
 #endif
+}
 
-    // Basecamp goes on, also where there is no icon: another start of it brings the window back.
+// Basecamp goes on, also where there is no icon: another start of it brings the window back.
+void Window::hideWindow()
+{
     hide();
-    event->ignore();
+    m_sheets->windowHidden();
+}
 
-    if (m_trayIcon && m_trayIcon->supportsMessages()) {
-        m_trayIcon->showMessage(
-            tr("Logos Basecamp"),
-            tr("The application will continue to run in the system tray. "
-               "Click the tray icon to restore the window."),
-            QSystemTrayIcon::Information,
-            2000
-        );
+void Window::explainHiding()
+{
+    auto* sheet = new logos::dialogs::HidingDialog(hasTrayIcon(), this, m_hostTable);
+    if (!sheet->isTrusted()) {
+        delete sheet;
+        hideWindow();
+        return;
     }
+    connect(sheet, &QDialog::finished, this, [this, sheet](int result) {
+        sheet->deleteLater();
+        if (m_sheets->isStopped()) return;   // Basecamp's end has closed it, and nobody has read it to the end
+        logos::dialogs::HidingDialog::setShown(LogosBasecampPaths::baseDirectory());
+        if (result == QDialog::Accepted) quitApplication();
+        else hideWindow();
+    });
+    m_sheets->openBeforeHiding(sheet);
 }
 
 bool Window::isWindowShown() const
@@ -568,20 +626,12 @@ void Window::restoreWindow()
     activateWindow();
 }
 
-void Window::startHidden()
+void Window::startHidden(bool told)
 {
 #ifdef Q_OS_MAC
     m_startedHidden.start();
 #endif
-}
-
-void Window::showHideWindow()
-{
-    if (isWindowShown()) {
-        hide();
-    } else {
-        restoreWindow();
-    }
+    m_sheets->windowHidden(told);
 }
 
 void Window::iconActivated(QSystemTrayIcon::ActivationReason reason)

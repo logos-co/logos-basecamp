@@ -65,6 +65,9 @@ class ShellIntentInstaller;
 // `coreModulesModel` and read change notifications off those model
 // pointers directly. Navigation is the only behavior that lives on this
 // class itself.
+namespace logos::dialogs {
+class SheetGate;
+}
 namespace logos::lcn {
 struct CatalogueOffer;
 class StoreOrderRunner;
@@ -273,6 +276,9 @@ public slots:
     Q_INVOKABLE void resolveIntentChooser(const QString& dispatchId,
                                           const QString& providerName);
     Q_INVOKABLE void cancelIntentChooser(const QString& dispatchId);
+    // Nobody can be told that an app asks (SheetGate.h): `error` in place of the person's answer. No QML calls these.
+    void refuseIntentChooser(const QString& dispatchId, const QString& error);
+    void refuseConfirmation(const QString& requestId, const QString& error);
     // The chooser dialog has closed, after its exit transition: the next one may come up.
     Q_INVOKABLE void intentChooserClosed(const QString& dispatchId);
 
@@ -552,6 +558,8 @@ public:
     void setOwnRules(const QVariantMap& facts);
     // Handed down from main() through Window — see Window::setLinkRaiseHandler.
     void setLinkRaiseHandler(std::function<void()> raise);
+    // The window's, before anything can ask for a dialog.
+    void setSheetGate(logos::dialogs::SheetGate* sheets) { m_sheets = sheets; }
 
 signals:
 
@@ -667,6 +675,11 @@ private:
     // Null when intents_module failed to load. Built next to the adapter for the
     // same reason: bridges tell it when they go.
     IntentsModuleHost*   m_intentsHost     = nullptr;
+    // Why what `asker` asks for cannot wait for the person now: "" when it can, or needs no wait.
+    QString turnedAway(const QString& asker) const;
+    void askForChoice(const QString& id, const QString& intent, const QString& requester, const QVariantList& providers);
+
+    logos::dialogs::SheetGate* m_sheets    = nullptr;
     IntentChooserQueue*  m_chooserQueue    = nullptr;
     ConfirmationQueue*   m_confirmations   = nullptr;
     // [Fable's (b)] The shell's own store step for intents_module's `basecamp.confirm_install`:

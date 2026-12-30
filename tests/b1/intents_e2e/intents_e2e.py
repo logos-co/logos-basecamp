@@ -24,6 +24,7 @@ import subprocess
 import sys
 import threading
 import time
+import traceback
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
 WINDOWS = os.name == "nt"
@@ -43,6 +44,10 @@ SHIPPED_VIEW = "openmetrics_ui_view"
 PROBE_APP = "intents-probe-app"      # the test's own, in two versions with different contracts
 PROBE_VIEW = "intents_probe_view"
 PROBE_BLUE = "1f77b4"                # what it shows
+CLOSED = "Logos Basecamp's window is closed"   # what an app hears that asks while nobody can be told
+FIRST_X = os.path.join(USER, "window.ini")    # that the sheet of the first X was there
+ICONS = 1240, 780                    # where a panel has the programs' icons
+WAITS_RED = "e53e3e"                 # the dot on Basecamp's icon
 LINUX_ONLY = "linux-only-app"        # in the catalogue for Windows
 # The window's list of what runs is looked at every 2 s, and it takes three reloads: a start may be slower.
 HELD_BACK_S = 9.0
@@ -236,6 +241,21 @@ class OnXServer:
     def title(self, window):
         return run("xdotool", "getwindowname", window, capture_output=True).stdout.strip()
 
+    def on_the_screen(self):
+        """Every program's windows, with or without a title."""
+        return set(run("xdotool", "search", "--onlyvisible", "--class", ".", capture_output=True).stdout.split())
+
+    def place(self, window):
+        got = dict(l.split("=") for l in run("xdotool", "getwindowgeometry", "--shell", window, capture_output=True, check=True).stdout.split())
+        return [int(got[k]) for k in ("X", "Y", "WIDTH", "HEIGHT")]
+
+    def middle(self, window):
+        x, y, width, height = self.place(window)
+        return x + width // 2, y + height // 2
+
+    def minimise(self, window):
+        run("xdotool", "windowminimize", "--sync", window, check=True)
+
     def close(self, window):   # as by the button in its title
         run("xdotool", "windowquit", window, check=True)
 
@@ -251,7 +271,7 @@ class OnXServer:
     @contextlib.contextmanager
     def place_for_icons(self):
         """A panel for the programs' icons, as most desktops have one. It gives the middle of the first icon that comes there."""
-        x, y = 1240, 780
+        x, y = ICONS
         panel = subprocess.Popen(["stalonetray", "--geometry", f"1x1+{x}+{y}", "--icon-size", "24", "--slot-size", "24", "--window-layer", "top"],
                                  env=env, stderr=open(WORK + "/icons.log", "w"))
         try:
@@ -297,7 +317,7 @@ class OnXServer:
 class OnWindows:
     """The desktop and the keyboard of whoever is logged in. It looks at the package's own windows and at no other one."""
 
-    KEYS = {"space": 0x20, "Tab": 0x09, "shift": 0x10, "alt": 0x12}
+    KEYS = {"space": 0x20, "Tab": 0x09, "Escape": 0x1B, "shift": 0x10, "alt": 0x12}
 
     def __init__(self):
         import ctypes
@@ -823,7 +843,7 @@ def step(name):
             ok = True
         except (AssertionError, subprocess.SubprocessError, KeyError, StopIteration) as e:
             ok = False
-            print(f"   {type(e).__name__}: {e}")
+            print(f"   {type(e).__name__}, line {[f.lineno for f in traceback.extract_tb(e.__traceback__) if f.name == '_'][-1]}: {e}")
             print("".join(f"   {l}\n" for l in shell_log().splitlines() if "ended unexpectedly" in l), end="")
             pictures(name)
         results.append((name, ok))
@@ -907,8 +927,10 @@ def main_window():
 
 
 def shell_process():
-    """The process that has Basecamp's window."""
-    return next(h["pid"] for h in must("host-stats")["hosts"] if program_of(h["pid"]) == "lcn-qt-host")
+    """The process that has Basecamp's window; None between the end of one and the start of the next."""
+    if WINDOWS:   # host-stats does not name it there
+        return next(iter(pids_of("lcn-qt-host")), None)
+    return next((h["pid"] for h in must("host-stats")["hosts"] if program_of(h["pid"]) == "lcn-qt-host"), None)
 
 
 def with_window():
@@ -917,10 +939,23 @@ def with_window():
     return until(10, "the window", main_window)[0]
 
 
+def first_x():
+    """The sheet of the first X, which is once for each user folder and not on macOS."""
+    if os.path.exists(FIRST_X):
+        os.remove(FIRST_X)
+    person.close(until(10, "the window", main_window)[0])
+    sheet = until(10, "the sheet at the first X", lambda: person.find("Basecamp .* Close Window"))[0]
+    assert main_window(), "the window is gone behind its sheet"
+    return sheet
+
+
 def close_the_window():
     """By the X in its title: the window goes, and nothing else does."""
     process = shell_process()
-    person.close(until(10, "the window", main_window)[0])
+    if os.path.exists(FIRST_X):
+        person.close(until(10, "the window", main_window)[0])
+    else:
+        person.press(first_x(), ["space"])   # "Close the window" has the focus
     until(10, "the window goes", lambda: not main_window())
     time.sleep(4)   # Basecamp ends in less
     assert shell_process() == process and runs("basecamp_shell"), modules()
@@ -1549,8 +1584,31 @@ def test():
             assert longest < 2, "the window stood still"
             until(30, "logosd goes on", lambda: runs("basecamp_shell"))
 
+    @step("the first X says that Basecamp goes on, and its sheet can end Basecamp instead")
+    def _():
+        with_window()
+        sheet = first_x()
+        time.sleep(1)   # it takes no yes in its first half second
+        person.press(sheet, ["shift+Tab", "space"])
+        has_ended("\"Quit Basecamp\"")
+        ended_in_order(started_again)
+
+    @step("Basecamp ends in order with the sheet of the first X open")
+    def _():
+        with_window()
+        first_x()
+        words = "ended unexpectedly"
+        before = shell_log().count(words)
+        stop()
+        assert shell_log().count(words) == before, "the window's program crashed"
+        started_again()
+
     @step("the X hides the window and Basecamp goes on; a start brings the window back, and so does a link")
     def _():
+        person.press(first_x(), ["Escape"])
+        until(10, "the window goes", lambda: not main_window())
+        basecamp()
+        until(5, "the window is back", main_window)
         process = shell_process()
         for back in (basecamp, lambda: link("basecamp://app/app_manager_ui")):
             close_the_window()
@@ -1573,6 +1631,127 @@ def test():
         has_ended("the session's end")
         ended_in_order(started_again)
         until(5, "the window", main_window)
+
+    def says_no():
+        """To the manager's install, and the manager has heard it: until then it takes the next request for the same one."""
+        answer("Install", "no")
+        assert settled(APPS, SHIPPED)[0] in (3, 4), row(APPS, SHIPPED)
+
+    if WINDOWS:   # the icon and its message are Windows' own: a person looks at them
+        @step("a hidden window: what apps ask waits, and comes one after another once the window is back")
+        def _():
+            with_window()
+            show_probe()
+            close_the_window()
+            no_file()
+            asked = ask_as_probe("prompt_secret")
+            ask(APPS, "request_install", SHIPPED)
+            time.sleep(4)
+            assert not person.find("Basecamp"), "a window"
+            basecamp()
+            says_no()
+            person.close(until(10, "the question", secret_questions)[-1])
+            stage, text = probed("prompt_secret", asked)
+            assert stage == "answer" and "declined" in text, (stage, text)
+            person.minimise(main_window()[0])
+            ask(APPS, "request_install", SHIPPED)
+            time.sleep(4)
+            assert not sheets("Install"), "a sheet without its window"
+            basecamp()
+            says_no()
+
+    if not WINDOWS:   # Windows has always a place for the icon
+        @step("a hidden window and no icon: an app that asks is told to open the window, and nothing comes on the screen")
+        def _():
+            with_window()
+            show_probe()
+            close_the_window()
+            no_file()
+            stage, text = probe("prompt_secret")
+            assert stage == "answer" and "unavailable" in text and CLOSED in text, (stage, text)
+            ask(APPS, "request_install", SHIPPED)
+            state, message = settled(APPS, SHIPPED)
+            print(f"   the manager heard {state}: {message}")
+            assert state == 5 and CLOSED in message, (state, message)
+            assert not person.find("Basecamp"), "a window"
+            basecamp()
+            until(5, "the window is back", main_window)
+            time.sleep(1)
+            assert not sheets("Install") and not secret_questions(), "what was refused comes all the same"
+
+        @step("a hidden window and an icon: what an app asks waits, the icon says so once, and the window comes back with a click on either")
+        def _():
+            with_window()
+            stop()
+            with person.place_for_icons() as icon:
+                started_again()
+                open_managers()
+                show_probe()
+                link("basecamp://app/app_manager_ui")
+                time.sleep(1)
+                marked = lambda: person.look_for(WAITS_RED, *ICONS)
+
+                def is_told(ask):
+                    """What it brings on the screen: the icon's message, and nothing else. A program that was started again puts its icon back
+                    into the panel at some time, and that is a window too."""
+                    before = person.on_the_screen()
+                    ask()
+                    start = time.monotonic()
+                    until(40, "the icon has its mark", marked, every=0.3)
+                    soon("the icon's mark", start)
+                    time.sleep(1.5)
+                    assert not person.find("Basecamp .*(Package|Enter password)"), "a sheet without its window"
+                    new = {w: person.place(w) for w in person.on_the_screen() - before}
+                    print("   new on the screen:", list(new.values()))
+                    return [w for w, place in new.items() if place[2] > 24]
+
+                close_the_window()
+                assert not marked(), "a mark, and nobody waits"
+                asked = []
+                message, = is_told(lambda: asked.append(ask_as_probe("prompt_secret")))
+                person.click(*person.middle(message))
+                until(5, "the window is back after a click on the message", main_window)
+                assert not marked(), "the mark stays"
+                time.sleep(2)
+                assert not secret_questions(), "a secret of an app that is not in front"
+                show_probe()
+                person.close(until(10, "the question", secret_questions)[-1])
+                stage, text = probed("prompt_secret", asked[0])
+                assert stage == "answer" and "declined" in text, (stage, text)
+
+                close_the_window()
+                assert len(is_told(lambda: asked.append(ask_as_probe("prompt_secret")))) == 1, "no message the next time"
+                time.sleep(12)   # the first message goes by itself
+                assert not is_told(lambda: ask(APPS, "request_install", SHIPPED)), "a second message"
+                assert not main_window(), "the window came by itself"
+
+                # The window's program ends meanwhile, as an app could make it. intents_module cancels what waited, and what is asked before the
+                # new one is there for it. For the next there is no second message.
+                process = shell_process()
+                kill(process)
+                until(60, "another process has the window", lambda: runs("basecamp_shell") and shell_process() not in (None, process), every=0.5)
+                asks_until_it_waits = lambda: until(40, "a request that waits", lambda: marked() or call(APPS, "request_install", {"name": SHIPPED}) and None, every=2)
+                assert not is_told(asks_until_it_waits), "told again after the window ended"
+
+                # Minimised, it is as if it were hidden.
+                person.click(*icon)
+                window = until(5, "the window is back", main_window)[0]
+                says_no()
+                person.minimise(window)
+                until(5, "it is minimised", lambda: not main_window())
+                is_told(lambda: ask(APPS, "request_install", SHIPPED))
+                person.click(*icon)
+                says_no()
+
+                # The panel goes, and with it what could say that somebody waits.
+                show_probe()
+                close_the_window()
+                asked = ask_as_probe("prompt_secret")
+                until(10, "the icon has its mark", marked, every=0.3)
+            stage, text = probed("prompt_secret", asked)
+            assert stage == "answer" and CLOSED in text, (stage, text)
+            basecamp()
+            until(5, "the window is back", main_window)
 
     if not WINDOWS:   # there a person has to look: the icon is Windows' own business
         @step("an icon in the desktop's panel: a click on it brings a hidden window back, and so does a double click; its Quit ends Basecamp")
@@ -1614,7 +1793,7 @@ def test():
         close_the_window()
         process = shell_process()
         kill(process)
-        until(60, "another process has the window", lambda: runs("basecamp_shell") and shell_process() != process, every=0.5)
+        until(60, "another process has the window", lambda: runs("basecamp_shell") and shell_process() not in (None, process), every=0.5)
         time.sleep(4)
         assert not main_window(), "the window came by itself"
         basecamp()

@@ -72,6 +72,8 @@ public:
 
     QString onScreen() const { return m_onScreen.id; }
     int waiting() const { return int(m_waiting.size()); }
+    // Whether one of `requester`'s is on screen or waits.
+    bool holds(const QString& requester) const;
     // The requester whose approved change is being made, or settling, or "".
     QString changing() const { return m_change.requester; }
 

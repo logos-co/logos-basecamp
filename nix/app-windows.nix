@@ -335,7 +335,7 @@ PY
 
   # 9. Cross-compiled Windows B1 unit tests (`tst_link_activation.exe`, `tst_session_renewal.exe`, `tst_own_rules.exe`,
   #    `tst_own_rules_reader.exe`, `tst_known_apps.exe`, `tst_late_logosd.exe`, `tst_launcher_parts.exe`, `tst_still_starting.exe`, `tst_trusted_dialogs.exe`, `tst_form_b_trusted_dialog.exe`,
-  #    `tst_store_order.exe`, `tst_view_verifier.exe`, `tst_consent_prompt.exe`, `tst_workspace_area.exe`, `tst_plan_guards.exe`) for native execution on Windows 11,
+  #    `tst_store_order.exe`, `tst_view_verifier.exe`, `tst_consent_prompt.exe`, `tst_sheet_gate.exe`, `tst_workspace_area.exe`, `tst_plan_guards.exe`) for native execution on Windows 11,
   #    and `tst_thread_end.exe`. tests/windows/run-basecamp-win-units.ps1 runs them all.
   viewPackage = import ./view-package-fixture.nix {
     pkgs = hostPkgs;
@@ -382,7 +382,7 @@ PY
     '';
     buildPhase = ''
       runHook preBuild
-      cmake --build build --target tst_link_activation tst_session_renewal tst_own_rules tst_own_rules_reader tst_known_apps tst_late_logosd tst_launcher_parts tst_still_starting tst_trusted_dialogs tst_form_b_trusted_dialog tst_store_order tst_view_verifier tst_consent_prompt tst_workspace_area tst_plan_guards
+      cmake --build build --target tst_link_activation tst_session_renewal tst_own_rules tst_own_rules_reader tst_known_apps tst_late_logosd tst_launcher_parts tst_still_starting tst_trusted_dialogs tst_form_b_trusted_dialog tst_store_order tst_view_verifier tst_consent_prompt tst_sheet_gate tst_workspace_area tst_plan_guards
       # With the compiler and the thread runtime of this package.
       $CC -O2 -c ${logos-sdk-common}/logos_sdk_common/base/thread_exit.c -o build/thread_exit.o
       $CXX -std=c++20 -O2 -Wall -Wextra -Werror tests/windows/tst_thread_end.cpp build/thread_exit.o -o build/tst_thread_end.exe
@@ -404,6 +404,7 @@ PY
          build/tst_store_order.exe \
          build/tst_view_verifier.exe \
          build/tst_consent_prompt.exe \
+         build/tst_sheet_gate.exe \
          build/tst_workspace_area.exe \
          build/tst_plan_guards.exe \
          build/tst_thread_end.exe \

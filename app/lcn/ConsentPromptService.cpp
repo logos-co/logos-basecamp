@@ -1,5 +1,8 @@
 #include "ConsentPromptService.h"
 
+#include "../dialogs/SheetGate.h"
+#include "HiddenWindow.h"
+
 #include <logos/sdk/wipe.hpp>
 
 #include <QDebug>
@@ -181,17 +184,25 @@ std::optional<std::string> validateConsentPromptRequest(const ConsentPromptReque
     return std::nullopt;
 }
 
-ConsentPromptService::ConsentPromptService(QWidget* parentWindow,
+ConsentPromptService::ConsentPromptService(logos::dialogs::SheetGate& sheets,
+                                           QWidget* parentWindow,
                                            const lcn_trusted_qt_host_v1_t* hostTable,
                                            QObject* parent)
     : QObject(parent),
+      m_sheets(sheets),
       m_parentWindow(parentWindow),
       m_hostTable(hostTable),
       m_clock([]() -> std::int64_t {
           return std::chrono::duration_cast<std::chrono::milliseconds>(
                      std::chrono::steady_clock::now().time_since_epoch())
               .count();
-      }) {}
+      }) {
+    m_late.setInterval(30000);
+    connect(&m_late, &QTimer::timeout, this, &ConsentPromptService::endLate);
+    connect(&m_sheets, &logos::dialogs::SheetGate::changed, this, &ConsentPromptService::tryShowNextForForeground);
+    connect(&m_sheets, &logos::dialogs::SheetGate::nobodyToTell, this,
+            [this]() { endWaiting([](const PendingEntry&) { return true; }, kOpenTheWindow); });
+}
 
 ConsentPromptService::~ConsentPromptService() {
     shutdownDrain();
@@ -343,8 +354,13 @@ std::uint64_t ConsentPromptService::submitPrompt(const ConsentCallerIdentity& ca
         return failImmediate("busy", "prompt queue is full");
     }
 
+    if (!m_sheets.canTell()) {
+        return failImmediate("unavailable", kOpenTheWindow);
+    }
+
     auto entry = std::make_shared<PendingEntry>();
     entry->id = m_nextId++;
+    entry->askedMs = now;
     entry->caller = caller;
     entry->app = *app;
     entry->purpose = purpose;
@@ -432,7 +448,8 @@ std::size_t ConsentPromptService::pendingCount() const noexcept {
 }
 
 void ConsentPromptService::tryShowNextForForeground() {
-    if (m_stopping || m_activeEntry != nullptr || !m_windowActive || m_activeAppId.isEmpty()) {
+    if (m_stopping || m_activeEntry != nullptr || !m_windowActive || m_activeAppId.isEmpty() ||
+        !m_sheets.isFree() || m_sheets.isBusy()) {
         return;
     }
     for (auto it = m_queue.begin(); it != m_queue.end(); ++it) {
@@ -496,11 +513,32 @@ void ConsentPromptService::showEntry(std::shared_ptr<PendingEntry> entry) {
     });
 
     emit promptShown(entry->id, entry->app.appId);
-    // Normative G1109: NEVER exec(); always non-blocking window-modal open().
-    dlg->open();
+    m_sheets.open(dlg);  // at once: tryShowNextForForeground has asked
+}
+
+void ConsentPromptService::endWaiting(const std::function<bool(const PendingEntry&)>& ends, const std::string& detail) {
+    std::vector<std::shared_ptr<PendingEntry>> over;
+    for (auto it = m_queue.begin(); it != m_queue.end();) {
+        if (*it && ends(**it)) {
+            over.push_back(std::move(*it));
+            it = m_queue.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    if (over.empty()) return;
+    for (const auto& entry : over) completeEntry(*entry, makeFailureOutcome("unavailable", detail), false);
+    emitWaitingAppsChanged();
+}
+
+void ConsentPromptService::endLate() {
+    endWaiting([now = nowMs()](const PendingEntry& e) { return now - e.askedMs >= kMaxWaitMs; }, "nobody answered in 30 minutes");
 }
 
 void ConsentPromptService::emitWaitingAppsChanged() {
+    if (m_queue.empty()) m_late.stop();
+    else if (!m_late.isActive()) m_late.start();
+    m_sheets.setSecretsWaiting(static_cast<int>(m_queue.size()));
     emit waitingAppsChanged(waitingAppIds());
 }
 

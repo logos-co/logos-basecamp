@@ -26,9 +26,12 @@ public:
 
     bool isTrusted() const noexcept { return m_trusted; }
     QPushButton* okButton() const noexcept { return m_okBtn; }
+    // All that it says, by which two are the same notice.
+    QString text() const { return m_text; }
 
 private:
     bool m_trusted = false;
+    QString m_text;
     QPushButton* m_okBtn = nullptr;
 };
 

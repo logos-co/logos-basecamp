@@ -29,6 +29,7 @@ class QWidget;
 #include <lcn/trusted_qt_host.h>
 
 namespace logos::dialogs {
+class SheetGate;
 class TrustedDialogsController;
 }
 
@@ -50,6 +51,8 @@ public:
 
     MainUIBackend* backend() const noexcept { return m_backend; }
     ShellHostAdapter* hostAdapter() const noexcept { return m_hostAdapter; }
+    // Every dialog over this window opens through it.
+    logos::dialogs::SheetGate* sheets() const noexcept { return m_sheets; }
 
     // How a clicked `basecamp://` link brings this window forward. Set from
     // main(), which owns the window; forwarded to the backend's link
@@ -61,10 +64,10 @@ public:
     // clicked link — because show()/raise()/activateWindow() is not enough on
     // macOS or on a minimised X11/Wayland window, and the platform handling
     // lives in here.
-    void restoreWindow();
+    Q_SLOT void restoreWindow();
 
-    // In place of the first show(): the window comes with restoreWindow().
-    void startHidden();
+    // In place of the first show(): the window comes with restoreWindow(). `told`: the person had heard that an app waits.
+    void startHidden(bool told);
 
     // The size to open at and grow back to, before show(); a dimension <= 0
     // keeps the current one. A plain resize() before show() is undone by the
@@ -78,7 +81,6 @@ protected:
     void showEvent(QShowEvent *event) override;
 
 private slots:
-    void showHideWindow();
     void iconActivated(QSystemTrayIcon::ActivationReason reason);
     void quitApplication();
 
@@ -106,8 +108,13 @@ private:
     // (Re-)point the screen watch at the screen the window is on now.
     // Idempotent; safe on every show and every screen change.
     void rebindScreenWatch();
+    // Whether there is a place for the icon now, and the icon in it. Some panels come later than Basecamp, and some go.
+    bool hasTrayIcon();
     void createTrayIcon();
-    void setIcon();
+    void setIcon(bool appWaits);
+    // What the X does, on every system: Basecamp goes on. The first time a sheet says so.
+    Q_SLOT void hideWindow();
+    void explainHiding();
     bool isWindowShown() const;
 #ifdef Q_OS_MAC
     QElapsedTimer m_startedHidden;
@@ -124,13 +131,16 @@ private:
     // explicitly and in order by ~Window; see the comment there.
     MainUIBackend*    m_backend    = nullptr;
     ShellHostAdapter* m_hostAdapter = nullptr;
+    logos::dialogs::SheetGate* m_sheets = nullptr;
     logos::dialogs::TrustedDialogsController* m_trustedDialogs = nullptr;
+    const lcn_trusted_qt_host_v1_t* m_hostTable = nullptr;
     // The plugin's root instance, reached only through the interface — this
     // image never names MainShellView. Owned by QPluginLoader, not by us.
     IShellView*       m_shellView  = nullptr;
     QSystemTrayIcon* m_trayIcon;
     QMenu* m_trayIconMenu;
-    QAction* m_showHideAction;
+    QAction* m_appWaitsAction = nullptr;
+    QAction* m_openAction = nullptr;
     QAction* m_quitAction;
     QWidget* m_trafficLightsTitleBar = nullptr;
 

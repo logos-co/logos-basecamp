@@ -159,6 +159,10 @@ set(TRUSTED_DIALOG_SOURCES
     dialogs/TrustedIntentChooserDialog.cpp
     dialogs/TrustedApprovalDialog.h
     dialogs/TrustedApprovalDialog.cpp
+    dialogs/HidingDialog.h
+    dialogs/HidingDialog.cpp
+    dialogs/SheetGate.h
+    dialogs/SheetGate.cpp
     dialogs/TrustedNoticeDialog.h
     dialogs/TrustedNoticeDialog.cpp
     dialogs/TrustedCatalogueDialog.h

@@ -1,6 +1,8 @@
 #include "MainUIBackend.h"
 #include "OfflineCatalogueController.h"
+#include "dialogs/SheetGate.h"
 #include "lcn/CatalogueOps.h"
+#include "lcn/HiddenWindow.h"
 #include "lcn/LcnCoreRuntime.h"
 #ifndef LOGOS_BASECAMP_SHELL_MODULE
 #include "lcn/SensitivePrompt.h"
@@ -20,6 +22,7 @@
 #include "IntentBridgeAdapter.h"
 #include "IntentBroker.h"
 #include "IntentRegistry.h"
+#include "LogosIntent.h"
 #include "ShellIntentChooser.h"
 #include "ShellIntentInstaller.h"
 #include "ShellIntentEndpoint.h"
@@ -557,7 +560,7 @@ void MainUIBackend::wireIntents()
             const int receivers = this->receivers(
                 SIGNAL(intentChooserRequested(QString, QString, QString, QVariantList)));
             if (receivers > 0)
-                m_chooserQueue->request({dispatchId, intent, requesterName, providers});
+                askForChoice(dispatchId, intent, requesterName, providers);
             return receivers;
         },
         [this](const QString& dispatchId) {
@@ -864,8 +867,9 @@ int MainUIBackend::deliverShellIntent(const QString& dispatchId, const QString& 
         const QString filter = params.value(QStringLiteral("filter"), QString()).toString();
         auto* lcn = m_coreModuleManager ? m_coreModuleManager->lcnRuntime() : nullptr;
         const auto view = lcn ? lcn->appView(requesterName) : nullptr;
-        if (!view) {
-            // An app with no backend has no view instance, so nothing could read the file.
+        if (!view || !m_sheets || !m_sheets->isFree()) {
+            // An app with no backend has no view instance, so nothing could read the file. And no dialog of the system's comes up
+            // where the person does not see the window.
             respondToShellIntent(dispatchId, false, QVariant(), QStringLiteral("unavailable"));
             return 1;
         }
@@ -891,6 +895,11 @@ int MainUIBackend::deliverShellIntent(const QString& dispatchId, const QString& 
             QTimer::singleShot(0, this, [this, dispatchId]() {
                 respondToShellIntent(dispatchId, false, QVariant(), OfflineCatalogueController::busyText());
             });
+            return 1;
+        }
+        // Before the package is looked at, which takes a while.
+        if (const QString why = turnedAway(requesterName); !why.isEmpty()) {
+            QTimer::singleShot(0, this, [this, dispatchId, why]() { respondToShellIntent(dispatchId, false, QVariant(), why); });
             return 1;
         }
         // [Fable's (b)] From intents_module the shell makes the change itself, so the sheet is
@@ -949,6 +958,12 @@ int MainUIBackend::deliverShellIntent(const QString& dispatchId, const QString& 
                             return;
                         }
                         // The sheet is up for an inspected plan: its approval is the store step.
+                        // Looked at again: the window may be hidden since, and several of the app's may have been on their way.
+                        if (const QString why = self->turnedAway(requesterName); !why.isEmpty()) {
+                            self->m_storeOrder->forget(dispatchId);
+                            self->respondToShellIntent(dispatchId, false, QVariant(), why);
+                            return;
+                        }
                         self->m_storeOrdered.insert(dispatchId);
                         self->m_confirmations->submit({dispatchId, intent, shown, requesterName});
                     });
@@ -1058,7 +1073,7 @@ void MainUIBackend::wireIntentsModule()
     connect(m_intentsHost, &IntentsModuleHost::chooserRequested, this,
             [this](const QString& id, const QString& intent, const QString& requester,
                    const QVariantList& providers) {
-                m_chooserQueue->request({id, intent, requester, providers});
+                askForChoice(id, intent, requester, providers);
             });
     connect(m_intentsHost, &IntentsModuleHost::chooserDismissed,
             m_chooserQueue, &IntentChooserQueue::withdraw);
@@ -1260,8 +1275,10 @@ bool MainUIBackend::answerShellIntent(const QString& requestId, bool ok, const Q
     const QString shown = logos::lcn::withoutPaths(error);
     if (m_intentsHost && m_intentsHost->ownsShellDelivery(requestId))
         return m_intentsHost->respondShell(requestId, ok, flat, shown, std::move(heard));
+    // The apps' own broker has codes alone.
+    const QString code = shown == QLatin1String(logos::lcn::kWindowClosed) ? logos::intent::errUnavailable() : shown;
     const bool taken = m_intentBroker && m_shellEndpoint
-        && m_intentBroker->submitResponse(m_shellEndpoint.get(), requestId, ok, flat, shown);
+        && m_intentBroker->submitResponse(m_shellEndpoint.get(), requestId, ok, flat, code);
     if (heard) heard(taken);
     return taken;
 }
@@ -1281,6 +1298,42 @@ void MainUIBackend::cancelIntentChooser(const QString& dispatchId)
         m_intentsHost->cancelChoice(dispatchId);
     else if (m_intentBroker)
         m_intentBroker->cancelChooser(dispatchId);
+}
+
+void MainUIBackend::refuseIntentChooser(const QString& dispatchId, const QString& error)
+{
+    if (m_intentsHost && m_intentsHost->ownsChoice(dispatchId))
+        m_intentsHost->cancelChoice(dispatchId, error);
+    else if (m_intentBroker)
+        m_intentBroker->refuseChooser(dispatchId, error == QLatin1String(logos::lcn::kWindowClosed)
+                                                      ? logos::intent::errUnavailable() : error);
+}
+
+void MainUIBackend::refuseConfirmation(const QString& requestId, const QString& error)
+{
+    m_packageCoordinator->refuseConfirmation(requestId, error);
+}
+
+// What waits is bounded as the secrets are: one for each asker, and SheetGate::kMostWaiting in all. intents_module ends each after
+// 30 minutes.
+QString MainUIBackend::turnedAway(const QString& asker) const
+{
+    if (!m_sheets || m_sheets->mayOpen()) return {};
+    if (!m_sheets->canTell()) return QLatin1String(logos::lcn::kWindowClosed);
+    const int waiting = m_confirmations->waiting() + (m_confirmations->onScreen().isEmpty() ? 0 : 1)
+        + m_chooserQueue->waiting() + (m_chooserQueue->onScreen().isEmpty() ? 0 : 1);
+    if (m_confirmations->holds(asker) || m_chooserQueue->holds(asker) || waiting >= logos::dialogs::SheetGate::kMostWaiting)
+        return QStringLiteral("busy");
+    return {};
+}
+
+void MainUIBackend::askForChoice(const QString& id, const QString& intent, const QString& requester, const QVariantList& providers)
+{
+    if (const QString why = turnedAway(requester); !why.isEmpty()) {
+        QTimer::singleShot(0, this, [this, id, why]() { refuseIntentChooser(id, why); });
+        return;
+    }
+    m_chooserQueue->request({id, intent, requester, providers});
 }
 
 QString MainUIBackend::repositoryUrlFor(const QString& packageName) const
@@ -1830,7 +1883,7 @@ void MainUIBackend::chooseThemeFile()
     dialog->setWindowModality(Qt::NonModal);
     connect(dialog, &QFileDialog::fileSelected, this,
             [this](const QString& path) { emit themeFileChosen(QUrl::fromLocalFile(path)); });
-    dialog->show();
+    m_sheets->open(dialog);
 }
 
 
@@ -1879,7 +1932,7 @@ void MainUIBackend::chooseOfflineCatalogue()
     dialog->setWindowModality(Qt::WindowModal);
     connect(dialog, &QFileDialog::fileSelected, this,
             [this](const QString& path) { m_offlineCatalogue->add(path); });
-    dialog->open();
+    m_sheets->open(dialog);
 }
 
 void MainUIBackend::removeOfflineCatalogue()         { m_offlineCatalogue->remove(); }

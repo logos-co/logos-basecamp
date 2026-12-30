@@ -493,15 +493,19 @@ void IntentBroker::resolveChooser(const QString& dispatchId,
 
 void IntentBroker::cancelChooser(const QString& dispatchId)
 {
+    refuseChooser(dispatchId, logos::intent::errCancelled());
+}
+
+void IntentBroker::refuseChooser(const QString& dispatchId, const QString& error)
+{
     auto it = m_pending.find(dispatchId);
     if (it == m_pending.end() || it->phase != Phase::AwaitingChoice)
         return;
 
-    // Indistinguishable from a provider-side cancel, deliberately. Rejected,
-    // not ProviderResponse: no dispatch happened, so the user never left the
-    // requester and there is nothing to return from.
-    finish(dispatchId, false, QVariant(), logos::intent::errCancelled(),
-           CompletionPath::Rejected);
+    // A cancel is indistinguishable from a provider-side one, deliberately.
+    // Rejected, not ProviderResponse: no dispatch happened, so the user never
+    // left the requester and there is nothing to return from.
+    finish(dispatchId, false, QVariant(), error, CompletionPath::Rejected);
 }
 
 void IntentBroker::chooseProvider(const QString& dispatchId, const QString& providerName)

@@ -185,7 +185,8 @@ public:
 
     bool ownsChoice(const QString& id) const { return m_choices.contains(id); }
     void choose(const QString& id, const QString& provider);
-    void cancelChoice(const QString& id);
+    // `error`: why nobody could be asked, in place of the person's "no".
+    void cancelChoice(const QString& id, const QString& error = {});
     // An app started for a pick didn't load: the pick is answered, and
     // delivering to it fails as `unavailable`.
     void appLoadFailed(const QString& app);

@@ -88,6 +88,8 @@ add_executable(phase5_e2e_test
     ${BASECAMP_APP}/IntentRegistry.cpp
     ${BASECAMP_APP}/OfflineCatalogueController.cpp
     ${BASECAMP_APP}/MainUIBackend.cpp
+    ${BASECAMP_APP}/dialogs/SheetGate.h
+    ${BASECAMP_APP}/dialogs/SheetGate.cpp
     ${BASECAMP_APP}/ModuleCallFailure.cpp
     ${BASECAMP_APP}/ModuleInstanceModel.cpp
     ${BASECAMP_APP}/OnboardingState.cpp

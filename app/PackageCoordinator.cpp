@@ -451,6 +451,20 @@ void PackageCoordinator::cancelPendingAction(const QString& moduleName)
     }
 }
 
+void PackageCoordinator::refuseConfirmation(const QString& requestId, const QString& error)
+{
+    if (requestId.isEmpty()) return;
+    if (m_pendingInstallRequestId == requestId) {
+        m_pendingInstallRequestId.clear();
+        m_pendingInstallName.clear();
+    } else if (m_pendingAction.intentRequestId == requestId) {
+        m_pendingAction = {};
+    } else {
+        return;
+    }
+    finishIntent(requestId, false, error);
+}
+
 void PackageCoordinator::cascadeUnloadForPackage(const QString& moduleName,
                                                  std::function<void(bool, const QString&)> done)
 {

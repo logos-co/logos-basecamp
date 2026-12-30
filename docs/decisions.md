@@ -690,8 +690,27 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
     the window is shown, at a Quit, and when the launcher starts a `logosd`: whoever starts Basecamp wants to see it.
   - **A click on the icon beside the clock always brings the window back,** in front, and never hides it: a double click arrives as a click and
     a double click. On macOS it opens the icon's menu.
-- **Limit:** on Windows `logosd` is ended without notice when somebody logs off, with the window open or hidden (its `DAEMON.md`).
-- **Verification:** `intents_e2e.py` closes the window by its X, brings it back by a start and by a link, ends the session while it is hidden,
-  and ends its process while it is hidden. On Linux it clicks the icon in a panel, and Quit in its menu. The row "the X hides the window" of `run-launcher-win.ps1` does the same with Windows' own
+  - **No dialog stands alone on the screen.** Every dialog of the shell opens through one gate (`app/dialogs/SheetGate.h`). While the window is
+    hidden it keeps them; they come one after another once the person has the window back. An app never brings the window back.
+  - **An app that waits is on the icon:** a dot, a line in its menu, and one message for each time that the window is hidden, with no app's
+    name in it. That the person was told is kept in `window-hidden` too, so that an app cannot have it said again by ending the window's
+    process. The shell's own notices wait without a word, equal ones as one, and 16 at the most.
+  - **With no icon an app is refused at once:** `unavailable`, "Logos Basecamp's window is closed. Open it and try again." A plain GNOME has no
+    place for icons. The gate looks for the icon when a question comes, and every five seconds while one waits.
+  - **What waits is bounded:** one question of each app and 16 in all, as the secrets (CONSENT-PROMPT.md §2.5); the next is told `busy`. It ends
+    after 30 minutes: `intents_module` ends its requests so, and the shell a secret's.
+  - **Minimised, or hidden by the system's own "Hide", with an icon:** the same as after the X. Without one a sheet opens as ever.
+  - **The X does nothing while a sheet is there,** one that is not drawn yet too.
+  - **The first X says what it does,** once for each user folder, and where the icon is: a sheet of the shell's with "Close the window" (the
+    default, Esc) and "Quit Basecamp". Not on macOS, where it is the custom.
+  - An app's file dialog is the view host's. No view is the active one while the window is hidden, so none may open, and one that is
+    open or just coming goes.
+- **Limits:** on Windows `logosd` is ended without notice when somebody logs off, with the window open or hidden (its `DAEMON.md`). Under
+  Wayland no program is told that its window is minimised. Qt looks once for a panel on the session's D-Bus: one that comes later than
+  Basecamp gets no icon of it. A minimised window's view may still open a file dialog.
+- **Verification:** `tst_sheet_gate`, with a row over the shell's sources that finds a dialog which goes past the gate; `request_end_test` with
+  the managers' requests. `intents_e2e.py` closes the window by its X, brings it back by a start and by a link, ends
+  the session while it is hidden, and ends its process while it is hidden. On Linux it clicks the icon in a panel, its message, and Quit in its
+  menu, and has apps ask with an icon and without. The row "the X hides the window" of `run-launcher-win.ps1` does the same with Windows' own
   windows, and needs nobody logged in.
 - **Status:** built.

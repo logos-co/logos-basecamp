@@ -132,6 +132,8 @@ public:
     // re-pointed at a runtime-supplied selection without touching the callers.
     void resolveChooser(const QString& dispatchId, const QString& providerName);
     void cancelChooser(const QString& dispatchId);
+    // Nobody could be shown it: `error` in place of the person's "no".
+    void refuseChooser(const QString& dispatchId, const QString& error);
 
     // ── Called by the presenter when an app finishes loading ────────────
     void onAppReady(const QString& appName);

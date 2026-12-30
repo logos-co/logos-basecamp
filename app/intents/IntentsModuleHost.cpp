@@ -809,11 +809,13 @@ void IntentsModuleHost::choose(const QString& id, const QString& shown)
     });
 }
 
-void IntentsModuleHost::cancelChoice(const QString& id)
+void IntentsModuleHost::cancelChoice(const QString& id, const QString& error)
 {
     m_choiceModules.remove(id);
     if (!m_choices.remove(id)) return;
-    answer(id, {{QStringLiteral("action"), QStringLiteral("cancel")}});
+    QJsonObject cancel{{QStringLiteral("action"), QStringLiteral("cancel")}};
+    if (!error.isEmpty()) cancel.insert(QStringLiteral("error"), error);
+    answer(id, cancel);
 }
 
 void IntentsModuleHost::appLoadFailed(const QString& app)

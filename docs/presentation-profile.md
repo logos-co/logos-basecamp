@@ -52,7 +52,7 @@ deployment owes for "any selected presentation profile and its platform integrat
   Quitting while the launcher still runs ends the start, as "Quit" in its own window does ("Logos Basecamp is still
   starting", after 10 s): a `logosd` that this start began ends with it.
 - **Closing the window** by its X, here as on every system, hides it and quits nothing (G1483). It comes back by a click on the
-  Dock's or the menu bar's icon, a link, or another start of Basecamp.
+  Dock's or the menu bar's icon, a link, or another start of Basecamp. What an app asks meanwhile waits, with a mark on the menu bar's icon.
 - **Focus** after a start or a restart is best effort (macOS's cooperative activation). The shell does not depend on
   it, and asks for attention instead.
 - **Native menus** are off for every member, as the profile requires (§7.2); the shell's own menu bar is native, set

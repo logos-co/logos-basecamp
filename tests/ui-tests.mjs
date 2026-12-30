@@ -2630,11 +2630,11 @@ test("search chips show the platform's shortcut text (⌘K on macOS, Ctrl+K else
   assertEq(await evalOn(app, settingsBar.id, "shortcutHint"), expected, "settings.searchField shortcutHint");
 });
 
-// --- Tray Show/Hide (issue #268) ---
+// --- The X hides the window, and the icon brings it back (issue #268) ---
 //
-// Drives the real Window through the inspector: showHideWindow is a private
-// slot, so QMetaObject::invokeMethod reaches it without needing a system tray
-// (headless CI has no tray daemon). The unit tests cover Qt's window-state
+// Drives the real Window through the inspector: hideWindow and restoreWindow
+// are slots, so QMetaObject::invokeMethod reaches them without needing a system
+// tray (headless CI has no tray daemon). The unit tests cover Qt's window-state
 // semantics; these cover our state machine on top of them.
 
 async function windowObject(app) {
@@ -2668,7 +2668,7 @@ async function withMainWindow(app, body) {
   }
 }
 
-// show / showMinimized / showHideWindow flip `visible` and the minimized bit
+// show / showMinimized / hideWindow / restoreWindow flip `visible` and the minimized bit
 // before they return (app/window.cpp: hide(), show(), setWindowState()), so
 // the state is read once rather than polled — a retried wait would mask a
 // transient wrong state. `expected` names the properties to pin.
@@ -2682,26 +2682,23 @@ async function assertWindowState(app, win, expected, when) {
   }
 }
 
-test("window: tray toggle restores a minimized window on the first click", async (app) => {
+test("window: the icon restores a minimized window on the first click", async (app) => {
   await withMainWindow(app, async (win) => {
     await invoke(app, win, "showMinimized");
-    await invoke(app, win, "showHideWindow");
+    await invoke(app, win, "restoreWindow");
 
-    // Regression guard for #268: a minimized window is still visible() to Qt,
-    // so a visibility-only toggle hid it again and the click did nothing.
-    await assertWindowState(app, win, { visible: true, minimized: false }, "after one toggle");
+    // Regression guard for #268: a minimized window is still visible() to Qt.
+    await assertWindowState(app, win, { visible: true, minimized: false }, "after one click");
   });
 });
 
-test("window: tray toggle hides a shown window", async (app) => {
+test("window: the X hides the window, and the icon never does", async (app) => {
   await withMainWindow(app, async (win) => {
     await invoke(app, win, "show");
-    await invoke(app, win, "showHideWindow");
-
-    // Offscreen CI reports the window as active, so this can't cover the
-    // background-window case: gating Hide on activation makes it unreachable
-    // from the tray menu, and that stays a manual check.
-    await assertWindowState(app, win, { visible: false }, "toggle left the window");
+    await invoke(app, win, "restoreWindow");
+    await assertWindowState(app, win, { visible: true, minimized: false }, "after a click on the icon");
+    await invoke(app, win, "hideWindow");
+    await assertWindowState(app, win, { visible: false }, "after the X");
   });
 });
 
@@ -2720,7 +2717,7 @@ test("window: tray toggle hides a shown window", async (app) => {
 // and the Linux integration-test gate passes through this branch. The real
 // run is the repository's test-macos CI job (same file, offscreen platform).
 // There a missing action is a failure — the menu bar was not built — not a
-// skip. The restore goes through showHideWindow, the tray's path, so the
+// skip. The restore goes through restoreWindow, the icon's path, so the
 // minimized→shown transition is asserted on this entry path too (#268).
 
 test("window: Cmd+M minimize action is wired (macOS only)", async (app) => {
@@ -2752,14 +2749,14 @@ test("window: Cmd+M minimize action is wired (macOS only)", async (app) => {
     await invoke(app, action.id, "trigger", "triggering logosMinimizeAction");
     await assertWindowState(app, win, { minimized: true }, "after trigger");
 
-    await invoke(app, win, "showHideWindow");
-    await assertWindowState(app, win, { visible: true, minimized: false }, "after tray toggle");
+    await invoke(app, win, "restoreWindow");
+    await assertWindowState(app, win, { visible: true, minimized: false }, "after a click on the icon");
   });
 });
 
 // --- Window (A31) — hide-to-tray and restore preserves open docks ------------
 //
-// Window::showHideWindow hides the QMainWindow only: the WorkspaceArea and its
+// Window::hideWindow hides the QMainWindow only: the WorkspaceArea and its
 // dock widgets stay alive, so a hidden-then-restored window still shows the
 // app that was open. A hide that tore the docks down would read dockCount 0
 // and currentVisibleApp "" after the restore (what closing looks like, A4).
@@ -2778,11 +2775,11 @@ test("window: hide-to-tray and restore preserves open docks", async (app) => {
   try {
     await withMainWindow(app, async (win) => {
       await invoke(app, win, "show");
-      await invoke(app, win, "showHideWindow");
-      await assertWindowState(app, win, { visible: false }, "after hide toggle");
+      await invoke(app, win, "hideWindow");
+      await assertWindowState(app, win, { visible: false }, "after the X");
 
-      await invoke(app, win, "showHideWindow");
-      await assertWindowState(app, win, { visible: true, minimized: false }, "after show toggle");
+      await invoke(app, win, "restoreWindow");
+      await assertWindowState(app, win, { visible: true, minimized: false }, "after a click on the icon");
 
       // The docks survived the hide: still one dock, fixture A still
       // front-most and its payload still rendered.

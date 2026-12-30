@@ -10,6 +10,7 @@
 //    host's result envelope {ok, data, error}.
 
 #include "../interfaces/InstanceNames.h"
+#include "../lcn/HiddenWindow.h"
 
 #include <logos/qt/cbor_variant.hpp>
 
@@ -39,6 +40,8 @@ inline IntentsError intentsErrorOf(const QString& error) {
     if (error == QLatin1String("cancelled") || error == QLatin1String("denied"))
         return {QStringLiteral("cancelled"), {}};
     if (error == QLatin1String("unavailable")) return {QStringLiteral("unavailable"), {}};
+    if (error == QLatin1String(logos::lcn::kWindowClosed))
+        return {QStringLiteral("unavailable"), QString::fromUtf8(logos::lcn::kOpenTheWindow)};
     if (error == QLatin1String("bad_request") || error == QLatin1String("bad-request"))
         return {QStringLiteral("bad-request"), {}};
     if (error == QLatin1String("timeout")) return {QStringLiteral("timeout"), {}};

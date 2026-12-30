@@ -5,7 +5,8 @@
 #   - A file that another program holds for a moment stops no start, one that it goes on holding does, with the reason.
 #   - A start waits as long as its logosd gets on, a second one with a link too, and ends one that hangs. Starts at the same
 #     time make a new session once.
-#   - The X hides the window and Basecamp goes on, in windows of Windows' own; a start brings the window back (G1483).
+#   - The X hides the window and Basecamp goes on, in windows of Windows' own; a start brings the window back, and so does what the
+#     Explorer says to a program about its icon beside the clock (G1483).
 #   - An error that nothing expected is told, in the session's log too.
 #   - A package, a session or data in a folder that other accounts can change: Basecamp does not start and says which folder
 #     that is and what helps (G1480). Copies of the package are made for it, in a new folder directly under C:\ too.
@@ -301,7 +302,8 @@ try {
         New-Folder $base
         $arguments = @("--session-dir", "$base\s", "--user-dir", "$base\u")
         function Host-Now { @(Mine | Where-Object { $_.Name -eq "lcn-qt-host.exe" } | ForEach-Object { $_.ProcessId }) }
-        function Window-Now { foreach ($id in Host-Now) { $w = [Lcn.Windows]::Of($id, "Logos Basecamp"); if ($w -ne [IntPtr]::Zero) { return $w } }; [IntPtr]::Zero }
+        function Window-Now([string]$title = "Logos Basecamp") { foreach ($id in Host-Now) { $w = [Lcn.Windows]::Of($id, $title); if ($w -ne [IntPtr]::Zero) { return $w } }; [IntPtr]::Zero }
+        function The-X([IntPtr]$window) { Need ([Lcn.Windows]::PostMessageW($window, 0x10, [IntPtr]::Zero, [IntPtr]::Zero)) "the window takes no message" }   # WM_CLOSE
         function Shown { $w = Window-Now; $w -ne [IntPtr]::Zero -and [Lcn.Windows]::IsShown($w) }
         function Within([int]$seconds, [string]$what, [scriptblock]$look) {
             for ($i = 0; $i -lt 4 * $seconds; $i++) { if (& $look) { return }; Start-Sleep -Milliseconds 250 }
@@ -310,7 +312,18 @@ try {
         function Start-It { $end = Finish (Begin $launcher $arguments @{ QT_QPA_PLATFORM = "windows" }); Need ($end.code -eq 0) "exit $($end.code): $($end.text)" }
         function Press-X {
             $before = Host-Now
-            Need ([Lcn.Windows]::PostMessageW((Window-Now), 0x10, [IntPtr]::Zero, [IntPtr]::Zero)) "the window takes no message"   # WM_CLOSE
+            The-X (Window-Now)
+            if (-not (Test-Path -LiteralPath "$base\u\window.ini")) {
+                $title = "Logos Basecamp $([char]0x2014) Close Window"
+                Within 10 "the sheet at the first X" { (Window-Now $title) -ne [IntPtr]::Zero }
+                Start-Sleep -Seconds 1
+                The-X (Window-Now)   # under its sheet
+                Start-Sleep -Seconds 1
+                Need (Shown) "the window went away under its sheet"
+                The-X (Window-Now $title)   # as "Close the window"
+                Within 10 "the person was told" { Test-Path -LiteralPath "$base\u\window.ini" }
+                Write-Host "   the first X says that Basecamp goes on"
+            }
             Within 10 "the window goes" { -not (Shown) }
             Start-Sleep -Seconds 5   # Basecamp ends in less
             Need ("$(Host-Now)" -eq "$before" -and $before) "Basecamp ended, or its window's program did: $((Mine | ForEach-Object Name) -join ', ')"
@@ -322,6 +335,17 @@ try {
         Start-It
         Within 5 "the window is back" { Shown }
         Write-Host "   hidden by the X, and back by a start"
+        # As the Explorer says it to the window that Qt has for the icon (qwindowssystemtrayicon.cpp). It says two things for a double click.
+        foreach ($said in @{ what = "a click on the icon"; codes = 0x400 }, @{ what = "a double click on it"; codes = 0x400, 0x203, 0x400 }, @{ what = "a click on its message"; codes = 0x405 }) {
+            Press-X
+            $icon = Window-Now "QTrayIconMessageWindow"
+            Need ($icon -ne [IntPtr]::Zero) "no icon"
+            foreach ($code in $said.codes) { [void][Lcn.Windows]::PostMessageW($icon, 0x8065, [IntPtr]::Zero, [IntPtr]$code) }
+            Within 5 "the window is back after $($said.what)" { Shown }
+            Start-Sleep -Seconds 1
+            Need (Shown) "the window came and went after $($said.what)"
+            Write-Host "   back by $($said.what)"
+        }
         Press-X
         $before = Host-Now
         Stop-Process -Id $before[0] -Force

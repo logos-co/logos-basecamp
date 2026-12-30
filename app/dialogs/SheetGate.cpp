@@ -1,0 +1,135 @@
+#include "SheetGate.h"
+
+#include <QDialog>
+#include <QWidget>
+
+#include <algorithm>
+#include <utility>
+
+namespace logos::dialogs {
+
+namespace {
+constexpr int kWatchMs = 5000;   // nothing tells when a panel goes with its icons
+}
+
+SheetGate::SheetGate(QWidget* window, QObject* parent) : QObject(parent), m_window(window) {
+    m_soon.setSingleShot(true);
+    m_watch.setInterval(kWatchMs);
+    connect(&m_soon, &QTimer::timeout, this, &SheetGate::look);
+    connect(&m_watch, &QTimer::timeout, this, &SheetGate::look);
+}
+
+void SheetGate::open(QDialog* sheet) { ask(sheet, {}); }
+void SheetGate::openForApp(QDialog* sheet, std::function<void()> refused) { ask(sheet, std::move(refused)); }
+
+void SheetGate::ask(QDialog* sheet, std::function<void()> refused) {
+    connect(sheet, &QDialog::finished, this, [this, sheet] { gone(sheet); });
+    connect(sheet, &QObject::destroyed, this, &SheetGate::gone);
+    if (isFree()) {
+        show(sheet);
+    } else if (refused && !canTell()) {
+        refused();
+    } else {
+        m_waiting.append({sheet, std::move(refused)});
+        look();
+    }
+}
+
+void SheetGate::openBeforeHiding(QDialog* sheet) {
+    connect(sheet, &QDialog::finished, this, [this, sheet] { gone(sheet); });
+    connect(sheet, &QObject::destroyed, this, &SheetGate::gone);
+    m_beforeHiding = sheet;
+    show(sheet);
+}
+
+void SheetGate::show(QDialog* sheet) {
+    m_open.append(sheet);
+    if (sheet->windowModality() == Qt::NonModal) sheet->show();
+    else sheet->open();   // never exec() (G1109)
+}
+
+void SheetGate::gone(QObject* sheet) {
+    m_open.removeIf([sheet](const QPointer<QDialog>& p) { return !p || p.data() == sheet; });
+    m_waiting.removeIf([sheet](const Waiting& w) { return !w.sheet || w.sheet.data() == sheet; });
+    if (m_beforeHiding.data() == sheet) m_beforeHiding = nullptr;
+    lookSoon();   // whoever answered may hide the window yet
+}
+
+void SheetGate::windowHidden(bool told) {
+    if (m_hidden || m_stopped) return;
+    m_hidden = true;
+    m_told = told;
+    emit hiddenChanged(true);
+    look();
+}
+
+void SheetGate::windowShown() {
+    if (m_stopped) return;
+    if (m_hidden) {
+        m_hidden = m_told = false;
+        emit hiddenChanged(false);
+    }
+    lookSoon();   // the window is not on the screen before its show() is over
+}
+
+void SheetGate::stop() {
+    m_stopped = true;
+    m_soon.stop();
+    m_watch.stop();
+}
+
+void SheetGate::setSecretsWaiting(int count) {
+    if (m_secrets == count) return;
+    m_secrets = count;
+    lookSoon();
+}
+
+void SheetGate::lookSoon() {
+    if (!m_stopped) m_soon.start(0);
+}
+
+bool SheetGate::mayOpen() const {
+    return !m_stopped && !m_hidden && !m_beforeHiding && m_window && m_window->isVisible() && !isAway();
+}
+
+bool SheetGate::isBusy() const {
+    return std::any_of(m_open.cbegin(), m_open.cend(), [](const QPointer<QDialog>& p) { return !p.isNull(); });
+}
+
+void SheetGate::look() {
+    if (m_stopped) return;
+    if (mayOpen()) {
+        while (!isBusy() && !m_waiting.isEmpty())
+            if (QDialog* next = m_waiting.takeFirst().sheet) show(next);
+    } else if (!canTell()) {
+        QList<Waiting> apps;
+        for (auto it = m_waiting.begin(); it != m_waiting.end();) {
+            if (it->refused) {
+                apps.append(std::move(*it));
+                it = m_waiting.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        for (const Waiting& w : apps)
+            if (w.sheet) w.refused();
+        emit nobodyToTell();
+    }
+
+    const bool unseen = m_hidden || isAway();
+    if (!m_hidden && !(m_away && m_away())) m_told = false;
+    const bool app = m_secrets > 0 || std::any_of(m_waiting.cbegin(), m_waiting.cend(), [](const Waiting& w) { return bool(w.refused); });
+    if (const bool waits = unseen && app; waits != m_marked) {
+        m_marked = waits;
+        emit appWaits(waits);
+    }
+    if (m_marked && !m_told) {
+        m_told = true;
+        emit tell();
+    }
+    if (unseen && (app || !m_waiting.isEmpty())) m_watch.start();
+    else m_watch.stop();
+    emit changed();
+}
+
+}  // namespace logos::dialogs

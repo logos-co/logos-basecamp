@@ -15,7 +15,8 @@ TrustedNoticeDialog::TrustedNoticeDialog(const QString& title,
                                          const QStringList& items,
                                          QWidget* parent,
                                          const lcn_trusted_qt_host_v1_t* hostTable)
-    : QDialog(parent) {
+    : QDialog(parent),
+      m_text((QStringList{title, heading, detailText} + items).join(QLatin1Char('\n'))) {
     setObjectName(QStringLiteral("trustedNoticeDialog"));
     setWindowTitle(title.isEmpty() ? QStringLiteral("Logos Basecamp") : title);
     setMinimumWidth(420);

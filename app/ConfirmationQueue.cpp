@@ -5,6 +5,8 @@
 #include <QPointer>
 #include <QTimer>
 
+#include <algorithm>
+
 namespace {
 
 const QString kConfirmInstall = QStringLiteral("basecamp.confirm_install");
@@ -142,6 +144,12 @@ void ConfirmationQueue::requesterGone(const QString& requester)
     if (requester.isEmpty() || requester != m_change.requester) return;
     endChange(false);
     next();
+}
+
+bool ConfirmationQueue::holds(const QString& requester) const
+{
+    return (!m_onScreen.id.isEmpty() && m_onScreen.requester == requester)
+        || std::any_of(m_waiting.cbegin(), m_waiting.cend(), [&](const Request& r) { return r.requester == requester; });
 }
 
 bool ConfirmationQueue::madeOn(const QVariantList& installed) const

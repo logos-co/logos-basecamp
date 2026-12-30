@@ -1,0 +1,369 @@
+// The one door for the shell's dialogs [G1483], app/dialogs/SheetGate.h: no sheet on the screen while the window is hidden, one word to
+// the person each time, a refusal where nobody can be told, and no dialog in the sources that goes past it.
+
+#include "dialogs/ConsentPromptDialog.h"
+#include "dialogs/HidingDialog.h"
+#include "dialogs/SheetGate.h"
+#include "lcn/ConsentPromptService.h"
+#include "lcn/HiddenWindow.h"
+
+#include <QApplication>
+#include <QDialog>
+#include <QDir>
+#include <QFile>
+#include <QLabel>
+#include <QMap>
+#include <QPushButton>
+#include <QRegularExpression>
+#include <QSignalSpy>
+#include <QTemporaryDir>
+#include <QTest>
+#include <QWidget>
+
+#include <fstream>
+#include <memory>
+#include <vector>
+
+using logos::dialogs::HidingDialog;
+using logos::dialogs::SheetGate;
+using namespace logos::lcn;
+
+namespace {
+
+lcn_trusted_qt_host_v1_t trustingHost() {
+    lcn_trusted_qt_host_v1_t t{};
+    t.version = LCN_TRUSTED_QT_HOST_VERSION;
+    t.size = sizeof t;
+    t.trust_dialog = [](void*, void* dialog) { return dialog; };
+    return t;
+}
+
+QStringList onTheScreen(const QWidget& window) {
+    QStringList names;
+    for (const QWidget* w : QApplication::topLevelWidgets())
+        if (w != &window && w->isVisible()) names << w->objectName();
+    names.sort();
+    return names;
+}
+
+}  // namespace
+
+class SheetGateTest : public QObject {
+    Q_OBJECT
+
+private:
+    lcn_trusted_qt_host_v1_t m_host = trustingHost();
+    std::unique_ptr<QWidget> m_window;
+    std::unique_ptr<SheetGate> m_gate;
+    bool m_icon = true, m_away = false;
+
+    QDialog* sheet(const QString& name) {
+        auto* d = new QDialog(m_window.get());
+        d->setObjectName(name);
+        d->setWindowModality(Qt::WindowModal);
+        connect(d, &QDialog::finished, d, &QObject::deleteLater);
+        return d;
+    }
+    QDialog* named(const QString& name) const { return m_window->findChild<QDialog*>(name); }
+    void theX() { m_window->hide(); m_gate->windowHidden(); }
+    void back() { m_window->show(); m_gate->windowShown(); }
+
+    std::unique_ptr<ConsentPromptService> secrets() {
+        auto s = std::make_unique<ConsentPromptService>(*m_gate, m_window.get(), &m_host);
+        s->setLocalRuntimeId("rt");
+        s->setCallerAppResolver([](const ConsentCallerIdentity& c) {
+            return ConsentCallerApp{QString::fromStdString(c.instanceId), QString::fromStdString(c.moduleName)};
+        });
+        return s;
+    }
+    static std::uint64_t ask(ConsentPromptService& s, const std::string& app, QStringList* answers) {
+        return s.submitPrompt({"rt", app, app}, {"unlock", "Unlock it", {}, {}}, [app, answers](ConsentPromptOutcome&& out) {
+            *answers << QString::fromStdString(app + ": " + out.failureCode + ": " + out.failureDetail);
+        });
+    }
+
+private slots:
+    void init() {
+        m_icon = true;
+        m_away = false;
+        m_window = std::make_unique<QWidget>();
+        m_window->setObjectName(QStringLiteral("window"));
+        m_gate = std::make_unique<SheetGate>(m_window.get());
+        m_gate->setIconProbe([this] { return m_icon; });
+        m_gate->setAwayProbe([this] { return m_away; });
+        back();
+        QTest::qWait(0);
+    }
+    void cleanup() {
+        m_gate.reset();
+        m_window.reset();
+    }
+
+    // Each kind of question, and the shell's own sheet.
+    void nothingStandsAloneOnTheScreen() {
+        QStringList answers;   // before the service, which ends what waits when it goes
+        auto service = secrets();
+        service->setForegroundState(QStringLiteral("wallet"), true);
+        theX();
+        m_gate->openForApp(sheet(QStringLiteral("confirm")), [] { QFAIL("refused, although there is an icon"); });
+        m_gate->open(sheet(QStringLiteral("notice")));
+        auto* files = sheet(QStringLiteral("files"));
+        files->setWindowModality(Qt::NonModal);
+        m_gate->open(files);
+        QVERIFY(ask(*service, "wallet", &answers) != 0);
+        QTest::qWait(50);
+        QCOMPARE(onTheScreen(*m_window), QStringList());
+        QCOMPARE(m_gate->waiting(), 3);
+
+        back();   // one after another, in their order, the secret last
+        for (const char* name : {"confirm", "notice", "files", "consentPromptDialog"}) {
+            QTRY_COMPARE(onTheScreen(*m_window), QStringList{QString::fromLatin1(name)});
+            named(QString::fromLatin1(name))->reject();
+        }
+        QCOMPARE(answers, QStringList{QStringLiteral("wallet: declined: user declined")});
+    }
+
+    void aSheetMadeAndNotDrawnYetHoldsTheWindow() {
+        QVERIFY(!m_gate->isBusy());
+        auto* made = sheet(QStringLiteral("confirm"));
+        m_gate->openForApp(made, [] {});
+        QVERIFY(m_gate->isBusy());
+        made->reject();
+        QVERIFY(!m_gate->isBusy());
+    }
+
+    void onceForEachTimeThatItIsHidden() {
+        QSignalSpy tells(m_gate.get(), &SheetGate::tell);
+        QList<bool> marks;
+        connect(m_gate.get(), &SheetGate::appWaits, this, [&](bool waits) { marks << waits; });
+        theX();
+        for (int i = 0; i < 5; ++i) {
+            auto* asked = sheet(QStringLiteral("confirm"));
+            m_gate->openForApp(asked, [] {});
+            asked->reject();   // withdrawn: `finished` comes for a sheet that never was on the screen too
+            QCOMPARE(m_gate->waiting(), 0);
+            QTest::qWait(1);
+        }
+        QCOMPARE(tells.count(), 1);
+        QCOMPARE(marks, (QList<bool>{true, false, true, false, true, false, true, false, true, false}));
+        back();
+        theX();
+        m_gate->openForApp(sheet(QStringLiteral("confirm")), [] {});
+        QCOMPARE(tells.count(), 2);
+    }
+
+    void theShellsOwnSheetIsNoApp() {
+        QSignalSpy tells(m_gate.get(), &SheetGate::tell), marks(m_gate.get(), &SheetGate::appWaits);
+        theX();
+        m_gate->open(sheet(QStringLiteral("notice")));
+        QCOMPARE(m_gate->waiting(), 1);
+        QCOMPARE(tells.count() + marks.count(), 0);
+    }
+
+    void aCrashOfTheWindowSaysItNoSecondTime() {
+        QSignalSpy tells(m_gate.get(), &SheetGate::tell), marks(m_gate.get(), &SheetGate::appWaits);
+        m_window->hide();
+        m_gate->windowHidden(true);
+        m_gate->openForApp(sheet(QStringLiteral("confirm")), [] {});
+        QCOMPARE(tells.count(), 0);
+        QCOMPARE(marks.count(), 1);
+    }
+
+    void theWordOfTheCrash() {
+        QTemporaryDir dir;
+        const std::filesystem::path session = dir.path().toStdU16String();
+        QVERIFY(!wasHidden(session) && !wasTold(session));
+        std::ofstream(session / kHiddenFile).close();
+        QVERIFY(wasHidden(session) && !wasTold(session));
+        std::ofstream(session / kHiddenFile) << kToldWord;
+        QVERIFY(wasHidden(session) && wasTold(session));
+        forgetHidden(session);
+        QVERIFY(!wasHidden(session) && !wasTold(session));
+    }
+
+    void withoutAnIconAnAppIsRefused() {
+        QStringList answers;   // before the service, which ends what waits when it goes
+        auto service = secrets();
+        int refused = 0;
+        theX();
+        const auto asks = [&](const QString& name) {
+            auto* s = sheet(name);
+            m_gate->openForApp(s, [&refused, s] { ++refused; s->reject(); });
+        };
+        asks(QStringLiteral("first"));
+        QVERIFY(ask(*service, "wallet", &answers) != 0);
+        m_gate->open(sheet(QStringLiteral("notice")));
+        m_icon = false;   // the panel goes
+        m_gate->look();
+        QCOMPARE(refused, 1);
+        const QString closed = QStringLiteral("wallet: unavailable: ") + QString::fromLatin1(kOpenTheWindow);
+        QCOMPARE(answers, QStringList{closed});
+        asks(QStringLiteral("second"));
+        QCOMPARE(refused, 2);
+        QCOMPARE(ask(*service, "wallet", &answers), std::uint64_t(0));
+        QCOMPARE(answers, (QStringList{closed, closed}));
+        QCOMPARE(m_gate->waiting(), 1);   // the shell's own waits all the same
+
+        m_icon = true;    // and comes again
+        QVERIFY(ask(*service, "wallet", &answers) != 0);
+        asks(QStringLiteral("third"));
+        QCOMPARE(refused, 2);
+        QCOMPARE(onTheScreen(*m_window), QStringList());
+    }
+
+    void aPanelThatGoesIsSeenWithoutAWord() {
+        bool refused = false;
+        theX();
+        m_gate->openForApp(sheet(QStringLiteral("confirm")), [&] { refused = true; });
+        m_icon = false;
+        QTRY_VERIFY_WITH_TIMEOUT(refused, 8000);
+    }
+
+    // The first X: what comes while its sheet is open waits, and its "Close the window" hides the window.
+    void aQuestionUnderTheFirstX() {
+        QSignalSpy tells(m_gate.get(), &SheetGate::tell);
+        auto* first = sheet(QStringLiteral("hidingDialog"));
+        connect(first, &QDialog::rejected, this, [this] { theX(); });
+        m_gate->openBeforeHiding(first);
+        QVERIFY(m_gate->isBusy());
+        m_gate->openForApp(sheet(QStringLiteral("confirm")), [] {});
+        QCOMPARE(onTheScreen(*m_window), QStringList{QStringLiteral("hidingDialog")});
+        QCOMPARE(tells.count(), 0);
+        first->reject();
+        QTest::qWait(50);
+        QCOMPARE(onTheScreen(*m_window), QStringList());
+        QCOMPARE(m_gate->waiting(), 1);
+        QCOMPARE(tells.count(), 1);
+    }
+
+    // Minimised, or hidden with the whole program (macOS): as after the X where there is an icon, and as ever where there is none.
+    void theSystemsOwnHide() {
+        QSignalSpy tells(m_gate.get(), &SheetGate::tell);
+        m_away = true;
+        m_gate->openForApp(sheet(QStringLiteral("confirm")), [] { QFAIL("refused, although the window is there"); });
+        QCOMPARE(onTheScreen(*m_window), QStringList());
+        QCOMPARE(tells.count(), 1);
+        m_away = false;
+        m_gate->look();
+        QCOMPARE(onTheScreen(*m_window), QStringList{QStringLiteral("confirm")});
+        named(QStringLiteral("confirm"))->reject();
+        m_away = true;
+        m_icon = false;
+        m_gate->openForApp(sheet(QStringLiteral("second")), [] { QFAIL("refused, although the window is there"); });
+        QCOMPARE(onTheScreen(*m_window), QStringList{QStringLiteral("second")});
+    }
+
+    // The window's end closes the first X's sheet, which hides the window at any other time.
+    void nobodyHearsOfTheWindowAtTheEnd() {
+        QSignalSpy hidden(m_gate.get(), &SheetGate::hiddenChanged);
+        m_gate->stop();
+        theX();
+        back();
+        QCOMPARE(hidden.size(), 0);
+        QVERIFY(!m_gate->isHidden());
+    }
+
+    void nothingOpensAtTheEnd() {
+        theX();
+        m_gate->openForApp(sheet(QStringLiteral("confirm")), [] {});
+        m_gate->stop();
+        back();
+        QTest::qWait(50);
+        QCOMPARE(onTheScreen(*m_window), QStringList());
+    }
+
+    void aSecretWaitsForHalfAnHour() {
+        std::int64_t now = 1000;
+        QStringList answers;
+        auto service = secrets();
+        service->setClock([&now] { return now; });
+        theX();
+        ask(*service, "wallet", &answers);
+        now += ConsentPromptService::kMaxWaitMs - 1;
+        ask(*service, "mail", &answers);
+        service->endLate();
+        QCOMPARE(answers, QStringList());
+        ++now;
+        service->endLate();
+        QCOMPARE(answers, QStringList{QStringLiteral("wallet: unavailable: nobody answered in 30 minutes")});
+        QCOMPARE(service->waitingAppIds(), QSet<QString>{QStringLiteral("mail")});
+    }
+
+    void theFirstXSaysWhereTheIconIs() {
+        QTemporaryDir dir;
+        const QString user = dir.filePath(QStringLiteral("not made yet"));
+        QVERIFY(!HidingDialog::wasShown(user));
+        HidingDialog::setShown(user);
+        QVERIFY(HidingDialog::wasShown(user));
+
+        for (const bool icon : {true, false}) {
+            HidingDialog d(icon, m_window.get(), &m_host);
+            QVERIFY(d.isTrusted());
+            const QString body = d.findChild<QLabel*>(QStringLiteral("hidingBody"))->text();
+            QCOMPARE(body.contains(QStringLiteral("icon")), icon);
+            QVERIFY(d.closeButton()->isDefault());
+            QSignalSpy finished(&d, &QDialog::finished);
+            d.open();
+            d.reject();   // Esc, and the sheet's own X
+            QCOMPARE(finished.takeFirst().first().toInt(), int(QDialog::Rejected));
+        }
+    }
+
+    // Every dialog of the shell goes through the gate. What shows itself otherwise is listed, with the reason.
+    void noOtherDoor() {
+        const QString root = qEnvironmentVariable("BASECAMP_SOURCE_DIR");
+        if (root.isEmpty()) QSKIP("no sources beside this program");
+        const QMap<QString, QString> known{
+            {QStringLiteral("app/MainUIBackend.cpp: box->open();"), QStringLiteral("a box in the file dialog that is open")},
+            {QStringLiteral("app/dialogs/SheetGate.cpp: if (sheet->windowModality() == Qt::NonModal) sheet->show();"), QStringLiteral("the gate")},
+            {QStringLiteral("app/dialogs/SheetGate.cpp: else sheet->open();"), QStringLiteral("the gate")},
+            {QStringLiteral("app/macos/trafficLightsTitleBar.cpp: connect(m_minBtn, &QPushButton::clicked, this, [this]() { window()->showMinimized(); });"), QStringLiteral("the person's click")},
+            {QStringLiteral("app/views/FilePick.cpp: const QString chosen = QFileDialog::getOpenFileName("), QStringLiteral("MainUIBackend asks the gate first")},
+            {QStringLiteral("app/window.cpp: m_trafficLightsTitleBar->show();"), QStringLiteral("a part of the window")},
+            {QStringLiteral("app/window.cpp: m_trayIcon->show();"), QStringLiteral("the icon")},
+            {QStringLiteral("shell/BasecampShellModule.cpp: w->show();"), QStringLiteral("an app's page in its tab")},
+            {QStringLiteral("shell/BasecampShellModule.cpp: m_window->show();"), QStringLiteral("the window at the start")},
+            {QStringLiteral("src/WorkspaceArea.cpp: if (QWidget* w = pluginWidget()) w->show();"), QStringLiteral("an app's page in its tab")},
+            {QStringLiteral("src/WorkspaceArea.cpp: if (auto* w = d->widget()) w->show();"), QStringLiteral("an app's page in its tab")},
+            {QStringLiteral("src/WorkspaceArea.cpp: m_welcomeDock->show();"), QStringLiteral("a tab")},
+            {QStringLiteral("src/WorkspaceArea.cpp: dock->show();"), QStringLiteral("a tab")},
+            {QStringLiteral("src/WorkspaceArea.cpp: m_welcomeDock->setVisible(true);"), QStringLiteral("a tab")},
+            {QStringLiteral("src/WorkspaceArea.cpp: d->setVisible(true);"), QStringLiteral("a tab")},
+            {QStringLiteral("src/WorkspaceArea.cpp: m_tabBarSpacer->setVisible(true);"), QStringLiteral("a part of the window")},
+        };
+        // What the shell and its page are built of.
+        QStringList files;
+        for (const auto& [list, base] : {std::pair{QStringLiteral("shell/CMakeLists.txt"), QStringLiteral("shell/")},
+                                         std::pair{QStringLiteral("src/CMakeLists.txt"), QStringLiteral("src/")}}) {
+            QFile f(QDir(root).filePath(list));
+            QVERIFY2(f.open(QIODevice::ReadOnly), qPrintable(f.fileName()));
+            const QRegularExpression source(QStringLiteral(R"(^\s+([\w./]+\.(?:cpp|mm))\s*$)"), QRegularExpression::MultilineOption);
+            for (auto it = source.globalMatch(QString::fromUtf8(f.readAll())); it.hasNext();)
+                files << QDir::cleanPath(base + it.next().captured(1));
+        }
+        QVERIFY(files.contains(QStringLiteral("app/window.cpp")) && files.contains(QStringLiteral("app/lcn/ConsentPromptService.cpp")));
+        const QRegularExpression opens(QStringLiteral(
+            R"((?:->|\.)(?:open|exec|popup|show|showNormal|showMaximized|showMinimized|showFullScreen)\(\)|)"
+            R"(Q\w*Dialog::get\w+\(|QMessageBox::(?:about|critical|information|question|warning)\(|setVisible\(true\))"));
+        QStringList others;
+        QSet<QString> met;
+        for (const QString& file : std::as_const(files)) {
+            QFile f(QDir(root).filePath(file));
+            QVERIFY2(f.open(QIODevice::ReadOnly), qPrintable(file));
+            for (const QByteArray& raw : f.readAll().split('\n')) {
+                const QString line = QString::fromUtf8(raw).section(QStringLiteral("//"), 0, 0).trimmed();
+                if (!opens.match(line).hasMatch()) continue;
+                const QString place = file + QStringLiteral(": ") + line;
+                // A part of a dialog that is made.
+                if (line.contains(QStringLiteral("setVisible(true)")) && file.startsWith(QStringLiteral("app/dialogs/"))) continue;
+                if (known.contains(place)) met << place;
+                else others << place;
+            }
+        }
+        QVERIFY2(others.isEmpty(), qPrintable(QStringLiteral("not through SheetGate:\n") + others.join(QLatin1Char('\n'))));
+        QCOMPARE(met.size(), known.size());   // the list holds nothing that is gone
+    }
+};
+
+QTEST_MAIN(SheetGateTest)
+#include "tst_sheet_gate.moc"

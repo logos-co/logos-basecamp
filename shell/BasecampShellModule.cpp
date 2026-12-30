@@ -7,6 +7,7 @@
 #include "../app/PluginLoader.h"
 #include "../app/ShellHostAdapter.h"
 #include "../app/ShellIntents.h"
+#include "../app/dialogs/SheetGate.h"
 #include "../app/dialogs/TrustedDialogUtil.h"
 #include "../app/dialogs/WindowRestartDialog.h"
 #include "../app/intents/IntentsModuleHost.h"
@@ -70,6 +71,7 @@
 #include <cstring>
 #include <map>
 #include <mutex>
+#include <string_view>
 #include <vector>
 
 namespace logos::shell {
@@ -387,6 +389,7 @@ public:
                      ShellRuntimeAdapter* runtime,
                      logos::lcn::LcnCoreRuntime* core,
                      QWidget* parentWindow,
+                     logos::dialogs::SheetGate* sheets,
                      const lcn_trusted_qt_host_v1_t* hostTable,
                      QString sessionDir,
                      std::shared_ptr<QString> restartedFor,
@@ -397,6 +400,7 @@ public:
           m_runtime(runtime),
           m_core(core),
           m_parentWindow(parentWindow),
+          m_sheets(sheets),
           m_hostTable(hostTable),
           m_sessionDir(std::move(sessionDir)),
           m_restartedFor(std::move(restartedFor)),
@@ -670,7 +674,7 @@ private:
             answered();
             if (m_runtime) restartWindow();
         });
-        dlg->open();
+        m_sheets->open(dlg);
     }
 
     // logosd stops the group and starts it again, on every system [G1474]. A program of ours that starts the window as soon as the old
@@ -778,6 +782,7 @@ private:
     QPointer<ShellRuntimeAdapter> m_runtime;
     logos::lcn::LcnCoreRuntime* m_core = nullptr;
     QPointer<QWidget> m_parentWindow;
+    QPointer<logos::dialogs::SheetGate> m_sheets;
     const lcn_trusted_qt_host_v1_t* m_hostTable = nullptr;
     QString m_sessionDir;
     std::shared_ptr<QString> m_restartedFor;   // the app that this window was restarted for: the window's, one for all its hosts
@@ -896,15 +901,17 @@ public:
     }
 
     // What logosd's next start of the window goes by (HiddenWindow.h).
-    void keepHidden(bool hidden) {
+    void keepHidden(bool hidden, bool told = false) {
         const std::filesystem::path session = logos::lcn::pathOf(QString::fromStdString(m_config.session_dir));
+        const std::string_view word = told ? logos::lcn::kToldWord : "";
         if (!hidden) logos::lcn::forgetHidden(session);
-        else if (!logos::lcn::writeWhole(session / logos::lcn::kHiddenFile, {}))
+        else if (!logos::lcn::writeWhole(session / logos::lcn::kHiddenFile, {word.begin(), word.end()}))
             qWarning() << "basecamp_shell: the session's folder takes no file: a restart of the window would show it";
     }
 
     void triggerQuit() {
         m_quitting.store(true, std::memory_order_release);
+        if (m_window) m_window->sheets()->stop();
         keepHidden(false);
         QSet<QString> openSet;
         for (const auto& kv : m_mountedViews) {
@@ -1037,6 +1044,7 @@ public:
         }
         if (m_window) {
             m_window->removeEventFilter(this);
+            m_window->sheets()->stop();   // its end closes a sheet that is open, and that must not hide it
         }
 
         // 2. Drain all pending `consent_prompt` calls with `unavailable` and wipe secret buffers!
@@ -1099,9 +1107,6 @@ protected:
                 handleLinkUrlOnGui(u.toStdString());
                 return true;
             }
-        } else if (watched == m_window.get() && !event->spontaneous() &&
-                   (event->type() == QEvent::Hide || event->type() == QEvent::Show)) {
-            if (!isQuitting()) keepHidden(event->type() == QEvent::Hide);
         } else if (watched == m_window.get() &&
                    (event->type() == QEvent::WindowActivate || event->type() == QEvent::WindowDeactivate)) {
             updateConsentForeground();
@@ -1188,6 +1193,7 @@ private:
                     m_runtime.get(),
                     m_core.get(),
                     m_window.get(),
+                    m_window->sheets(),
                     m_hostTable,
                     QString::fromStdString(m_config.session_dir),
                     m_restartedFor,
@@ -1462,7 +1468,7 @@ private:
         // 5. Wire `ConsentPromptService` (`CONSENT-PROMPT.md` §2) parented to the real Window,
         //    and immediately populate authenticated local Runtime ID from `m_core`.
         m_consent = std::make_unique<logos::lcn::ConsentPromptService>(
-            m_window.get(), m_hostTable, this);
+            *m_window->sheets(), m_window.get(), m_hostTable, this);
         m_consent->setRemoteMode(m_nodeMode == "remote");
         if (m_core && !m_core->runtimeInstanceId().isEmpty()) {
             m_consent->setLocalRuntimeId(m_core->runtimeInstanceId().toStdString());
@@ -1478,11 +1484,19 @@ private:
                     }
                 });
 
+        const auto frontChanged = [this]() {
+            updateActiveView();
+            updateConsentForeground();
+        };
+        connect(m_window->sheets(), &logos::dialogs::SheetGate::hiddenChanged, this, [this, frontChanged](bool hidden) {
+            if (isQuitting()) return;
+            keepHidden(hidden, m_window->sheets()->hasTold());
+            frontChanged();
+        });
+        connect(m_window->sheets(), &logos::dialogs::SheetGate::tell, this, [this]() {
+            if (m_window->sheets()->isHidden()) keepHidden(true, true);
+        });
         if (m_window->backend()) {
-            const auto frontChanged = [this]() {
-                updateActiveView();
-                updateConsentForeground();
-            };
             connect(m_window->backend(), &MainUIBackend::workspaceAppChanged, this, frontChanged);
             connect(m_window->backend(), &MainUIBackend::currentActiveSectionIndexChanged, this, frontChanged);
         }
@@ -1512,9 +1526,10 @@ private:
         if (m_hostTable && m_hostTable->allow_view_window && m_window->windowHandle()) {
             m_hostTable->allow_view_window(m_hostTable->host_ctx, m_window->windowHandle());
         }
-        if (logos::lcn::wasHidden(logos::lcn::pathOf(QString::fromStdString(m_config.session_dir)))) {
+        const std::filesystem::path session = logos::lcn::pathOf(QString::fromStdString(m_config.session_dir));
+        if (logos::lcn::wasHidden(session)) {
             qInfo() << "basecamp_shell: the window was hidden before, and stays so";
-            m_window->startHidden();
+            m_window->startHidden(logos::lcn::wasTold(session));
         } else {
             m_window->show();
             m_window->activateWindow();
@@ -1767,9 +1782,10 @@ private:
     }
 
     // The view that the person looks at, a section's page or the workspace's front tab, has `Host.active` and may open a file
-    // dialog. No other does: not one that is mounted behind it, and not one that was left, for another section too.
+    // dialog. No other does: not one that is mounted behind it, and not one that was left, for another section too. And none while the
+    // window is hidden, which also ends a file dialog that is just coming: it would stand alone on the screen.
     void updateActiveView() {
-        const QString app = appInFront();
+        const QString app = m_window && m_window->sheets()->isHidden() ? QString() : appInFront();
         const MountedView* view = nullptr;
         for (const auto& kv : m_mountedViews) {
             if (!app.isEmpty() && kv.second.appId == app) {
