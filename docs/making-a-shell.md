@@ -1,11 +1,11 @@
 # Making a shell
 
-A shell is how Basecamp looks: its layout and its navigation. Legacy, the
-sidebar shell, is the one shipped today. Everything else is the same in every
-shell and is not the shell's to build: what is open, what is in front and which
-section is shown (Basecamp's frame service), the dialogs, onboarding, notices,
-a stopped app's panel, the theme, the shortcuts and Settings (the shell core,
-`shell-common/`).
+A shell is how Basecamp looks: its layout and its navigation. Two ship: Legacy,
+the sidebar shell and the default, and Basecampium, the tabbed shell.
+Everything else is the same in every shell and is not the shell's to build:
+what is open, what is in front and which section is shown (Basecamp's frame
+service), the dialogs, onboarding, notices, a stopped app's panel, the theme,
+the shortcuts and Settings (the shell core, `shell-common/`).
 
 The test shell in `tests/test-shell/shell/` is a whole shell in a few small
 files: its entry, its frame, one QML file, its `CMakeLists.txt` and
@@ -81,6 +81,13 @@ test shell's `TestShellView`, `TestShellFrame` and `Basecamp.TestShell`.
 3. **Its QML** is a `qt_add_qml_module` named `Basecamp.<Name>`. Each view the
    frame makes gets `frame` (`api()->service()`) as a context property, and
    loads through `ShellDevQml::load`, so `DEV_QML_PATH` hot reload works.
+   Call `follow(view)` for every view the frame shows, once its QML is loaded:
+   its own in `ShellDevQml::load`'s callback, so again after a hot reload, and
+   each app's as it is placed. It tells the design system the view's width and
+   its place in the window; without it a view keeps the desktop layout and
+   sizes on a window as narrow as a phone. `quickViewOf(widget)` is an app's
+   QML view, for `viewInFront()`: an app run from its sources is in a
+   container.
    Colours and sizes come from the design system's `Theme`, and a page paints
    with `LogosSurface { slot: "background" }`; `ShellPicture::current()->show`
    gives a view the theme's picture. The UI suites evaluate `backend.*` in a
@@ -117,20 +124,26 @@ nix run .#shell-preview -- --shell "$PWD/result/plugins/test_shell.so"
 
 ## Shipping it
 
-Four places name Legacy alone today; a second shell needs each:
+Basecampium (`shells/basecampium/`) is the second shell shipped; each of
+these names it beside Legacy, and a third shell needs each:
 
 - **The build**: `nix/main-ui.nix` builds `shells/legacy` into
-  `plugins/main_ui/`, which `nix/app.nix` copies into the bundle.
+  `plugins/main_ui/` and `shells/basecampium` into `plugins/basecampium/`,
+  which `nix/app.nix` copies into the bundle.
 - **The list of shells**: `ShellChoice::shipped()` in
   `app/utils/ShellChoice.h` (its id, its name, its plugin under `plugins/`).
   Basecamp loads only a shell on that list, and `BASECAMP_SHELL=<id>` starts
   one. Settings' service has the list and the choice (`shells`,
-  `chooseShell`), but no screen shows them yet: the second shell brings one.
+  `chooseShell`), but no screen shows them yet.
 - **Hot reload**: `mkUiDev` in `flake.nix` sets `DEV_QML_PATH` to
-  `shell-common` and `shells/legacy`; add the shell's folder.
+  `shell-common` and each shell's folder; add the shell's.
 - **The symbol gate**: `nix/symbol-gate.nix` checks the images that share
-  Basecamp's process, the shell's plugin among them, by its file name
-  (`main_ui.*`); a shell's plugin under another name needs adding.
+  Basecamp's process, the shells' plugins among them, by their file names
+  (`main_ui.*`, `basecampium.*`); a shell's plugin under another name needs
+  adding.
+- **Its tests**: as the test shell's, a folder in `tests/` with its own
+  `CMakeLists.txt`, a derivation in `nix/` and a check in `flake.nix` that CI
+  builds (`tests/basecampium/`, `nix/basecampium-test.nix`).
 
 Every shell ships inside Basecamp and is built with it, so the plugin
 interface's version, `IShellHost_abi`, is the only one a shell carries.

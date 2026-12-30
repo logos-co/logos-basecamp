@@ -1,0 +1,6 @@
+{
+    "name": "basecampium",
+    "version": "1.0.0",
+    "description": "Basecampium, Basecamp's tabbed shell",
+    "type": "ui"
+}

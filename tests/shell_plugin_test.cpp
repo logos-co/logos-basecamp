@@ -109,6 +109,27 @@ private slots:
         QCOMPARE(ShellStart::chosen(dir.path(), kTwo), QStringLiteral("tabs"));
     }
 
+    // The shipped list as it is: BASECAMP_SHELL=basecampium with a
+    // Basecampium plugin that doesn't load starts Legacy, and says why.
+    void basecampiumThatDoesntLoadGivesWayToLegacy()
+    {
+        QTemporaryDir dir;
+        ShellStart::Inputs in;
+        in.userDirectory = dir.path();
+        in.environment = QStringLiteral("basecampium");
+        ShellStart start(in);
+        QCOMPARE(start.shell(), QStringLiteral("basecampium"));
+        FakeLoader fake;
+        fake.loads = QStringList{ QStringLiteral("main_ui/main_ui") };
+        QString error;
+        QCOMPARE(loadShell(start, fake.loader(), &error), &fake.view);
+        QCOMPARE(fake.asked, (QStringList{ QStringLiteral("basecampium/basecampium"),
+                                           QStringLiteral("main_ui/main_ui") }));
+        QCOMPARE(start.shell(), ShellChoice::legacy());
+        QCOMPARE(start.setAside().value(QStringLiteral("error")).toString(),
+                 QStringLiteral("basecampium/basecampium is broken"));
+    }
+
     // Legacy that doesn't load is tried once, and its error is the answer.
     void legacyThatDoesntLoadIsNoShell()
     {

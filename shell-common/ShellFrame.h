@@ -60,6 +60,18 @@ protected:
     const ShellViews& views() const { return *m_views; }
     QObject* backend() const { return m_backend; }
 
+    // An app's QML view: the widget itself, or the one in its container (an
+    // app run from its sources has a new view there after each save).
+    static QQuickWidget* quickViewOf(QWidget* widget);
+    // Tells the design system in a view the view's width and its place in the
+    // window, from now on: its layouts, touch sizes and background follow
+    // them. For each view the frame places, once its QML is loaded: its own
+    // (ShellDevQml::load's callback) and every app's.
+    void follow(QWidget* widget);
+
+private slots:
+    void followQuickView(QQuickWidget* view);
+
 private:
     FrameClient* m_api;
     const ShellViews* m_views;

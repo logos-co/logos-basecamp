@@ -211,6 +211,26 @@ QStringList backendReads(const QString& file, const QString& text)
     return found;
 }
 
+// A shell's QML reading the global `backend`, but for `home` handed on by its
+// home page, `homeFile`. `sure`, a file it has, fails the check if missing: a
+// folder moved away would leave nothing checked.
+QStringList qmlBackendReads(const QString& shell, const QString& sure, const QString& homeFile)
+{
+    const QStringList files = filesUnder(kShells + QLatin1Char('/') + shell + QStringLiteral("/Basecamp"), kQml);
+    if (!std::any_of(files.begin(), files.end(), [&sure](const QString& file) {
+            return file.endsWith(QLatin1Char('/') + sure);
+        }))
+        return {shell + QStringLiteral(": no ") + sure};
+    QStringList found;
+    for (const QString& file : files) {
+        QString text = read(file);
+        if (file.endsWith(QLatin1Char('/') + homeFile))
+            text.replace(QRegularExpression(QStringLiteral(R"(\bbackend\.home\b)")), QStringLiteral("home"));
+        found << backendReads(shown(file), text);
+    }
+    return found;
+}
+
 } // namespace
 
 class ShellCoreBoundaryTest : public QObject {
@@ -301,17 +321,16 @@ private slots:
     // the rest reads `frame`.
     void legacysQmlReadsTheFrameNotTheBackend()
     {
-        const QStringList files = filesUnder(kShells + QStringLiteral("/legacy/Basecamp"), kQml);
-        QVERIFY(std::any_of(files.begin(), files.end(), [](const QString& file) {
-            return file.endsWith(QLatin1String("/SidebarPanel.qml"));
-        }));
-        QStringList found;
-        for (const QString& file : files) {
-            QString text = read(file);
-            if (file.endsWith(QLatin1String("/WelcomeTab.qml")))
-                text.replace(QRegularExpression(QStringLiteral(R"(\bbackend\.home\b)")), QStringLiteral("home"));
-            found << backendReads(shown(file), text);
-        }
+        const QStringList found = qmlBackendReads(QStringLiteral("legacy"), QStringLiteral("SidebarPanel.qml"),
+                                                  QStringLiteral("WelcomeTab.qml"));
+        QVERIFY2(found.isEmpty(), qPrintable(found.join('\n')));
+    }
+
+    // So does Basecampium's: its New tab is Home's page.
+    void basecampiumsQmlReadsTheFrameNotTheBackend()
+    {
+        const QStringList found = qmlBackendReads(QStringLiteral("basecampium"), QStringLiteral("TabStrip.qml"),
+                                                  QStringLiteral("NewTab.qml"));
         QVERIFY2(found.isEmpty(), qPrintable(found.join('\n')));
     }
 

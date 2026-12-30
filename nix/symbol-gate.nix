@@ -26,6 +26,7 @@
 #   IN   bin/LogosBasecamp                the app
 #   IN   lib/liblogos_core.*              the single provider
 #   IN   plugins/main_ui/main_ui.*        QPluginLoader'd by Window
+#   IN   plugins/basecampium/basecampium.*  the other shell, the same way
 #   OUT  bin/logos_host, bin/ui-host      SEPARATE PROCESSES; they correctly keep
 #                                         their own statics
 #   OUT  plugins/*/*_plugin.*             a ui_qml backend is loaded by ui-host,
@@ -184,7 +185,7 @@ pkgs.runCommand "logos-basecamp-symbol-gate${pkgs.lib.optionalString negativeCon
   # logos-logoscore-cli, where `find` saw 0 of 2 real libraries. `[ -f ]`
   # elsewhere is fine, because test(1) follows symlinks and find does not.
   while IFS= read -r p; do [ -n "$p" ] && CONSUMERS+=("$(resolve_image "$p")"); done < <(
-    find -L "$ROOT/plugins" -type f -name 'main_ui.*' 2>/dev/null \
+    find -L "$ROOT/plugins" -type f \( -name 'main_ui.*' -o -name 'basecampium.*' \) 2>/dev/null \
       | grep -Ev '\.(txt|json)$' || true)
 
   echo "provider  = ''${PROVIDER#$ROOT/}"
