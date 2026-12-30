@@ -37,13 +37,14 @@ if (!launch.app) fail(`isolated group "${group}" needs an app binary (--ci, --ap
 
 const port = launch.port + ISOLATED_PORT_OFFSET[group];
 const userDir = freshUserDir(group, isolatedUserDirSource(launch));
+const suite = await import(GROUPS[group]);
+suite.seed?.(userDir);
 await launchAndWait(launch, { port, userDir });
 
 const qtMcpRoot = process.env.LOGOS_QT_MCP || resolve(projectRoot, "result-mcp");
 const { test: frameworkTest, run } = await import(
   resolve(qtMcpRoot, "test-framework/framework.mjs")
 );
-const suite = await import(GROUPS[group]);
 
 // support.mjs captured CI_MODE from the original argv (--ci still present).
 // run() must not see --ci: it would launch a second app on the default port.

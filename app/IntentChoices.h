@@ -69,6 +69,9 @@ public:
     bool remember(const QString& intent, const QString& requester, const QString& provider,
                   const IdentityOf& identityOf);
     bool revoke(const QString& intent, const QString& requester);
+    // Settings' "Revoke all": every request asks again. With nothing left but
+    // what the file still holds, it saves that.
+    bool revokeAll();
 
     // The person uninstalled `app` (not the uninstall half of an update):
     // every rule naming it, as requester or as provider, goes. Installed
@@ -85,10 +88,27 @@ public:
 
     const QList<Rule>& rules() const { return m_rules; }
 
+    // How many choices a restart changes, because the file as last read or
+    // written differs from the rules: one taken out comes back, a new one is
+    // gone, a replaced one is the old one again. 0 once a save works.
+    int unsaved() const;
+
+    // Called after the rules changed, whatever changed them: Settings lists
+    // them as they are.
+    void setOnChanged(std::function<void()> onChanged) { m_onChanged = std::move(onChanged); }
+
 private:
     void load();
-    void save() const;
+    // Takes the rule out without saving; whether there was one.
+    bool drop(const QString& intent, const QString& requester);
+    // Whether the file took it; an empty path keeps nothing to fail.
+    bool save() const;
+    // Saves, then says so.
+    void changed();
 
     QString m_path;
     QList<Rule> m_rules;
+    // What the file holds: m_rules at the last load or save that worked.
+    QList<Rule> m_saved;
+    std::function<void()> m_onChanged;
 };

@@ -68,6 +68,14 @@ TestCase {
                 { name: "publisher-0123456789abcdef", did: "did:jwk:other", displayName: "Other publisher",
                   fingerprint: "AE21 6C2E F524 7A37", url: "https://other.example", builtIn: false,
                   addedAt: "2026-11-02T10:00:00Z" }
+            ],
+            intentChoices: [
+                { intent: "ai.session.summarise-the-conversation", requester: "fileverse_documents_ui",
+                  requesterName: "Fileverse Documents and Collaborative Spreadsheets",
+                  provider: "ai_gateway_ui", providerName: "AI Gateway with Local and Remote Models",
+                  createdAt: "2026-12-23T10:00:00Z" },
+                { intent: "wallet.send", requester: "*", requesterName: "", provider: "wallet_ui",
+                  providerName: "Logos Wallet", createdAt: "2026-12-20T09:00:00Z" }
             ]
         }
     }
@@ -114,7 +122,7 @@ TestCase {
         compare(s.titleItem.text, "Settings")
         compare(s.subtitleItem.text, "Manage modules, apps and dashboards.")
         compare(s.listItem.headerItem.text, "Sections")
-        compare(s.listItem.count, 6)
+        compare(s.listItem.count, 7)
         verify(!shown(search(view)), "the Dashboard has nothing to search")
     }
 
@@ -324,12 +332,12 @@ TestCase {
     function test_show_repositories_opens_its_section() {
         const view = makeView(1200)
         view.showRepositories()
-        compare(sections(view).currentIndex, 4)
+        compare(sections(view).currentIndex, 5)
     }
 
     function test_without_repositories_their_sections_go() {
         const view = makeView(1200, { repositoriesAvailable: false })
-        compare(sections(view).listItem.count, 4)
+        compare(sections(view).listItem.count, 5)
         view.showRepositories()
         compare(sections(view).currentIndex, 0)
     }
@@ -352,12 +360,14 @@ TestCase {
     // ── Every section fits ──
 
     readonly property var sectionNames: ["Dashboard", "Apps Inspector", "Module Inspector", "Appearance",
-                                         "Package Repositories", "Trusted Publishers"]
+                                         "Intents", "Package Repositories", "Trusted Publishers"]
 
     // What each section must still show, inside its card.
     readonly property var mustShow: [
         ["dashboard.catalogNames", "dashboard.userDirectory", "dashboard.openUserDirectory"], [], [],
         ["appearance.addButton"],
+        ["intents.revokeAll", "intents.revoke.wallet.send.*",
+         "intents.revoke.ai.session.summarise-the-conversation.fileverse_documents_ui"],
         ["repositories.refreshButton", "repositories.addButton",
          "repositories.enableSwitch.https://example.org/community/logos-repo.json",
          "repositories.remove.https://example.org/community/logos-repo.json"],

@@ -1,4 +1,4 @@
-import { renameSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, rmdirSync } from "node:fs";
 import { resolve } from "node:path";
 import {
   CI_MODE,
@@ -8,6 +8,8 @@ import {
   findByObjectName,
   invoke,
   openPlugin,
+  openSettingsEntry,
+  requireObject,
   sidebarSection,
   skip,
   sleep,
@@ -29,6 +31,7 @@ export const names = [
   'intents: the word ambiguous never reaches a requester',
   'intents: a remembered choice answers without the chooser, and says so',
   'intents: a remembered choice survives its provider going and coming back',
+  'intents: a revoked choice asks again',
 ];
 
 export function register(test) {
@@ -94,11 +97,10 @@ async function openIntentRequester(app) {
 }
 
 // The chooser (confirmation) dialog; `missing` names what its absence means.
+// The dialog is there while closed too, so only `visible` says it opened.
 function waitForIntentChooser(app, description, missing) {
   return app.waitFor(async () => {
-    if (!(await findByObjectName(app.inspector, "intentChooserDialog"))) {
-      throw new Error(missing);
-    }
+    if (await visibilityOf(app, "intentChooserDialog") !== true) throw new Error(missing);
   }, { timeout: 8000, interval: 250, description });
 }
 
@@ -222,6 +224,22 @@ async function lastResult(app, anchorId) {
   return (await app.inspector.send("evaluate", {
     objectId: anchorId, expression: "root.lastResult",
   })).result;
+}
+
+// Asks for test.echo and answers with provider_b and an "Always" of the
+// chooser's: "app" (for this requester) or "any" (whichever app asks).
+// prepare() takes it back before the next case.
+async function rememberProviderB(app, anchor, option) {
+  await app.inspector.send("evaluate", { objectId: anchor, expression: 'root.request("test.echo")' });
+  await waitForIntentChooser(app, "intent chooser", "chooser did not appear");
+  const always = await findByObjectName(app.inspector, `intentChooserRemember_${option}`);
+  if (!always) throw new Error(`the chooser offers no Always option for "${option}"`);
+  await app.inspector.send("click", { objectId: always.id });
+  await chooseShownProvider(app, "intent_provider_b");
+  await app.waitFor(async () => {
+    const r = await lastResult(app, anchor);
+    if (r !== "ok:intent_provider_b") throw new Error(`got "${r}"`);
+  }, { timeout: 45000, interval: 500, description: "provider_b answered the chosen request" });
 }
 
 test("intents: an undeclared intent is refused without asking anyone", async (app) => {
@@ -551,9 +569,7 @@ test("intents: the word ambiguous never reaches a requester", async (app) => {
 });
 
 // "Always for this intent when requested by this app" (#612): the next request
-// goes to the remembered provider with no chooser, and a toast says so. The
-// rule stays for the rest of the run, so these two follow every other test.echo
-// request in this file. The second needs the rule the first leaves.
+// goes to the remembered provider with no chooser, and a toast says so.
 test("intents: a remembered choice answers without the chooser, and says so", async (app) => {
   const anchor = await openIntentRequester(app);
   if (!anchor) return;
@@ -623,6 +639,7 @@ test("intents: a remembered choice survives its provider going and coming back",
     }, { timeout: 30000, interval: 300, description });
   };
 
+  await rememberProviderB(app, anchor, "app");
   renameSync(installed, away);
   try {
     await rescan("unknown", "a scan without provider_b");
@@ -648,5 +665,113 @@ test("intents: a remembered choice survives its provider going and coming back",
   }
   assertEq(await evalOn(app, overlay.id, "shellToasts.switched.title"), "Switching to Provider B", "toast title");
   await evalOn(app, overlay.id, "shellToasts.switched.hide()");
+});
+
+// Settings > Intents takes a remembered choice back (#612): after Revoke all,
+// and after Revoke, the next request opens the chooser again. The first can't
+// be saved: the page says how many choices a restart changes, and Revoke all
+// is still there to save it again. It takes the real service, its file and the
+// page together to show that.
+test("intents: a revoked choice asks again", async (app) => {
+  let anchor = await openIntentRequester(app);
+  if (!anchor) return;
+  const overlay = await findByObjectName(app.inspector, "overlayDialogs");
+  if (!overlay) throw new Error("shell overlay not found");
+  const ask = () => app.inspector.send("evaluate", { objectId: anchor, expression: 'root.request("test.echo")' });
+  const remembered = async () => JSON.parse(await evalOn(app, overlay.id,
+    "JSON.stringify(backend.settings.intentChoices.map((c) => c.intent + ' ' + c.requester))"));
+  const clickNamed = async (name) => {
+    const item = await findByObjectName(app.inspector, name);
+    if (!item) throw new Error(`${name} not found`);
+    await app.inspector.send("click", { objectId: item.id });
+  };
+  // The chooser opens for the next request, and nothing answers it unasked.
+  const asksAgain = async (why) => {
+    await ask();
+    await waitForIntentChooser(app, why, `${why}: the request was answered without the chooser`);
+    await clickNamed("intentChooserCancel");
+    await app.waitFor(async () => {
+      if (await evalOn(app, overlay.id, "intentChooserDialog.visible")) throw new Error("chooser still open");
+    }, { timeout: 8000, interval: 250, description: "the chooser closed" });
+  };
+  const openIntents = async () => {
+    await openSettingsEntry(app, "Intents", ["Remembered choices"]);
+  };
+  // The dialog's buttons and the empty state are there while hidden, so only
+  // `visible` says whether they show.
+  const waitUntilShown = (name, description, shown = true) => app.waitFor(async () => {
+    if (await visibilityOf(app, name) !== shown) throw new Error(`${name} is ${shown ? "not " : ""}shown`);
+  }, { timeout: 10000, interval: 250, description });
+  const confirmRevokeAll = async () => {
+    await clickNamed("intents.revokeAllConfirm.confirm");
+    await waitUntilShown("intents.revokeAllConfirm.confirm", "the confirmation closed", false);
+  };
+
+  await rememberProviderB(app, anchor, "app");
+  // Only this one: Revoke all is next, and never with a person's own choices.
+  assertEq(JSON.stringify(await remembered()), JSON.stringify(["test.echo intent_requester_demo"]),
+           "remembered for this app");
+  await openIntents();
+  await app.waitFor(async () => {
+    if (!(await findByObjectName(app.inspector, "intents.choice.test.echo.intent_requester_demo")))
+      throw new Error("no row for the remembered choice");
+  }, { timeout: 10000, interval: 300, description: "the remembered choice listed" });
+
+  // Revoke all, behind its confirmation, while a folder is where the choices'
+  // file goes: no save can replace that. The file waits beside it.
+  const line = await requireObject(app, "intents.saveFailed");
+  const file = resolve(await evalOn(app, overlay.id, "backend.settings.userDirectory"), "intent-choices.json");
+  const aside = `${file}.aside`;
+  renameSync(file, aside);
+  mkdirSync(file);
+  try {
+    await clickNamed("intents.revokeAll");
+    await waitUntilShown("intents.revokeAllConfirm.confirm", "Revoke all asks first");
+    assertEq((await remembered()).length, 1, "nothing goes before Confirm");
+    assertEq(await visibilityOf(app, "intents.empty"), false, "the empty state while one is listed");
+    await confirmRevokeAll();
+    await waitUntilShown("intents.empty", "nothing remembered after Revoke all");
+    assertEq(JSON.stringify(await remembered()), "[]", "nothing remembered after Revoke all");
+    assertEq(await evalOn(app, line.id, "shown ? message : ''"),
+             "Couldn't save. 1 change to remembered choices is lost after a restart.", "what the page says of it");
+  } finally {
+    rmdirSync(file);
+    renameSync(aside, file);
+  }
+
+  // The file can be written again, and still holds the choice: Revoke all, on
+  // the empty list, takes it out.
+  assertEq(JSON.parse(readFileSync(file, "utf8")).rules.length, 1, "what the file still holds");
+  await waitUntilShown("intents.revokeAll", "Revoke all still offered");
+  await clickNamed("intents.revokeAll");
+  await waitUntilShown("intents.revokeAllConfirm.confirm", "Revoke all asks again");
+  await confirmRevokeAll();
+  await app.waitFor(async () => {
+    if (await evalOn(app, line.id, "shown")) throw new Error("the line is still there");
+  }, { timeout: 10000, interval: 250, description: "saved this time" });
+  assertEq(JSON.parse(readFileSync(file, "utf8")).rules.length, 0, "what the file holds once saved");
+  assertEq(await visibilityOf(app, "intents.revokeAll"), false, "Revoke all with nothing to revoke");
+
+  anchor = await openIntentRequester(app);
+  await asksAgain("the chooser after Revoke all");
+
+  // "Any app" this time.
+  await rememberProviderB(app, anchor, "any");
+  assertEq(JSON.stringify(await remembered()), JSON.stringify(["test.echo *"]), "remembered for any app");
+
+  await openIntents();
+  const row = "intents.choice.test.echo.*";
+  await app.waitFor(async () => {
+    if (!(await findByObjectName(app.inspector, row))) throw new Error("the new choice is not listed");
+  }, { timeout: 10000, interval: 300, description: "the any-app choice listed" });
+  await clickNamed("intents.revoke.test.echo.*");
+  await app.waitFor(async () => {
+    if (await findByObjectName(app.inspector, row)) throw new Error("the row is still listed");
+  }, { timeout: 10000, interval: 300, description: "the revoked choice gone from the list" });
+  assertEq(JSON.stringify(await remembered()), "[]", "nothing remembered after Revoke");
+  assertEq(await evalOn(app, line.id, "shown"), false, "the line after a revoke that was saved");
+
+  anchor = await openIntentRequester(app);
+  await asksAgain("the chooser after Revoke");
 });
 }

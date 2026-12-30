@@ -8,6 +8,9 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSaveFile>
+#include <QSet>
+
+#include <algorithm>
 
 IntentChoices::IntentChoices(QString filePath)
     : m_path(std::move(filePath))
@@ -54,25 +57,39 @@ bool IntentChoices::remember(const QString& intent, const QString& requester, co
                              const IdentityOf& identityOf)
 {
     if (intent.isEmpty() || requester.isEmpty() || provider.isEmpty()) return false;
-    // The person's latest answer replaces the one before, kept or not.
-    revoke(intent, requester);
+    // The person's latest answer replaces the one before, kept or not: one
+    // change either way, saved and told once.
+    const bool replaced = drop(intent, requester);
     const QString requesterId = requester == kAnyApp ? QString() : identityOf(requester);
     const QString providerId = identityOf(provider);
-    if (providerId.isEmpty() || (requester != kAnyApp && requesterId.isEmpty())) return false;
-    m_rules.prepend({intent, requester, requesterId, provider, providerId,
-                     QDateTime::currentDateTimeUtc()});
-    save();
-    return true;
+    const bool kept = !providerId.isEmpty() && (requester == kAnyApp || !requesterId.isEmpty());
+    if (kept) {
+        m_rules.prepend({intent, requester, requesterId, provider, providerId,
+                         QDateTime::currentDateTimeUtc()});
+    }
+    if (kept || replaced) changed();
+    return kept;
+}
+
+bool IntentChoices::drop(const QString& intent, const QString& requester)
+{
+    return m_rules.removeIf([&](const Rule& rule) {
+        return rule.intent == intent && rule.requester == requester;
+    }) > 0;
 }
 
 bool IntentChoices::revoke(const QString& intent, const QString& requester)
 {
-    const qsizetype before = m_rules.size();
-    m_rules.removeIf([&](const Rule& rule) {
-        return rule.intent == intent && rule.requester == requester;
-    });
-    if (m_rules.size() == before) return false;
-    save();
+    if (!drop(intent, requester)) return false;
+    changed();
+    return true;
+}
+
+bool IntentChoices::revokeAll()
+{
+    if (m_rules.isEmpty() && m_saved.isEmpty()) return false;
+    m_rules.clear();
+    changed();
     return true;
 }
 
@@ -82,7 +99,7 @@ bool IntentChoices::forget(const QString& app)
     const qsizetype before = m_rules.size();
     m_rules.removeIf([&](const Rule& rule) { return rule.requester == app || rule.provider == app; });
     if (m_rules.size() == before) return false;
-    save();
+    changed();
     return true;
 }
 
@@ -94,7 +111,7 @@ bool IntentChoices::dropUndeclared(const DeclaredBy& declaredBy)
         return declared && !declared->contains(rule.intent);
     });
     if (m_rules.size() == before) return false;
-    save();
+    changed();
     return true;
 }
 
@@ -120,11 +137,40 @@ void IntentChoices::load()
             continue;
         m_rules.append(rule);
     }
+    m_saved = m_rules;
 }
 
-void IntentChoices::save() const
+int IntentChoices::unsaved() const
 {
-    if (m_path.isEmpty()) return;
+    // One made again as it was differs only in its date: it answers the same.
+    const auto answersAs = [](const Rule& a) {
+        return [&a](const Rule& b) {
+            return a.intent == b.intent && a.requester == b.requester && a.requesterId == b.requesterId
+                && a.provider == b.provider && a.providerId == b.providerId;
+        };
+    };
+    // By what is asked and who asks, so a replaced one counts once.
+    QSet<QPair<QString, QString>> differing;
+    const auto addMissing = [&](const QList<Rule>& from, const QList<Rule>& in) {
+        for (const Rule& rule : from) {
+            if (std::none_of(in.cbegin(), in.cend(), answersAs(rule)))
+                differing.insert({rule.intent, rule.requester});
+        }
+    };
+    addMissing(m_saved, m_rules);
+    addMissing(m_rules, m_saved);
+    return int(differing.size());
+}
+
+void IntentChoices::changed()
+{
+    if (save()) m_saved = m_rules;
+    if (m_onChanged) m_onChanged();
+}
+
+bool IntentChoices::save() const
+{
+    if (m_path.isEmpty()) return true;
     QJsonArray rules;
     for (const Rule& rule : m_rules) {
         rules.append(QJsonObject{{QStringLiteral("intent"), rule.intent},
@@ -139,6 +185,9 @@ void IntentChoices::save() const
     if (!file.open(QIODevice::WriteOnly)
         || file.write(QJsonDocument(QJsonObject{{QStringLiteral("rules"), rules}})
                           .toJson(QJsonDocument::Compact)) < 0
-        || !file.commit())
+        || !file.commit()) {
         qWarning() << "IntentChoices: failed to write" << m_path;
+        return false;
+    }
+    return true;
 }
