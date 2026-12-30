@@ -5,7 +5,6 @@
 //   basecamp-mark.cbor        what the held configuration was when a package set it
 //   basecamp-mark-next.cbor   the same for the one that is being set; it is there only while that goes on
 //   basecamp-renewal.lock     held by the one start that renews
-//   basecamp-starting.lock    StillStarting.h's
 //   former-configurations/    replaced configurations that a person had changed
 //   own-changes               the person's own access rules; only the person and the reader write it
 //   and what OwnRulesFiles.h names

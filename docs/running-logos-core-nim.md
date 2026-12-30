@@ -309,7 +309,7 @@ Matches `launcher/main.cpp`:
 | `--new-instance` | Start an isolated instance session |
 | `--intents-attention <mode>` | Intent attention policy: `bundled`, `interactive`, or `immediate` |
 | `--width <px>` / `--height <px>` | Initial shell window dimensions |
-| `--timeout-ms <ms>` | How long a start waits while nothing gets on (default `180000`). As long as `logosd` takes steps, a start has no limit |
+| `--timeout-ms <ms>` | How long a start waits while nothing gets on (default `180000`). As long as `logosd` takes steps, a start has no limit. If you raised `startup_deadline_ms`, `stop_deadline_ms` or `apply_deadline_ms` in its configuration above two minutes, give more here than that |
 | `--no-wait-window` | Skip `basecamp_shell.wait_window` RPC after `logosd` becomes ready |
 | `--start-fresh <module>` | Give up the former state of this built-in part. For a start that ended with "The stored state of … is neither under … nor under …" or "… is not under … any more". It stops in the same way when you removed that state yourself with `logosctl state purge` and a later package has the part again: the session does not say who removed it |
 | `--config-only` | Write `daemon-config.cbor` and `trust.cbor` and exit `0` |

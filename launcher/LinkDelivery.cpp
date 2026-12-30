@@ -736,7 +736,7 @@ bool spawnDetachedDaemon(const std::string& program,
 static std::string saidBy(const ProcessResult& r, const std::string& command) {
     if (!r.stdErr.empty()) return r.stdErr;
     if (!r.stdOut.empty()) return r.stdOut;
-    if (r.exitCode == 130 || r.exitCode == 128 + SIGTERM) return command + " got no answer";   // the launcher ended it
+    if (r.exitCode == 130 || r.exitCode == 128 + SIGTERM || r.exitCode == 128 + 9) return command + " got no answer";   // the launcher ended it
     return command + " failed with exit " + std::to_string(r.exitCode);
 }
 

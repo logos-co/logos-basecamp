@@ -5,6 +5,9 @@
 // is in the session's store before the next one begins, and what the launcher itself does there is in the session's folder. At
 // rest logosd writes nothing into either. So a file that changed there is a step, and nobody has to be asked. The logs do not
 // count: a line comes at rest too.
+//
+// The store is one for all instances. A second group of modules that logosd starts again each time it fails would take steps for
+// ever; the configuration that the launcher makes has the shell's group alone, and a shell that fails ends the start.
 
 #include <chrono>
 #include <cstdint>
@@ -16,7 +19,7 @@ namespace logos::launcher {
 
 // How long without a step is too long. logosd ends each step that takes too long by itself, with a reason, after 120 s at most
 // (the Runtime's limits for the start of a module, of the Loader and for a configuration). This is one minute more, so that its
-// reason comes first.
+// reason comes first. Who sets those limits higher in logosd's configuration needs a higher one here too (--timeout-ms).
 inline constexpr std::uint32_t kLongestStepMs = 180000u;
 
 class Progress {

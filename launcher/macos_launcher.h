@@ -7,6 +7,7 @@
 // beside it.
 
 #include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -20,8 +21,9 @@ int runMacStart(const std::function<int()>& start);
 // None where no `runMacStart` runs.
 std::vector<std::string> takeMacLinks(int waitMs = 0);
 
-// For the start's thread: the window of StartupNotice.h's tellStillStarting. True when the person chose "Quit".
-bool showMacStillStarting(const std::string& title, const std::string& text, const std::function<bool()>& over);
+// For the start's thread: the window of StartupNotice.h's tellStillStarting. True when the person chose "Quit"; nothing where no
+// `runMacStart` runs, and so no window came.
+std::optional<bool> showMacStillStarting(const std::string& title, const std::string& text, const std::function<bool()>& over);
 
 // Displays a minimal native `NSAlert` and waits until it is closed. For the main thread, once the start has ended.
 void showMacNotice(const std::string& title, const std::string& text);

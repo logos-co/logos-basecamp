@@ -97,10 +97,12 @@ Answer tellStillStarting(const std::filesystem::path& programs, const std::funct
     c.pfCallback = stillNeeded;
     c.lpCallbackData = reinterpret_cast<LONG_PTR>(&over);
     int pressed = 0;
-    return SUCCEEDED(show(&c, &pressed, nullptr, nullptr)) && pressed == kQuit ? Answer::Quit : Answer::Closed;
+    if (FAILED(show(&c, &pressed, nullptr, nullptr))) return Answer::NotShown;
+    return pressed == kQuit ? Answer::Quit : Answer::Closed;
 #elif defined(__APPLE__)
     (void)programs;
-    return showMacStillStarting(kStillStartingTitle, kStillStartingText, over) ? Answer::Quit : Answer::Closed;
+    const std::optional<bool> quit = showMacStillStarting(kStillStartingTitle, kStillStartingText, over);
+    return !quit ? Answer::NotShown : *quit ? Answer::Quit : Answer::Closed;
 #else
     ProcessCommand cmd;
     cmd.program = (programs / "basecamp-notice").string();
@@ -108,7 +110,9 @@ Answer tellStillStarting(const std::filesystem::path& programs, const std::funct
     cmd.stdinBytes = kStillStartingText;
     cmd.finish = true;   // `over` alone ends it
     cmd.over = over;
-    return runPosixProcess(cmd).exitCode == 2 ? Answer::Quit : Answer::Closed;   // launcher/notice/NoticeWindow.h
+    // 0, 1 and 2 are its own (launcher/notice/main.cpp). With any other number it is not there, has no display, or was ended.
+    const int end = runPosixProcess(cmd).exitCode;
+    return end == 2 ? Answer::Quit : end == 0 || end == 1 ? Answer::Closed : Answer::NotShown;
 #endif
 }
 

@@ -409,8 +409,10 @@ void testLinkDeliveryStdinOnly() {
     answer = {1, "{\"status\":\"error\",\"message\":\"basecamp_shell has no contract 11\"}\n", ""};
     assert(window() == Window::Refused);
     assert(err.find("basecamp_shell has no contract 11") != std::string::npos);
-    answer = {130, "", ""};
-    assert(window() == Window::Refused && err == "logosctl call wait_window got no answer");
+    for (const int end : {130, 143, 137}) {   // the launcher asked it to end, and killed it at last
+        answer = {end, "", ""};
+        assert(window() == Window::Refused && err == "logosctl call wait_window got no answer");
+    }
     answer = {0, "", ""};
 
     // The running shell is told of another version: at most 64 bytes, and no half of a character.

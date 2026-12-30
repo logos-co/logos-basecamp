@@ -342,6 +342,19 @@ void test_window() {
         until("the window", [] { return windows() == 1; });
     }
     none("both ended");
+#if !defined(_WIN32) && !defined(__APPLE__)
+    // Nor has one whose window cannot open: its program is not there, or has no display.
+    write(work / "basecamp-notice", "#!/bin/sh\nkill -ABRT $$\n");
+    fs::permissions(work / "basecamp-notice", fs::perms::owner_all);
+    for (const fs::path& broken : {work / "nowhere", work}) {
+        StillStarting quiet(broken, file, now());
+        std::this_thread::sleep_for(700ms);
+        assert(windows() == 0);
+        StillStarting shows(programs, file, now());
+        until("the window of the one that can", [] { return windows() == 1; });
+    }
+    none("both ended again");
+#endif
     // The start that has it is through: another one that still waits has it then.
     {
         auto a = std::make_unique<StillStarting>(programs, file, now());
@@ -461,7 +474,14 @@ int main(int argc, char** argv) {
             test_mac_events();
             return 7;
         }) == 7);
-        assert(takeMacLinks(1000).empty() && !showMacStillStarting("a", "b", [] { return false; }));   // nobody takes or shows
+        assert(takeMacLinks(1000).empty());   // nobody takes them now, or shows a window: that is left to another start
+        {
+            const fs::path file = work / "nobody-shows.lock";
+            StillStarting quiet(work, file, Clock::now());
+            std::this_thread::sleep_for(700ms);
+            FileLock another;
+            assert(another.lock(file));
+        }
     }
 #else
     test_window();

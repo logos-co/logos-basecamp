@@ -23,7 +23,7 @@ inline constexpr const char* kStillStartingTitle = "Logos Basecamp is still star
 inline constexpr const char* kStillStartingText =
     "After an update, or on a slow disk, this can take some minutes. The window opens by itself.";
 
-enum class Answer { NotShown, Closed, Quit };
+enum class Answer { NotShown, Closed, Quit };   // NotShown also when it could not open: another start may have more luck
 // The window with these words, "OK" and "Quit", until the person answers or `over` says that it is not needed any more. The
 // Return key is "OK", for a person who is writing just then; on macOS the window does not take the keyboard at all. In a
 // terminal it is one line. Runs beside the start: on macOS the main thread shows it (macos_launcher.h).

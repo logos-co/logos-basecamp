@@ -152,9 +152,9 @@ std::vector<std::string> takeMacLinks(int waitMs) {
     return std::exchange(shared().links, {});
 }
 
-bool showMacStillStarting(const std::string& title, const std::string& text, const std::function<bool()>& over) {
+std::optional<bool> showMacStillStarting(const std::string& title, const std::string& text, const std::function<bool()>& over) {
     std::unique_lock lock(shared().mutex);
-    if (!shared().runs) return false;
+    if (!shared().runs) return std::nullopt;
     shared().title = title;
     shared().text = text;
     shared().answer = 0;
