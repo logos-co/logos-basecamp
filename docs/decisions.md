@@ -695,7 +695,7 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
   - **A Quit never comes as a close.** Qt closes every window before it quits, and drops the Quit when one stays visible. So the shell takes
     Qt's Quit for itself, and so does the program without a shell (`app/main.cpp`: `app-mock`, `app-stage2`), which ends its open sheets first.
   - **A Quit that fails is taken back, and says so.** `logosd` ends Basecamp. When it refuses or gives no answer in 15 seconds, the window comes
-    back, also when the person closed it meanwhile: the icon is there again, sheets open, and the apps that were open show that they are
+    back, also when the person closed it meanwhile or put it into the taskbar: the icon is there again, sheets open, and the apps that were open show that they are
     stopped. Before every sheet that waited comes one of the shell's own, "Basecamp could not quit", with "Keep open" (the default, Esc) and
     "Try again". A new Quit ends it. Until then the X takes the window away without asking, and nothing opens. What `logosd` said while
     Basecamp was quitting is not lost: the shell takes it then.

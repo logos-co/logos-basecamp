@@ -98,11 +98,6 @@ void SheetGate::goOn() {
     lookSoon();
 }
 
-void SheetGate::closeOpen() {
-    for (const QPointer<QDialog>& p : QList(m_open))
-        if (p && p->isVisible()) p->reject();
-}
-
 void SheetGate::setSecretsWaiting(int count) {
     if (m_secrets == count) return;
     m_secrets = count;

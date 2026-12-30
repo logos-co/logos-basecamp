@@ -678,26 +678,34 @@ void Window::goOn()
         restoreWindow();
     } else {
         showWithoutTheKeys(this, true);
+#ifndef Q_OS_MAC
+        // In the taskbar it is a visible one to Qt, whose way out of there takes the keys on Windows and is no more than a wish elsewhere.
+        // Hidden first, it comes by show() alone, which reads the property.
+        if (!isWindowShown())
+            hide();
+#endif
         if (isMinimized())
             setWindowState(windowState() & ~Qt::WindowMinimized);
         show();
+#ifdef Q_OS_MAC
+        macDeminiaturize(this);   // as in restoreWindow(); alone it puts no program in front
+#endif
         showWithoutTheKeys(this, false);
         QApplication::alert(this);
     }
     // After the window: the gate would say of one that is closed that an app waits there.
     m_sheets->goOn();
     m_sheets->windowShown();
-    sayThatTheQuitFailed(inFront);
+    sayThatTheQuitFailed();
 }
 
-void Window::sayThatTheQuitFailed(bool inFront)
+void Window::sayThatTheQuitFailed()
 {
     auto* sheet = new logos::dialogs::QuitFailedDialog(this, m_hostTable);
     if (!sheet->isTrusted()) {
         delete sheet;   // the window is back, and the log says why
         return;
     }
-    showWithoutTheKeys(sheet, !inFront);
     connect(sheet, &QDialog::finished, this, [this, sheet](int result) {
         sheet->deleteLater();
         m_quitFailed = nullptr;

@@ -53,8 +53,6 @@ public:
     // Whatever leaves the window usable still goes when the window does.
     void stop();
     void goOn();   // it did not end after all
-    // Ends the sheets that are on the screen, unanswered. For a Quit that ends the event loop before the window goes.
-    void closeOpen();
     bool isStopped() const { return m_stopped; }
 
     // How many secrets wait. They have a queue of their own, since each waits for its app too.

@@ -365,21 +365,6 @@ private slots:
         QVERIFY(!QuitFailedDialog(m_window.get(), &none).isTrusted());
     }
 
-    // A Quit of the program without a shell: what is open ends, and nothing comes after it.
-    void aQuitClosesWhatIsOpen() {
-        auto* files = sheet(QStringLiteral("files"));
-        files->setWindowModality(Qt::NonModal);
-        m_gate->open(files);
-        auto* first = sheet(QStringLiteral("hidingDialog"));
-        m_gate->openBeforeHiding(first);
-        m_gate->openForApp(sheet(QStringLiteral("confirm")), [] { QFAIL("refused, although there is an icon"); });
-        QCOMPARE(onTheScreen(*m_window), (QStringList{QStringLiteral("files"), QStringLiteral("hidingDialog")}));
-        m_gate->stop();
-        m_gate->closeOpen();
-        QTest::qWait(50);
-        QCOMPARE(onTheScreen(*m_window), QStringList());
-    }
-
     // The window's end closes the first X's sheet, which hides the window at any other time.
     void nobodyHearsOfTheWindowAtTheEnd() {
         QSignalSpy hidden(m_gate.get(), &SheetGate::hiddenChanged);

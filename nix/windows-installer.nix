@@ -106,6 +106,10 @@ pkgs.runCommand "${slug}-installer-${version}"
     beside=$(objdump -p ${folderHelper} | sed -n 's/^[[:space:]]*DLL Name: //p' | grep -Eiv '^(api-ms-win-.*|ucrtbase|kernel32|advapi32|shell32|user32|version|ws2_32|ntdll)(\.dll)?$' || true)
     [ -z "$beside" ] || { echo "install-folder.exe needs libraries that are not Windows' own: $beside"; exit 1; }
 
+    # It is not in the bundle, whose gate looks for this in the other programs [G1483].
+    strings -el ${folderHelper} | grep -A1 -x FileDescription | grep -x "Logos Basecamp" > /dev/null \
+      || { echo "install-folder.exe has not the description \"Logos Basecamp\" (launcher/BasecampProgram.rc.in)"; exit 1; }
+
     magick ${icon} -define icon:auto-resize=256,128,64,48,32,16 "$PWD/app.ico"
 
     # VIProductVersion takes exactly four numeric fields, so a tag like

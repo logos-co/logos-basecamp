@@ -124,7 +124,7 @@ private:
     // What the X does, on every system: Basecamp goes on. The first time a sheet says so.
     Q_SLOT void hideWindow();
     void explainHiding();
-    void sayThatTheQuitFailed(bool inFront);
+    void sayThatTheQuitFailed();
     bool isWindowShown() const;
 #ifdef Q_OS_MAC
     QElapsedTimer m_startedHidden;

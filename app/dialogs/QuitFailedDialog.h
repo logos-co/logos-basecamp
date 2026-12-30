@@ -20,6 +20,8 @@ public:
     QPushButton* keepButton() const noexcept { return m_keep; }
     QPushButton* retryButton() const noexcept { return m_retry; }
 
+    void setVisible(bool visible) override;   // without the keys while another program is in front
+
 private:
     QPushButton* m_keep = nullptr;
     QPushButton* m_retry = nullptr;

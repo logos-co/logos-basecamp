@@ -785,8 +785,9 @@ PY
             f"libexec/logos-core/{n}.exe" for n in ("logos_keyholder", "logos-module-host", "logos_remote")}
         for pe in (p for p in pe_files if p.suffix.lower() == ".exe"):
             rel = pe.relative_to(bundle).as_posix()
-            if not has_the_name(pe) and rel not in theirs:
-                fail(f"{rel} has not the description \"Logos Basecamp\" and an icon (launcher/BasecampProgram.rc.in)")
+            if has_the_name(pe) == (rel in theirs):
+                fail(f"{rel} has Basecamp's name now: take it off the list here" if rel in theirs
+                     else f"{rel} has not the description \"Logos Basecamp\" and an icon (launcher/BasecampProgram.rc.in)")
         other = Path("another-name.exe")   # the same program with another description
         other.write_bytes((bin_dir / "lcn-qt-host.exe").read_bytes().replace(utf16("Logos Basecamp"), utf16("Logos Basecamq")))
         if has_the_name(other):
