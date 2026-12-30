@@ -2,6 +2,7 @@
 
 #include "WorkerThreads.h"
 
+#include <QCoreApplication>
 #include <QMetaObject>
 #include <QPointer>
 #include <QSet>
@@ -29,9 +30,10 @@ void runOffThread(QObject* context, std::function<bool(QString*)> work,
     executor([ctx, work = std::move(work), done = std::move(done)]() {
         QString error;
         const bool ok = work ? work(&error) : false;
-        if (QObject* c = ctx.data())
+        // To the application: whether `context` is still there can only be asked on its own thread.
+        if (QCoreApplication* app = QCoreApplication::instance())
             QMetaObject::invokeMethod(
-                c, [ctx, done, ok, error]() {
+                app, [ctx, done, ok, error]() {
                     if (ctx && done) done(ok, error);
                 },
                 Qt::QueuedConnection);

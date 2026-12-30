@@ -89,7 +89,7 @@ bool runUninstall(const std::vector<UninstallInstance>& instances, const QString
 
 // Runs `work` away from the GUI thread (by default a thread of WorkerThreads.h, which the shell waits
 // for at quit; tests may run it elsewhere),
-// then `done(ok, error)` on `context`'s thread, and not at all once `context` is gone. An uninstall
+// then `done(ok, error)` on the application's thread, where `context` lives, and not at all once `context` is gone. An uninstall
 // waits on the Runtime and on lcn_call for up to minutes; on the GUI thread the window froze and a
 // cancel could not be heard meanwhile (Fable's smaller point on 70b4d0a).
 using WorkExecutor = std::function<void(std::function<void()> work)>;
