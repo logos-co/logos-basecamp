@@ -77,6 +77,9 @@ jobs:
           tag_name: ${{ steps.tag.outputs.tag }}
           name: Pre-release ${{ steps.tag.outputs.tag }}
           prerelease: true
+          # Without it GitHub puts the tag on the default branch's newest commit, and not on the one that these files are from.
+          # If this commit's workflow files are not the default branch's, GitHub may refuse the tag (403): then there is no release.
+          target_commitish: ${{ github.sha }}
           files: |
             artifacts/*.AppImage
             artifacts/*.app.tar.gz
