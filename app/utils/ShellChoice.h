@@ -22,9 +22,15 @@ inline QString legacy() { return QStringLiteral("legacy"); }
 
 // The shells this Basecamp ships, Legacy first. Only these load, and only from
 // the bundle: neither BASECAMP_SHELL nor a saved choice can name a library.
+// Basecampium, the tabbed shell (shells/basecampium/), starts with
+// BASECAMP_SHELL=basecampium.
 inline QList<Shell> shipped()
 {
-    return { { legacy(), QStringLiteral("Basecamp Legacy"), QStringLiteral("main_ui/main_ui") } };
+    return {
+        { legacy(), QStringLiteral("Basecamp Legacy"), QStringLiteral("main_ui/main_ui") },
+        { QStringLiteral("basecampium"), QStringLiteral("Basecampium"),
+          QStringLiteral("basecampium/basecampium") },
+    };
 }
 
 inline std::optional<Shell> find(const QString& id, const QList<Shell>& shells = shipped())

@@ -108,7 +108,7 @@ classDiagram
 
 ## 5b. `basecamp.api.home.v1` (built)
 
-`contracts/basecamp_api_home.lidl`, implemented by `HomeService` (`app/HomeService.h`), which a shell's home screen uses as `backend.home`: Legacy's Welcome tab today, Basecampium's New tab next.
+`contracts/basecamp_api_home.lidl`, implemented by `HomeService` (`app/HomeService.h`), which a shell's home screen uses as `backend.home`: Legacy's Welcome tab and Basecampium's New tab.
 
 - **Each method of the contract is a property or method of `HomeService`, and each event a signal,** held by `tests/home_contract_test.cpp` as Settings' is (both use `tests/contract_check.h`). In-process the catalog and each search's results are Qt models, and the app lists lists of maps.
 - **Reads:** `catalogAvailable` (this Basecamp offers a package catalogue), `catalogLoading` (its first read hasn't finished), `catalog` (every app and package, installed and the catalogue's: `AppsModel`), `installedApps` (the launcher's rows), `recentApps` (opened or installed, newest first) and `recentlyClosedApps`, each filtered to what is still installed.
@@ -121,7 +121,7 @@ classDiagram
 
 ## 5c. `basecamp.api.frame.v1` (built)
 
-`contracts/basecamp_api_frame.lidl`, implemented by `FrameService` (`app/FrameService.h`), which the shell uses as `backend.frame`: Legacy's sidebar and workspace today, Basecampium's tabs next. Basecamp decides what happens to apps and sections; the shell decides how it looks.
+`contracts/basecamp_api_frame.lidl`, implemented by `FrameService` (`app/FrameService.h`), which the shell uses as `backend.frame`: Legacy's sidebar and workspace, Basecampium's tabs. Basecamp decides what happens to apps and sections; the shell decides how it looks.
 
 - **Each method of the contract is a property or method of `FrameService`, and each event a signal,** held by `tests/frame_contract_test.cpp` as Settings' is. In-process `apps` is a Qt model (`FrameApps`, whose rows are only added and removed), `launcherApps` a list of maps and `build` a map.
 - **Reads:** `apps` (a row per open app, in the order they opened, one reopened by `restoreApps` in its old place: name, title, `section`, which is `workspace` or the section it is shown as, and `stopped`), `front` (the workspace app in front, or the one on its way there; kept while another section is shown; if the one on its way doesn't come, what was in front before, if still open (or, for one in front and on its way since the apps open at the last quit came back with none open behind it, the one in front at that quit), else none), `section` (the one shown), `sections` (those this Basecamp offers: standalone mode can leave App Manager and Package Manager out), `sectionApp(section)`, `launcherApps`, `loadingApps` (from when Basecamp is asked to start them), `stoppedApps`, and `build` (version, kind, standalone, mocked: the sidebar's label).

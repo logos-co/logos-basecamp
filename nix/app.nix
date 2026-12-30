@@ -863,12 +863,12 @@ WRAPPER_EOF
       cp -L "$_sdklib" "$out/lib/"
     done
 
-    # The UI shell. Staged from its own derivation into plugins/main_ui/, which
-    # is where app/window.cpp resolves it and where the PE import sweep above
-    # already walks ("$out"/plugins/*).
+    # The UI shells. Staged from their own derivation into plugins/main_ui/
+    # (Legacy) and plugins/basecampium/, which is where app/window.cpp resolves
+    # them and where the PE import sweep above already walks ("$out"/plugins/*).
     if [ -d "${mainUIPlugin}/plugins" ]; then
       cp -r "${mainUIPlugin}/plugins/." "$out/plugins/"
-      echo "Installed the main_ui shell plugin"
+      echo "Installed the shell plugins"
     else
       echo "error: mainUIPlugin produced no plugins/ directory"
       exit 1

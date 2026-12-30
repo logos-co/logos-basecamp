@@ -110,7 +110,7 @@ nix run .#ui-dev                    # the dev build
 # arguments pass through: nix run .#ui-dev-portable -- --user-dir /tmp/bc
 ```
 
-Both run Basecamp with `DEV_QML_PATH=$PWD/shell-common:$PWD/shells/legacy`
+Both run Basecamp with `DEV_QML_PATH=$PWD/shell-common:$PWD/shells/legacy:$PWD/shells/basecampium`
 (folders, separated as in `PATH`; a file comes from the first that has it) and
 refuse to start outside a checkout. Pick by what you need from the package manager: the published
 catalogue ships only portable variants (`darwin-arm64`, `linux-amd64`, …), so a
@@ -394,8 +394,9 @@ neither reads nor leaves that file, as it would read the other one's: only
 
 #### Choosing the shell (`BASECAMP_SHELL`)
 
-The shell is the frame around the apps: today's sidebar and docks are the
-Legacy shell, the only one Basecamp ships for now. At start Basecamp loads
+The shell is the frame around the apps: the sidebar and docks are the Legacy
+shell (`legacy`). Basecampium (`basecampium`), a tab for each app, ships beside
+it and is still being built. At start Basecamp loads
 `BASECAMP_SHELL` if it is set, else the shell chosen in Settings (saved in
 `shell.ini` in its user directory), else the default, Legacy. Only a shell
 that ships inside this Basecamp loads, from its own `plugins/` folder: any
@@ -558,7 +559,7 @@ nix build --extra-experimental-features 'nix-command flakes'
 The nix build system is organized into modular files in the `/nix` directory:
 - `nix/default.nix` - Common configuration shared by every derivation
 - `nix/app.nix` - The application build
-- `nix/main-ui.nix` - The `main_ui` UI shell plugin
+- `nix/main-ui.nix` - The UI shell plugins: `main_ui` (Legacy) and `basecampium`
 
 ## App-to-app intents
 

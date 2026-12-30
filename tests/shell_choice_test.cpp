@@ -70,6 +70,20 @@ private slots:
         QCOMPARE(ShellChoice::startShell(QStringLiteral("tabs"), {}).id, ShellChoice::legacy());
     }
 
+    // Basecampium ships beside Legacy, from its own folder in the bundle:
+    // BASECAMP_SHELL=basecampium starts it; a fresh profile still starts Legacy.
+    void basecampiumShips()
+    {
+        const auto basecampium = ShellChoice::find(QStringLiteral("basecampium"));
+        QVERIFY(basecampium);
+        QCOMPARE(basecampium->name, QStringLiteral("Basecampium"));
+        QCOMPARE(basecampium->plugin, QStringLiteral("basecampium/basecampium"));
+        const ShellChoice::Start start = ShellChoice::startShell(QStringLiteral("basecampium"), {});
+        QCOMPARE(start.id, QStringLiteral("basecampium"));
+        QVERIFY(start.chosen);
+        QCOMPARE(ShellChoice::startShell({}, {}).id, ShellChoice::legacy());
+    }
+
     void aChosenShellFallsBackSooner()
     {
         QCOMPARE(ShellChoice::strikesToFallBack(true), 1);

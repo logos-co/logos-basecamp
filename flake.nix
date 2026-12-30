@@ -547,13 +547,13 @@
           mkUiDev = name: basecamp: pkgs.writeShellApplication {
             inherit name;
             text = ''
-              common="$PWD/shell-common" legacy="$PWD/shells/legacy"
-              if [ ! -d "$common/Basecamp" ] || [ ! -d "$legacy/Basecamp" ]; then
-                echo "${name}: no shell-common/Basecamp or shells/legacy/Basecamp under $PWD — run it from the logos-basecamp checkout" >&2
+              common="$PWD/shell-common" legacy="$PWD/shells/legacy" basecampium="$PWD/shells/basecampium"
+              if [ ! -d "$common/Basecamp" ] || [ ! -d "$legacy/Basecamp" ] || [ ! -d "$basecampium/Basecamp" ]; then
+                echo "${name}: no shell-common/Basecamp, shells/legacy/Basecamp or shells/basecampium/Basecamp under $PWD — run it from the logos-basecamp checkout" >&2
                 exit 1
               fi
-              echo "${name}: shell QML from $common and $legacy (saves are hot reloaded)"
-              DEV_QML_PATH="$common:$legacy" exec ${basecamp} "$@"
+              echo "${name}: shell QML from $common, $legacy and $basecampium (saves are hot reloaded)"
+              DEV_QML_PATH="$common:$legacy:$basecampium" exec ${basecamp} "$@"
             '';
           };
 
@@ -922,6 +922,9 @@
           # A shell built from the shell API alone (tests/test-shell/), loaded
           # as Basecamp loads a shell: Settings, Repositories, the theme.
           test-shell = import ./nix/test-shell.nix { inherit pkgs src logosDesignSystem; };
+          # Basecampium (shells/basecampium/) on the fixture host and its frame
+          # over Basecamp's frame service (tests/basecampium/).
+          basecampium-test = import ./nix/basecampium-test.nix { inherit pkgs src logosDesignSystem; };
 
           # Coverage report for the unit-test suite: same targets as
           # .#unit-tests, compiled with --coverage and reported via gcovr.
@@ -1096,6 +1099,7 @@
         unit-tests = self.packages.${system}.unit-tests;
         qml-tests = self.packages.${system}.qml-tests;
         test-shell = self.packages.${system}.test-shell;
+        basecampium-test = self.packages.${system}.basecampium-test;
         integration-test = self.packages.${system}.integration-test;
         shutdown-test = self.packages.${system}.shutdown-test;
         download-source-test = self.packages.${system}.download-source-test;

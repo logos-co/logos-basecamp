@@ -50,6 +50,7 @@ logos-basecamp/
 │   ├── ShellFrame.h/cpp                  # A shell's layout, bound to the frame service
 │   ├── Basecamp/                         # Shared QML modules, by feature
 ├── shells/
+│   ├── basecampium/                      # Basecampium, the tabbed shell: the same parts as Legacy
 │   └── legacy/                           # Legacy, the sidebar shell: the main_ui plugin
 │       ├── CMakeLists.txt                # Plugin build, on shell-common/
 │       ├── LegacyShellView.h/cpp         # IShellView entry point
@@ -59,7 +60,7 @@ logos-basecamp/
 ├── nix/                                  # Nix build modules
 │   ├── default.nix                       # Common build settings
 │   ├── app.nix                           # Application package
-│   ├── main-ui.nix                       # main_ui UI shell plugin (shells/legacy)
+│   ├── main-ui.nix                       # The shells' plugins (shells/)
 │   ├── smoke-test.nix                    # Smoke test derivation
 │   ├── integration-test.nix              # UI integration test harness
 │   ├── host-services-test.nix            # Host-services grant guard
@@ -190,7 +191,7 @@ logos.package_manager.on("corePluginFileInstalled", [](const QVariantList& data)
 
 **Files:** `app/window.h`, `app/window.cpp`
 
-**Purpose:** Main `QMainWindow` derivative. Loads the UI shell from the `main_ui` Qt plugin with `QPluginLoader`, casts it to `IShellView`, checks `hostAbiVersion()` against `IShellHost_abi`, and calls `createShell(IShellHost*)`.
+**Purpose:** Main `QMainWindow` derivative. Loads the UI shell, a Qt plugin (`main_ui`, Legacy, or the one chosen: `ShellChoice`), with `QPluginLoader`, casts it to `IShellView`, checks `hostAbiVersion()` against `IShellHost_abi`, and calls `createShell(IShellHost*)`.
 
 The shell's entire contract is `IShellHost`: a `QWidget*` out, the named operations of `IShellHost.h` in. It holds no `LogosAPI*`, no `QtLogosCore*` and no `TokenManager` access, and links no logos runtime — `nix/symbol-gate.nix` enforces that across the in-process image set rather than trusting it.
 
