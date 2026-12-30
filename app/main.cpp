@@ -104,7 +104,7 @@ static void installUnixSignalHandlers(QApplication& app)
 #endif
 
 namespace {
-// How long a quit waits for a package change that is still running (WorkerThreads.h).
+// How long a quit waits for the threads beside the window (WorkerThreads.h): a package change, or a list that is being read.
 constexpr int kQuitWorkerWaitMs = 120000;
 }  // namespace
 
@@ -657,7 +657,7 @@ int main(int argc, char* argv[])
     const bool workersEnded = logos::lcn::workers::waitAll(kQuitWorkerWaitMs);
     if (!workersEnded)
         qWarning().noquote() << "Quitting with" << logos::lcn::workers::running()
-                             << "package change(s) still running; Logos Core is left as it is";
+                             << "package change(s) or reading(s) still running; Logos Core is left as it is";
 
     if (mainWindow) {
         QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);

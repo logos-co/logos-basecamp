@@ -19,7 +19,8 @@
 
 namespace logos::shell {
 
-// How long the shell waits for its own threads before the parts they call go.
+// How long the shell waits for its own threads before the parts they call go. While logosd says nothing a reading is out most of
+// the time, and a window that ends then waits all of it.
 inline constexpr int kWorkersWaitMs = 1500;
 
 // Hides the window and ends it: by the Qt host in Form B, here in Form A. Null when it is gone,
