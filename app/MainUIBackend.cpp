@@ -501,6 +501,16 @@ void MainUIBackend::refreshUiModules()
     m_packageCoordinator->whenInstalledRead([this]() { endModulesLoading(); });
 }
 void MainUIBackend::whenAppsRead(std::function<void()> then) { m_packageCoordinator->whenInstalledRead(std::move(then)); }
+void MainUIBackend::appsInspectorShown()
+{
+    if (dependencyDataReady()) whenAppsRead();
+    else refreshUiModules();
+}
+void MainUIBackend::moduleInspectorShown()
+{
+    if (m_coreModuleManager->modulesUnknown()) refreshCoreModules();
+    else m_coreModuleManager->refresh();
+}
 void MainUIBackend::onAppLauncherClicked(const QString& n)    { m_uiPluginManager->onAppLauncherClicked(n); }
 void MainUIBackend::setWorkspaceApp(const QString& n)         { m_uiPluginManager->setWorkspaceApp(n); }
 void MainUIBackend::setOverlayActive(bool active)             { m_overlayActive = active; }

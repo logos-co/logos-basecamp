@@ -11,6 +11,7 @@ Every step is tried, also after one that failed; the exit code is 1 when any did
 
 import contextlib
 import gzip
+import itertools
 import json
 import os
 import re
@@ -474,6 +475,7 @@ def settled(manager, name):
 
 INSTALL, UNINSTALL = "ed7b58", "fb3748"   # the design system's `primary`, a button's, and `error`, the words "Uninstall"
 WORKSPACE, SETTINGS = (48, 125), (48, 765)   # the sidebar's first button and its last one
+DASHBOARD, APPS_INSPECTOR, MODULE_INSPECTOR = (180, 198), (194, 238), (201, 278)   # the first of the settings' sections
 DETAILS = 834, 600                        # where the details have their buttons: right of the list, and at the bottom
 PACKAGE_UNINSTALL = 1183, 745             # Package Manager's, which has no colour of its own
 
@@ -1384,22 +1386,25 @@ def test():
     if not WINDOWS:   # it needs the mouse
         @step("a logosd that stands still: the window goes on for whoever clicks in it")
         def _():
-            def shows(button):
-                return sum(a != b for a, b in zip(person.page(), pages[button])) < len(pages[button]) / 50
+            def alike(one, other):
+                return sum(a != b for a, b in zip(one, other)) < len(one) / 50
 
             pages, longest = {}, 0.0
-            for button in (SETTINGS, WORKSPACE):
+            person.click(*SETTINGS)
+            person.click(*DASHBOARD)   # a step before this one left the settings at another section
+            for button in (WORKSPACE, SETTINGS, APPS_INSPECTOR, MODULE_INSPECTOR):
                 person.click(*button)
                 time.sleep(2)
                 pages[button] = person.page()
-            assert not shows(SETTINGS), "the settings look like the workspace"
+            assert not any(alike(*two) for two in itertools.combinations(pages.values(), 2)), "two of the pages look the same"
+            person.click(*DASHBOARD)
             logosd, = pids_of("logosd")
             os.kill(logosd, signal.SIGSTOP)
             try:
-                for button in 6 * (SETTINGS, WORKSPACE):
+                for button in 6 * (SETTINGS, WORKSPACE) + (SETTINGS,) + 3 * (APPS_INSPECTOR, MODULE_INSPECTOR):   # with what they showed
                     person.click(*button)
                     start = time.monotonic()
-                    until(60, "the page that was clicked", lambda: shows(button), every=0.05)
+                    until(60, "the page that was clicked", lambda: alike(person.page(), pages[button]), every=0.05)
                     longest = max(longest, time.monotonic() - start)
                     time.sleep(0.7)
             finally:

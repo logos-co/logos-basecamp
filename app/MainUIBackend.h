@@ -379,6 +379,10 @@ public slots:
     // UI Modules refresh — forwarded to UIPluginManager which in turn asks
     // PackageCoordinator to rescan the catalog (PackageCoordinator owns the IPC).
     Q_INVOKABLE void refreshUiModules();
+    // An inspector page came into view: what was read last stays in sight and is read again behind it. The page's overlay is for a
+    // person's Reload, and for a page that has no list yet.
+    Q_INVOKABLE void appsInspectorShown();
+    Q_INVOKABLE void moduleInspectorShown();
     // The apps are read again without the page's overlay, then `then`. What it finds is a list from after this call.
     void whenAppsRead(std::function<void()> then = {});
 

@@ -113,7 +113,7 @@ Item {
         onAppsRefreshRequested:       backend.refreshUiModules()
         onAppLoadRequested:           name => backend.loadUiModule(name)
         onAppUnloadRequested:         name => backend.unloadUiModule(name)
-        onAppsInspectorBecameVisible: Qt.callLater(backend.refreshUiModules)
+        onAppsInspectorBecameVisible: Qt.callLater(backend.appsInspectorShown)
 
         // themeManager is set on this view only (MainContainer). The file comes from the shell's
         // own dialog (MainUIBackend::chooseThemeFile), below.
@@ -126,7 +126,7 @@ Item {
         onModulesRefreshRequested:      backend.refreshCoreModules()
         onModuleLoadRequested:          name => backend.loadCoreModule(name)
         onModuleUnloadRequested:        name => backend.unloadCoreModule(name)
-        onModuleInspectorBecameVisible: Qt.callLater(backend.refreshCoreModules)
+        onModuleInspectorBecameVisible: Qt.callLater(backend.moduleInspectorShown)
     }
 
     Connections {

@@ -55,11 +55,14 @@ class SilentLogosdTest : public QObject {
 private slots:
     void theWindowRunsOnAndShowsTheAnswersInTheEnd_data() {
         QTest::addColumn<bool>("asked");
-        QTest::newRow("nobody touches it") << false;
-        QTest::newRow("everything is read again") << true;
+        QTest::addColumn<bool>("opened");
+        QTest::newRow("nobody touches it") << false << false;
+        QTest::newRow("the inspectors are opened") << false << true;
+        QTest::newRow("everything is read again") << true << false;
     }
     void theWindowRunsOnAndShowsTheAnswersInTheEnd() {
         QFETCH(bool, asked);
+        QFETCH(bool, opened);
         QTemporaryDir user, dir(QDir::tempPath() + QStringLiteral("/sl-XXXXXX"));
         qputenv("LOGOS_USER_DIR", user.path().toUtf8());
         played::makeSession(dir.path(), /*packageManager=*/true);
@@ -67,6 +70,7 @@ private slots:
         logosd.setModules({"intents_module", "first_module"});
         played::LcnCall packages(dir.path() + QStringLiteral("/run/lcn_call.sock"));
         packages.works = true;
+        packages.hold();
 
         logos::lcn::NodeConnectionConfig c;
         c.mode = logos::lcn::NodeConnectionMode::ExternalLocal;
@@ -83,6 +87,10 @@ private slots:
         auto window = std::make_unique<MainUIBackend>(&core, profile, intents);
         const QPointer<PackageCoordinator> apps = window->findChild<PackageCoordinator*>();
         QVERIFY(apps);
+        window->appsInspectorShown();
+        QVERIFY(window->modulesLoading());   // there is no list to show yet
+        packages.letAnswer();
+        QTRY_VERIFY(!window->modulesLoading());
         intents->claim();
         QTRY_VERIFY(intents->isReady());
         QTRY_VERIFY(window->dependencyDataReady());
@@ -99,10 +107,14 @@ private slots:
             window->refreshCoreModules();
             window->refreshCatalogs();
         }
+        if (opened) {
+            window->appsInspectorShown();
+            window->moduleInspectorShown();
+        }
         QTest::qWait(9000);
         QVERIFY2(heart.longest() < 1000, qPrintable(QStringLiteral("the window stood still for %1 ms").arg(heart.longest())));
         qInfo() << "the longest pause of the window:" << heart.longest() << "ms";
-        // What was known is still there, and the pages say that they wait.
+        // What was known is still there, and the pages say that they wait for what somebody asked.
         QCOMPARE(window->modulesLoading(), asked);
         QCOMPARE(window->appsLoading(), asked);
         QVERIFY(catalogue.isEmpty());
