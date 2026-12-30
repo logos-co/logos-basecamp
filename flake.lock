@@ -152,11 +152,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1798482858,
-        "narHash": "sha256-3nr1+KV7MFlFnaKFyW2w+TsQDVPdUdfkVCIszUpN+9w=",
+        "lastModified": 1798555123,
+        "narHash": "sha256-YvGLNJSxlOdAsoqfv7+JoQobJvVUxSD+F8EwiYwtTKs=",
         "owner": "dlipicar",
         "repo": "logos-app-manager-ui",
-        "rev": "ff3694511153f48e00c259492a5edaf9535207e0",
+        "rev": "79e001d5d2088371fc7231c8f8b233703bcfef0a",
         "type": "github"
       },
       "original": {
@@ -449,6 +449,23 @@
       }
     },
     "logos-design-system_3": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1797610913,
+        "narHash": "sha256-sEc/x8XcBcNhE1ueHmqjcuj9pyQbueFU2FuAGX7v4AU=",
+        "owner": "logos-co",
+        "repo": "logos-design-system",
+        "rev": "3154821d5eba598004b3e89208688183474e9c37",
+        "type": "github"
+      },
+      "original": {
+        "owner": "logos-co",
+        "repo": "logos-design-system",
+        "rev": "3154821d5eba598004b3e89208688183474e9c37",
+        "type": "github"
+      }
+    },
+    "logos-design-system_4": {
       "flake": false,
       "locked": {
         "lastModified": 1797610913,
@@ -1598,6 +1615,7 @@
         "logos-core-nim": [
           "logos-core-nim"
         ],
+        "logos-design-system": "logos-design-system_3",
         "logos-module-builder": [
           "logos-module-builder"
         ],
@@ -1619,11 +1637,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1798473577,
-        "narHash": "sha256-he5z8VW0PAbxnDvQxs/jh3jHyTsiIelxM/Glp+YM0LQ=",
+        "lastModified": 1798555124,
+        "narHash": "sha256-vOHAUEun0Rv6KGpIR7NCxa93lsduou4fxb2FKt0ACug=",
         "owner": "dlipicar",
         "repo": "logos-package-manager-ui",
-        "rev": "5f2828ce86af9fa172f44d476544482a12a0ee4b",
+        "rev": "0a1defc0b87f4df10194c2cb416f980c6c9d0077",
         "type": "github"
       },
       "original": {
@@ -1905,7 +1923,7 @@
         "logos-core-nim": [
           "logos-core-nim"
         ],
-        "logos-design-system": "logos-design-system_3",
+        "logos-design-system": "logos-design-system_4",
         "logos-nix": "logos-nix_21",
         "logos-sdk-common": [
           "logos-sdk-common"
@@ -1916,17 +1934,17 @@
         "nixpkgs": "nixpkgs_22"
       },
       "locked": {
-        "lastModified": 1798299195,
-        "narHash": "sha256-p7+WAwLvnkLd+DFToM82M7efbI//eUkxmeHLOdUMiNM=",
+        "lastModified": 1798581373,
+        "narHash": "sha256-FoM6saTAa28v40DQFhovC/r/0z6ce7MsyahT4vb5BEc=",
         "owner": "logos-co",
         "repo": "logos-qt-host",
-        "rev": "41e477c8d29b79b26d09a5c6538a47194e59fd01",
+        "rev": "563c5a0462a7535d9829a014d9efbf48b0d57379",
         "type": "github"
       },
       "original": {
         "owner": "logos-co",
         "repo": "logos-qt-host",
-        "rev": "41e477c8d29b79b26d09a5c6538a47194e59fd01",
+        "rev": "563c5a0462a7535d9829a014d9efbf48b0d57379",
         "type": "github"
       }
     },
