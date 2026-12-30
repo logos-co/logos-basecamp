@@ -48,5 +48,8 @@ libX11-xcb.so.1 libx11-xcb1
 libxcb.so.1 libxcb1
 libwayland-client.so.0 libwayland-client0
 
+# whom a download may trust: https_fetch_module reads the system's list [G1486]
+run-time ca-certificates
+
 # the AppImage file itself
 run-time fuse3

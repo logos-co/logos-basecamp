@@ -192,13 +192,15 @@ QString withoutPaths(const QString& text) {
 
 QString withWayOut(const QString& failure) {
     if (!failure.contains(QLatin1String("package-unavailable"))) return failure;
+    // Core does not say yet which of the two it is, nor why a server's list cannot be read (its G1455) [G1486].
     if (failure.contains(QLatin1String("no catalog is in use")))
-        return failure + QStringLiteral(". There is no list of apps yet. Add one in the settings, under \"Package Repositories\": \"Add an offline "
-                                        "catalogue\".");
-    // The store has no such file, when the package is looked at, or when its archive is read a second time.
+        return failure + QStringLiteral(". There is no list of apps yet, or it cannot be read. If it comes from a server, check the internet "
+                                        "connection. If there is none, add one in the settings, under \"Package Repositories\": \"Add an "
+                                        "offline catalogue\".");
+    // The store has no such file or cannot reach it, when the package is looked at, or when its archive is read a second time.
     if (failure.contains(QLatin1String("answered unavailable")) || failure.contains(QLatin1String("its archive is not available")))
-        return failure + QStringLiteral(". The app's file is missing. If the app is from an offline catalogue, add the catalogue again in the "
-                                        "settings, under \"Package Repositories\".");
+        return failure + QStringLiteral(". The app's file cannot be read. If the app comes from a server, check the internet connection. If it is "
+                                        "from an offline catalogue, add the catalogue again in the settings, under \"Package Repositories\".");
     return failure;
 }
 

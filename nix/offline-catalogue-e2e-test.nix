@@ -150,7 +150,7 @@ pkgs.runCommand "logos-basecamp-offline-catalogue-e2e-test" {
   says 'The Package Manager does not use the list: package-unavailable: no catalog is in use. '
   says 'Your list of apps is as it was before. The publisher stays trusted for these apps.'
   # Meanwhile the page does not take "not read" for "nothing there".
-  says 'refresh: package-unavailable: no catalog is in use. There is no list of apps yet.'
+  says 'refresh: package-unavailable: no catalog is in use. There is no list of apps yet, or it cannot be read.'
   press state
   says 'state: empty '
   if grep -q '^offered: nothing' <<< "$said"; then fail "no list is in use"; fi
@@ -181,7 +181,7 @@ pkgs.runCommand "logos-basecamp-offline-catalogue-e2e-test" {
   for object in $(ls ${catalogue.testCatalogue}/objects); do rm -f "$SESS/state/local-store/$object"; done
   press show openmetrics-ui "$version"
   says 'refused: package-unavailable: "openmetrics-ui@'
-  says "The app's file is missing. "
+  says "The app's file cannot be read. "
   press add ${catalogue.testCatalogue}
   says 'said: The catalogue was added.'
   press show openmetrics-ui "$version"

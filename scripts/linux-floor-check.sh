@@ -2,7 +2,7 @@
 # [G1202] linux-floor-check.sh <AppImage> [<work folder>]: the AppImage on this host, which is the Linux floor
 # (Ubuntu 26.04) or later. These are the checks the README's "Ubuntu 26.04 or later" rests on; CI's
 # linux-floor job runs them on its 26.04 runners. Run it as an ordinary user, with python3, readelf
-# (binutils; or READELF=<path>), ldd, Xvfb and setxkbmap (xvfb), xdotool, weston and fusermount3 (fuse3) on PATH. Exits 1 if a check
+# (binutils; or READELF=<path>), ldd, openssl, Xvfb and setxkbmap (xvfb), xdotool, weston and fusermount3 (fuse3) on PATH. Exits 1 if a check
 # fails. Where the host has Nix, a file that is looked for in the Nix store is found: linux-floor-vm.sh has none.
 # linux-floor-check.sh --packages: only prints the Ubuntu packages that all this needs, those of nix/host-libraries.txt with them.
 #
@@ -23,6 +23,8 @@
 #   6. The written list of host libraries (nix/host-libraries.txt, or HOST_LIBS=<file>) against this host: each
 #      name for this architecture found by ldconfig and owned by its package (dpkg -S), and each run-time
 #      package installed. Every mismatch is printed.
+#   7. It downloads, and only from a server that it may trust (scripts/download-check.py). Needs openssl and the
+#      network.
 #
 # HOST_FILES=<file>: also writes the host's files that the AppImage's processes had mapped at the end of each
 # start in 4 and 5 (40, 40 and 75 s), each with the package that owns it (dpkg -S), for the README's list of
@@ -30,7 +32,7 @@
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 if [ "${1:-}" = --packages ]; then
-  { printf '%s\n' binutils fuse3 python3 weston xdotool xvfb
+  { printf '%s\n' binutils fuse3 openssl python3 weston xdotool xvfb
     awk -v a="$(uname -m)" '{ sub(/#.*/, "") } NF == 0 { next } $1 == "run-time" { print $2; next } NF == 2 || $3 == a { print $2 }' \
       "$here/../nix/host-libraries.txt"; } | sort -u; exit
 fi
@@ -232,6 +234,15 @@ elif start wayland-view 75 XDG_RUNTIME_DIR="$w/wl" XDG_SESSION_TYPE=wayland WAYL
 else fail "5. the AppImage file under Wayland"; fi
 kill "$ws" 2>/dev/null; wait "$ws" 2>/dev/null
 kill "$x" 2>/dev/null; wait "$x" 2>/dev/null
+
+# 7
+printf '#!/bin/sh\nLD_LIBRARY_PATH="%s" exec "%s" "$@"\n' "$root/usr/lib" "$root/usr/bin/logosctl" > "$w/logosctl"; chmod 755 "$w/logosctl"
+# A session of its own: the one that 5 left names the program inside the AppImage's mount, which is gone.
+start download 40 QT_QPA_PLATFORM=offscreen "$root/AppRun" --user-dir "$w/home/bc" && stop
+said=$(clean QT_QPA_PLATFORM=offscreen python3 "$here/download-check.py" "$w/logosctl" "$w/home/bc/session" "$w/download" \
+  "$root/AppRun" --user-dir "$w/home/bc" 2>&1)
+if [ $? = 0 ]; then pass "7. it downloads:"; else fail "7. it does not download as it should:"; fi
+sed 's/^/  /' <<< "$said"; stop
 
 if [ -n "${HOST_FILES:-}" ]; then
   sort -u "$w/maps.txt" | while IFS= read -r f; do

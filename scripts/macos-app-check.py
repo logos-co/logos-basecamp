@@ -14,8 +14,9 @@ Nix there, a program that looks for something in the Nix store finds it.
   4. A link opens the Package Manager: its view is ready, and there is one logosd.
   5. `logosctl daemon stop --wait` ends it, and no process of the app is left.
   6. 2, 3 and 5 again, with the same folders.
-  7. A link while nothing runs: 3, 4 and 5 (--as-a-person).
-  8. The signature still holds, and none of its processes crashed.
+  7. It downloads, and only from a server that it may trust: download-check.py. That needs the network.
+  8. A link while nothing runs: 3, 4 and 5 (--as-a-person).
+  9. The signature still holds, and none of its processes crashed.
 
 A process is this check's own when the kernel says that its program lies in this run's folder; `ps` shows only the name that it was started
 with. Whatever is left at the end is ended, each one said, and also when the check itself is stopped. If one stays even so, that is a failed
@@ -265,6 +266,16 @@ class Check:
         self.keep_logs(name)
         self.end_all()
 
+    def downloads(self):
+        """Step 7, without a screen: how a program is started changes nothing for the module that downloads."""
+        code, text = said([sys.executable, pathlib.Path(__file__).with_name("download-check.py"), self.contents / "MacOS/logosctl", self.session,
+                           self.logs / "download", self.contents / "MacOS/LogosBasecamp"], 900, env={**self.env, "QT_QPA_PLATFORM": "offscreen"})
+        gone = self.nothing_left(10)
+        self.say(code == 0 and gone, "it downloads" + ("" if gone else ", but processes are left"), *text.strip().splitlines(),
+                 *([] if code == 0 else self.errors()), *self.names(self.ours()))
+        self.keep_logs("download")
+        self.end_all()
+
     def crashes(self):
         time.sleep(10)   # a report comes some seconds after its crash
         mine = {path.rsplit("/", 1)[1] for path in list(self.seen.values())}
@@ -302,13 +313,15 @@ class Check:
         if runs:
             self.step = "6"
             self.ends("second", self.runs("second"))
-        if runs and self.person:
             self.step = "7"
+            self.downloads()
+        if runs and self.person:
+            self.step = "8"
             runs = self.runs("by-a-link", LINK)
             if runs:
                 self.opens("by-a-link", None)
             self.ends("by-a-link", runs)
-        self.step = "8"
+        self.step = "9"
         self.signature()
         self.crashes()
 

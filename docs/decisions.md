@@ -770,3 +770,21 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
   the colour by the gray of the icon's file, and without it the colour is as named. An app that draws by an effect of its own shows nothing there.
 - **Verification:** the design system's tests run a second time with the software renderer, and one reads the colours of what is drawn: red before.
 - **Status:** built.
+
+### G1486: Basecamp downloads on every system, by the system's own list of certificates
+- **Kind:** IMPL · **Specs:** none · **With:** `https-fetch-module`, which has the cure.
+- **Why:** on a Mac without Nix, on openSUSE and on RHEL's relatives every download was refused: no list of apps from a server, no app from a web
+  address. OpenSSL, as nixpkgs builds it, looks for the certificates in one place. On macOS only an installation of Nix has it. Our own
+  Macs all have Nix.
+- **Decision.**
+  - **`https-fetch-module` is locked with its cure.** On Linux and macOS what counts is its setting `ca_bundle_path`, else what `SSL_CERT_FILE` and `SSL_CERT_DIR` name,
+    else the first list of the system that can be read, of fixed places that only the system's administrator can write. A place that is
+    named and missing refuses the download and says so. Windows judges the certificate itself, as before. Basecamp brings no list of its own, and nothing is loaded without a check.
+  - **Both start checks download** (`scripts/download-check.py`): from a public server, by the system's list; from one on the same machine that
+    nobody knows, which has to be refused; and from that one again with its certificate named.
+  - **The shell's words for a list or an app's file that cannot be read are true for a server too.** Core does not say yet which it is (its G1455).
+- **Limits:** on macOS the list is Apple's file and not the keychain. A company's certificate in the keychain does not count, and one that was
+  withdrawn there still does. `SSL_CERT_FILE` is the way out for who starts Basecamp from a terminal; the Dock does not hand it on.
+- **Verification:** the module's own rows; `linux-floor-check.sh` and `macos-app-check.py` as above. With the list moved to openSUSE's place the
+  program without the cure is refused.
+- **Status:** built.

@@ -340,6 +340,11 @@ Matches `launcher/main.cpp`:
   - A memory stick with exFAT or FAT32, or some network folders: every account that can use the disk could change Basecamp's data. Choose a folder on a disk with NTFS.
 - **An app from a web address does not install, "the route to the binding's provider is not established":**
   - The module that downloads, `https_fetch`, does not run. `logosctl module list` has its state and why it failed. A rule or a permission that was set on it stays, also with an update. Apps of the local store install without it.
+- **An app from a web address does not install, or the list of apps from a server stays empty, and the network works:**
+  - Nobody that this computer trusts may vouch for the server. In a company or a school that reads its people's traffic that is so for every server. Neither the message nor the log says so yet.
+  - On Windows the certificates count that Windows trusts, a company's among them.
+  - On Linux and macOS: if `SSL_CERT_FILE` or `SSL_CERT_DIR` is set where Basecamp is started, only what they name (the folder made with `openssl rehash`). Otherwise the system's list: `/etc/ssl/cert.pem` on macOS; on Linux the first of `/etc/ssl/certs/ca-certificates.crt`, `/etc/pki/tls/certs/ca-bundle.crt`, `/etc/ssl/ca-bundle.pem` and `/etc/ssl/cert.pem`.
+  - On macOS certificates in the keychain do not count. For a company's own, start Basecamp from a terminal with `SSL_CERT_FILE` naming a file that holds it and the public ones. A start from the Dock does not get the variable.
 - **"This session was last used by a newer Logos Basecamp":**
   - The session's stored state has a form that this package cannot read. Nothing was changed. Start the newer package, or pass another `--session-dir`.
 - **"Left out, since this version does not take what was set", after an update:**

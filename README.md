@@ -68,7 +68,7 @@ nix build '.#packages.x86_64-windows.bin-installer'
 
 Portable Linux bundles link only against the closed host-library set verified by `host-sonames-gate` (Ubuntu 26.04 / glibc 2.43 floor):
 
-- **Linux Form A** ([`nix/host-libraries.txt`](nix/host-libraries.txt)): `libc6`, `libstdc++6`, `libgcc-s1`, `libegl1`, `libglx0`, `libopengl0`, `libdrm2`, `libgbm1`, `libvulkan1`, `libfontconfig1`, `libfreetype6`, `libfribidi0`, `libharfbuzz0b`, `libx11-6`, `libx11-xcb1`, `libxcb1`, `libwayland-client0`, plus runtime packages `fontconfig-config`, `fonts-dejavu-core`, `fuse3` (for AppImage).
+- **Linux Form A** ([`nix/host-libraries.txt`](nix/host-libraries.txt)): `libc6`, `libstdc++6`, `libgcc-s1`, `libegl1`, `libglx0`, `libopengl0`, `libdrm2`, `libgbm1`, `libvulkan1`, `libfontconfig1`, `libfreetype6`, `libfribidi0`, `libharfbuzz0b`, `libx11-6`, `libx11-xcb1`, `libxcb1`, `libwayland-client0`, plus runtime packages `fontconfig-config`, `fonts-dejavu-core`, `ca-certificates`, `fuse3` (for AppImage).
 - **Linux Form B** ([`nix/host-libraries-form-b.txt`](nix/host-libraries-form-b.txt)): Identical to Form A **without** `libwayland-client0` (zero Wayland libraries required or carried).
 
 ---
