@@ -1015,6 +1015,18 @@ def quit_failed():
     return sheet
 
 
+def takes_no_keys(sheet):
+    """Whoever put the window away works elsewhere by now, and a key of theirs would answer the sheet."""
+    time.sleep(1)
+    assert not person.is_in_front(sheet) and not person.is_in_front(main_window()[0]), "the window takes the keys by itself"
+
+
+def keep_open(sheet):
+    person.press(sheet, ["Escape"])
+    until(5, "the sheet goes", lambda: not person.find("Basecamp .* Could Not Quit"))
+    assert main_window(), "the window goes with the sheet"
+
+
 def ended_in_order(start):
     """What this start finds of the logosd before it."""
     words = "the Runtime ended without completing shutdown"
@@ -1701,15 +1713,20 @@ def test():
                 assert not os.path.exists(kept), "a window that quits is kept as a hidden one"
                 assert shell_log().count(panel) == before, "a tab that says at a Quit that its app is stopped"
                 sheet = quit_failed()
-            time.sleep(1)
-            # Whoever closed the window works elsewhere by now, and a key of theirs would answer the sheet.
-            assert not person.is_in_front(sheet) and not person.is_in_front(main_window()[0]), "the window takes the keys by itself"
+            takes_no_keys(sheet)
             assert not os.path.exists(kept), "a window that came back is kept as a hidden one"
             until(5, "the stopped app says so in its tab", lambda: shell_log().count(panel) == before + 1)
             assert not runs(PROBE_VIEW), modules()
-            person.press(sheet, ["Escape"])
-            until(5, "the sheet goes", lambda: not person.find("Basecamp .* Could Not Quit"))
-            assert main_window(), "the window goes with the sheet"
+            keep_open(sheet)
+            # And from the taskbar, where the window is a visible one for the shell.
+            with Mute():
+                person.press(main_window()[0], ["ctrl+q"])
+                time.sleep(1)
+                person.minimise(main_window()[0])
+                until(5, "it is minimised", lambda: not main_window())
+                sheet = quit_failed()
+            takes_no_keys(sheet)
+            keep_open(sheet)
             close_the_window()
             basecamp()
             person.press(until(5, "the window is back", main_window)[0], ["ctrl+q"])
