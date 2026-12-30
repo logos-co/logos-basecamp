@@ -678,7 +678,9 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
     the taskbar flashes, and `launcher.log` says so.
   - A window that is hidden comes back first, by the launcher's link (G1483). The shell answers once it is there.
   - While Basecamp asks something, its main window takes no keys: Qt disables it. The launcher then puts the question in front. With the main
-    window in front the person sees both, and the keys go to nobody until a click in the question.
+    window in front the person sees both, and the keys go to nobody until a click in the question. When the link to the shell could not be
+    delivered and the window is in the taskbar, the launcher restores it itself and waits up to half a second for the question.
+    A dialog that leaves the main window usable is no question: the main window comes in front.
 - **Verification:** the step "Basecamp comes in front of the window that it is started from" of `intents_e2e.py` on Windows, which needs somebody
   logged in.
 - **Status:** built.

@@ -1023,9 +1023,13 @@ def comes_in_front():
         question = "Basecamp .* Uninstall Package.*"
         started("it runs, and asks something", question)
         person.minimise(window)
-        started("it runs, asks something, and is in the taskbar alone", question)
-        answer("Uninstall", "no")
-        if not behind:
+        asked = started("it runs, asks something, and is in the taskbar alone", question)
+        if behind:
+            answer("Uninstall", "no")
+        else:
+            for up in False, True:   # the person's next key, wherever Windows brings it
+                person.key("Escape", up)
+            until(5, "the question goes by the person's Esc", lambda: asked not in person.find(question + "$"))
             close_the_window()
             started("it runs, and its window is hidden")
     assert not behind, "not in front: " + "; ".join(behind)
