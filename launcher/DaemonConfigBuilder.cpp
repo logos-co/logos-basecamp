@@ -278,6 +278,7 @@ Value DaemonConfigBuilder::build(const DaemonConfigSpec& spec) {
                 "QT_SCREEN_SCALE_FACTORS",
                 "QT_FORCE_STDERR_LOGGING",   // where Qt writes, no more
                 "XAUTHORITY",
+                "XKB_CONFIG_ROOT",   // keyboard files: without them the shell has no layout for a view, and the view ends
                 "DBUS_SESSION_BUS_ADDRESS",
                 "SSL_CERT_FILE",
                 "SSL_CERT_DIR",

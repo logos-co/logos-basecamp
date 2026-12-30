@@ -149,6 +149,7 @@ pkgs.runCommand "logos-basecamp-b2-e2e-test" {
   export QT_QPA_PLATFORM=offscreen
   # The shell's own messages come into the session's logs, not into a journal that is not there.
   export QT_FORCE_STDERR_LOGGING=1
+  export XKB_CONFIG_ROOT="${pkgs.xkeyboard_config}/share/X11/xkb"   # as the AppImage's start script does
   export QML_IMPORT_PATH=""
   export QML2_IMPORT_PATH=""
   export LOGOS_NO_SCHEME_REGISTER=1
@@ -229,6 +230,10 @@ pkgs.runCommand "logos-basecamp-b2-e2e-test" {
 
   QT_HOST_PID=$(find_pids_by_exe "$BUNDLE/bin/lcn-qt-host" | head -n 1 || true)
   test -n "$QT_HOST_PID" || { echo "FAIL: lcn-qt-host not running!"; exit 1; }
+  # What the AppImage's start script says of the keyboard files has to reach the shell's host. The library's own place for them is in
+  # the Nix store: on any other machine the shell has no layout to give to a view, and that ends the view.
+  tr '\0' '\n' < "/proc/$QT_HOST_PID/environ" | grep -qxF "XKB_CONFIG_ROOT=$XKB_CONFIG_ROOT" || {
+    echo "FAIL: the shell's host does not know where the keyboard files are"; exit 1; }
 
   # Verify built-in Q5 modules & companions are registered in the live daemon!
   MODS_JSON=$("$BUNDLE/bin/logosctl" --session-dir "$SESS" --json module list)

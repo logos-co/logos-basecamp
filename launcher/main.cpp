@@ -1687,6 +1687,7 @@ static int startBasecamp(const std::vector<std::string>& args) {
             "QT_SCREEN_SCALE_FACTORS",
             "QT_FORCE_STDERR_LOGGING",
             "XAUTHORITY",
+            "XKB_CONFIG_ROOT",   // the AppImage's own keyboard files, for the shell
             "DBUS_SESSION_BUS_ADDRESS",
             "SSL_CERT_FILE",
             "SSL_CERT_DIR",
