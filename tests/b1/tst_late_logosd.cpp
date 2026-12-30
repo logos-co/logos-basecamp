@@ -194,6 +194,27 @@ void aListOfTheLogosdBefore() {
     assert(s.runtime->moduleRunsAsRead(QStringLiteral("other_module")) && !s.runtime->moduleRunsAsRead(QStringLiteral("basecamp_view")));
 }
 
+// The window left its logosd for one of its own, which cannot start. The one that it left still answers, and is not asked any more.
+void aLogosdOfItsOwnThatCannotStart() {
+    Session s;
+    played::Logosd logosd(s.socket);
+    s.runtime->start();
+    s.isKnown();
+    QFile inTheWay(s.dir.path() + QStringLiteral("/f"));   // where its folder would be: it ends before any program starts
+    const bool made = inTheWay.open(QIODevice::WriteOnly);
+    assert(made);
+    logos::lcn::NodeConnectionConfig c;
+    c.mode = logos::lcn::NodeConnectionMode::ManagedLocal;
+    c.sessionDir = inTheWay.fileName();
+    const int asked = logosd.asked();
+    QString why;
+    assert(!s.runtime->switchNodeMode(c, &why) && !why.isEmpty() && !s.runtime->isWaiting());
+    s.runtime->refreshModules();   // as the window does every two seconds
+    assert(s.runtime->allStats().isEmpty());
+    assert(!s.runtime->hasModules() && s.runtime->knownModulesAsRead().isEmpty());
+    assert(logosd.asked() == asked);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -206,7 +227,7 @@ int main(int argc, char** argv) {
              {"an answer in time", anAnswerInTime}, {"an answer that comes late", anAnswerThatComesLate},
              {"a logosd that refuses first", aLogosdThatRefusesFirst}, {"a socket that comes late", aSocketThatComesLate},
              {"an answer that nobody waits for any more", anAnswerThatNobodyWaitsForAnyMore}, {"an older list that comes last", anOlderListThatComesLast},
-             {"a list of the logosd before", aListOfTheLogosdBefore}}) {
+             {"a list of the logosd before", aListOfTheLogosdBefore}, {"a logosd of its own that cannot start", aLogosdOfItsOwnThatCannotStart}}) {
         std::cout << "== " << name << std::endl;
         test();
     }

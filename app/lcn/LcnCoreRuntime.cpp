@@ -1107,6 +1107,7 @@ bool LcnCoreRuntime::canInvokeOperation(const QString& methodName,
 
 bool LcnCoreRuntime::switchNodeMode(const NodeConnectionConfig& newConfig, QString* errorOut) {
     stop();
+    m_ctl->setSocketPath({});   // nobody reads from the logosd that is left; start() says where the new one is
     // The development-trust selection is the operator's, made at launch; a switch from the UI
     // keeps it and cannot turn it on.
     const bool devTrust = m_config.allowDevTrust;
