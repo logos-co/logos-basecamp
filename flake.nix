@@ -830,6 +830,8 @@ PY
             inherit pkgs; appPkg = appFormB; name = "launcher-end-form-b-test"; };
           launcherWaitsTest = import ./nix/launcher-end-test.nix {
             inherit pkgs; appPkg = app; name = "launcher-waits-test"; script = "launcher_waits"; };
+          launcherViewsTest = import ./nix/launcher-end-test.nix {
+            inherit pkgs; appPkg = app; name = "launcher-views-test"; script = "launcher_views"; };
           launcherRenewTest = import ./nix/launcher-end-test.nix {
             inherit pkgs; appPkg = app; name = "launcher-renew-test"; script = "launcher_renew"; };
           launcherOwnRulesTest = import ./nix/launcher-end-test.nix {
@@ -1087,6 +1089,7 @@ PY
           launcher-end-test = launcherEndTest;
           launcher-end-form-b-test = launcherEndFormBTest;
           launcher-waits-test = launcherWaitsTest;
+          launcher-views-test = launcherViewsTest;
           launcher-renew-test = launcherRenewTest;
           launcher-renew-form-b-test = launcherRenewFormBTest;
           launcher-own-rules-test = launcherOwnRulesTest;
@@ -1189,12 +1192,14 @@ PY
               appDir="$out/LogosBasecamp.app/Contents"
 
               # [B1B-R3a, B2 Wave 3, STUB-FORMAT.md §6.1] Stage full `share/` (contracts, built-in Q5
-              # apps with untouched format-1 `.view.dylib` stubs, `lcn_local_store`)
-              # under `Contents/Resources/share/` so Apple `codesign --strict` (TN2206) seals non-code
-              # assets cleanly and `patchelf`/bundler Mach-O rewrites never touch format-1 view stubs.
+              # apps, `lcn_local_store`) under `Contents/Resources/share/` so Apple `codesign --strict` (TN2206)
+              # seals non-code assets cleanly.
               rm -rf "$appDir/share" "$appDir/Resources/share"
               cp -RP "${appDistributed}/share" "$appDir/Resources/share"
               chmod -R u+w "$appDir/Resources/share"
+              # The built-in apps' view libraries stay out: their bytes are fixed, so they cannot have our signature,
+              # and Apple refuses an app with a library that has not. The launcher makes them in the session.
+              rm "$appDir/Resources/share/logos-basecamp/builtins/"*/*.view.dylib
 
               # [B1B-R3c] On macOS APFS (case-insensitive by default), `Contents/plugins` (which holds
               # `main_ui/main_ui.dylib`) and `Contents/PlugIns` (Apple TN2206 Mach-O plugin directory

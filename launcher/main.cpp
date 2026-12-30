@@ -33,6 +33,7 @@
 #include "SystemText.h"
 
 #include <lcn/stubcheck.h>
+#include <lcn/viewstub.h>
 
 extern "C" {
 struct alignas(64) lcn_blake3_hasher_storage {
@@ -62,6 +63,7 @@ void blake3_hasher_finalize(const lcn_blake3_hasher_storage* self, std::uint8_t*
 #include <thread>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 #if defined(_WIN32)
@@ -147,7 +149,7 @@ std::optional<std::string> readFileText(const fs::path& p) {
 
 std::string generateUuidV4();
 
-std::string fault;   // why the last folder is not used, or on Windows the last file not replaced; logFailure tells it, once
+std::string fault;   // why the last folder is not used or the last file not written; logFailure tells it, once
 
 // After a step that went on without a file that it could not write.
 void forgetWriteFault() { fault.clear(); }
@@ -205,35 +207,29 @@ bool writeFileAtomic(const fs::path& p, const std::vector<std::uint8_t>& bytes, 
     }
     return true;
 #else
-    const int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
-                          static_cast<mode_t>(mode));
-    if (fd < 0) return false;
+    fault.clear();
+    int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, static_cast<mode_t>(mode));
+    const auto failed = [&](int why) {
+        if (fd >= 0) ::close(fd);
+        ::unlink(tmp.c_str());
+        fault = p.string() + " could not be written: " + std::strerror(why);
+        return false;
+    };
+    if (fd < 0) return failed(errno);
     std::size_t off = 0;
     while (off < bytes.size()) {
         const ssize_t n = ::write(fd, bytes.data() + off, bytes.size() - off);
         if (n < 0) {
             if (errno == EINTR) continue;
-            ::close(fd);
-            ::unlink(tmp.c_str());
-            return false;
+            return failed(errno);
         }
         off += static_cast<std::size_t>(n);
     }
-    if (::fsync(fd) != 0) {
-        ::close(fd);
-        ::unlink(tmp.c_str());
-        return false;
-    }
-    if (::close(fd) != 0) {
-        ::unlink(tmp.c_str());
-        return false;
-    }
+    if (::fsync(fd) != 0) return failed(errno);
+    if (::close(std::exchange(fd, -1)) != 0) return failed(errno);
     std::error_code ec;
     fs::rename(tmp, p, ec);
-    if (ec) {
-        ::unlink(tmp.c_str());
-        return false;
-    }
+    if (ec) return failed(ec.value());
     return true;
 #endif
 }
@@ -1043,6 +1039,15 @@ static int startBasecamp(const std::vector<std::string>& args) {
     std::vector<std::string> builtInConfirmRequesters;
     std::vector<std::string> builtInPmReaders;
     bool hasBuiltInAppManager = false;
+    // The view libraries that the package does not have. The signed macOS app has none: their bytes are fixed by module, format
+    // and system, so they cannot have our certificate's signature, and Apple refuses an app with a library that has not. The
+    // launcher makes them, each under its digest, so that a path that a running logosd names never changes its content.
+    struct MadeView {
+        std::string module;
+        std::array<std::uint8_t, 32> digest;
+        fs::path file;
+    };
+    std::vector<MadeView> madeViews;
     {
         const fs::path builtinsDir = shareDir / "builtins";
         const fs::path qtViewDeclPath = contractsDir / "qt_view_config.configuration-declaration.cbor";
@@ -1065,6 +1070,7 @@ static int startBasecamp(const std::vector<std::string>& args) {
                 const auto backendMod = extractJsonStringField(*metaTxt, "backend");
                 const auto viewMod = extractJsonStringField(*metaTxt, "view");
                 const auto stubFile = extractJsonStringField(*metaTxt, "stub");
+                const auto stubDigest = extractJsonStringField(*metaTxt, "stub_digest");
                 if (!appId || !backendMod || !viewMod || !stubFile ||
                     appId->empty() || backendMod->empty() || viewMod->empty() || stubFile->empty()) {
                     logFailure(sessionDir, "incomplete built-in Q5 app metadata: " + metaPath.string());
@@ -1078,7 +1084,10 @@ static int startBasecamp(const std::vector<std::string>& args) {
                 const fs::path backLcnbdPath = viewDir / "backend.lcnbd";
 
                 auto backHash = blake3File(backLib);
-                auto stubHash = blake3File(stubPath);
+                const bool packed = fs::exists(stubPath);
+                auto stubHash = packed ? blake3File(stubPath) : std::make_optional<std::array<std::uint8_t, 32>>();
+                if (!packed && lcn_vs_digest(viewMod->c_str(), LCN_VS_FORMAT_1, lcn_vs_host_platform(), stubHash->data(), nullptr, 0) != 0)
+                    stubHash.reset();
                 auto backContract = parseLcnbdContract(backLcnbdPath);
                 if (!backHash || !stubHash || !backContract || !fs::is_directory(viewDir) ||
                     !fs::exists(viewDir / "view.cbor")) {
@@ -1096,6 +1105,10 @@ static int startBasecamp(const std::vector<std::string>& args) {
                     logFailure(sessionDir,
                                "built-in Q5 view stub " + *viewMod + " rejected by liblcn_stubcheck: " +
                                    std::string(scReason[0] ? scReason : "digest mismatch"));
+                    return 1;
+                }
+                if (stubDigest.value_or("") != toHexLower(*stubHash)) {
+                    logFailure(sessionDir, "built-in Q5 app " + *appId + " names another view library: " + metaPath.string());
                     return 1;
                 }
 
@@ -1122,7 +1135,11 @@ static int startBasecamp(const std::vector<std::string>& args) {
                 spec.extraModules.push_back(std::move(bm));
 
                 std::error_code stubEc;
-                const fs::path canonStub = fs::canonical(stubPath, stubEc);
+                fs::path canonStub = packed ? fs::canonical(stubPath, stubEc) : fs::weakly_canonical(sessPath, stubEc);
+                if (!packed) {   // the same text at every start, also before there is a session: another one would renew it
+                    canonStub = canonStub / "built-in-views" / toHexLower(*stubHash) / *stubFile;
+                    madeViews.push_back({*viewMod, *stubHash, canonStub});
+                }
                 std::error_code viewEc;
                 const fs::path canonViewDir = fs::canonical(viewDir, viewEc);
                 if (stubEc || viewEc) {
@@ -1351,6 +1368,27 @@ static int startBasecamp(const std::vector<std::string>& args) {
     spec.shellConfig.windowHeight = windowHeight;
     if (devTrust) spec.shellConfig.developmentTrust = true;
 
+    // Once the session is there; at each start, since a file can go or be damaged.
+    const auto viewsAreThere = [&] {
+        for (const MadeView& view : madeViews) {
+            if (blake3File(view.file) == view.digest) continue;
+            std::vector<std::uint8_t> bytes(LCN_VS_MAX_SIZE);
+            std::size_t size = 0;
+            char why[256] = {};
+            const bool made = lcn_vs_emit(view.module.c_str(), LCN_VS_FORMAT_1, lcn_vs_host_platform(), bytes.data(), bytes.size(),
+                                          &size, why, sizeof why) == 0;
+            bytes.resize(made ? size : 0);
+            const fs::path folder = view.file.parent_path();
+            if (!made || !ensureDir0700(folder.parent_path()) || !ensureDir0700(folder) || !writeFileAtomic(view.file, bytes, 0600) ||
+                blake3File(view.file) != view.digest) {
+                logFailure(sessionDir, made ? "The session's folder cannot be written: " + sessPath.string()
+                                            : "no view library for " + view.module + ": " + why, !configOnly);
+                return false;
+            }
+        }
+        return true;
+    };
+
     const auto daemonCfgCbor = logos::launcher::DaemonConfigBuilder::buildCbor(spec);
     if (configOnly) {
         if (!ensureDir0700(sessPath) || !ensureDir0700(runDir) || !ensureDir0700(stateDir)) {
@@ -1368,7 +1406,7 @@ static int startBasecamp(const std::vector<std::string>& args) {
                 return 1;
             }
         }
-        return 0;
+        return viewsAreThere() ? 0 : 1;
     }
 
     // From here on Ctrl+C, SIGTERM and a closed terminal end the start in order, and so does each failure:
@@ -1499,6 +1537,8 @@ static int startBasecamp(const std::vector<std::string>& args) {
             }
         }
     }
+
+    if (!viewsAreThere()) return 1;
 
     // Check if logosd is already running for this session (`logosctl status`, not `daemon status`).
     logos::launcher::ProcessCommand statusCmd;

@@ -8,12 +8,6 @@ import os
 import re
 import sys
 
-NOT_SIGNED = [
-    # A built-in app's view library: core loads it by its digest, which a signature would change. Open until the first signed release.
-    "Resources/share/logos-basecamp/builtins/app_manager_ui/libapp_manager_ui_view.view.dylib",
-    "Resources/share/logos-basecamp/builtins/package_manager_ui/libpackage_manager_ui_view.view.dylib",
-]
-
 
 def machine_code(contents):
     for folder, _, files in os.walk(contents):
@@ -38,12 +32,10 @@ def main(contents, script):
         return path in programs or framework or path.endswith(".dylib") and any(path.startswith(folder + "/") for folder in folders)
 
     found = sorted(machine_code(contents))
-    left = [path for path in found if not signed(path)]
-    wrong = [f"{path}: sign-and-notarize.sh does not sign it" for path in left if path not in NOT_SIGNED]
-    wrong += [f"{e}: the app has no such file" for e in NOT_SIGNED if e not in left]
+    wrong = [f"{path}: sign-and-notarize.sh does not sign it" for path in found if not signed(path)]
     if not found:
         wrong.append("the app holds no program")
-    print(*(f"macos-signed: {line}" for line in wrong or [f"{len(found) - len(left)} programs and libraries, {len(left)} left out by name"]), sep="\n")
+    print(*(f"macos-signed: {line}" for line in wrong or [f"{len(found)} programs and libraries"]), sep="\n")
     return int(bool(wrong))
 
 

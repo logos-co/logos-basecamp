@@ -205,5 +205,6 @@ Run the full verification suite for the current platform with `nix flake check`,
 | `b1-e2e-test`, `b2-e2e-test`, `b2-form-b-e2e-test` (Linux) | Live end-to-end tests launching `LogosBasecamp`, `logosd`, `basecamp_shell`, and all 8 Q5 apps in Form A and Form B |
 | `launcher-end-test`, `launcher-end-form-b-test` (Linux) | How a start ends, by Ctrl+C or by a failure: the `logosd` that it began goes with it, and only that one |
 | `launcher-waits-test` (Linux) | How long a start waits: as long as its `logosd` gets on, no longer once that hangs, with one window for all starts; a second start and a link meanwhile |
+| `launcher-views-test` (Linux) | A package without the built-in apps' view libraries, as the signed macOS app is: the launcher makes them in the session, each start has them right, and what is said when they cannot be written |
 | `direct-static-modules` (Linux) | Multi-module C++20 `direct_static` co-link verification |
 | `packages.x86_64-windows.*` | Windows UCRT cross-build (`ucrt-gate`, `symbol-gate`, `symbol-gate-negative`, `bin-bundle-dir`, `bin-installer`, `win-tests`) plus native Windows 11 E2E (`tests/windows/run-basecamp-win-e2e.ps1`; for apps `win-apps-test`) |

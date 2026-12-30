@@ -202,8 +202,8 @@ if [[ "$MODE" =~ ^(sign|both)$ ]]; then
 
   ###############################################################################
   # 5. Sign all dylibs (lib/logos-core/, libexec/lcn-qt-host/, modules/, plugins/,
-  #    Frameworks/, Resources/qt/). NEVER touch format-1 Q5 view stubs under
-  #    share/logos-basecamp/builtins/ (their BLAKE3-256 is deterministic!).
+  #    Frameworks/, Resources/qt/). The app holds no view library of a built-in app:
+  #    those cannot be signed, and the launcher makes them. nix/macos-signed.py looks.
   ###############################################################################
   echo "Signing dylibs."
   while IFS= read -r dylib; do

@@ -149,7 +149,7 @@ jobs:
         run: >-
           nix build --no-link -L --keep-going
           .#launcher-end-test .#launcher-waits-test .#launcher-renew-test .#launcher-own-rules-test .#launcher-own-rules-apps-test
-          .#launcher-web-install-test
+          .#launcher-web-install-test .#launcher-views-test
 
       - name: The offline catalogue, and the apps' store
         if: ${{ !cancelled() }}
