@@ -140,6 +140,7 @@ Basecamp ships two coexisting Linux builds:
   button that says yes counts until the sheet was on the screen for the system's double-click time, and at least half a second. That
   begins again when such a button comes or moves while the sheet is open, when one is pressed too early, and when what was in front of
   the sheet is gone. "Cancel" counts at once. A list to choose from takes no press either: the yes will mean the row that is marked.
+  A press that does not count leaves the keyboard's focus where it was.
   `configureTrustedDialog` does it for every sheet (`app/dialogs/TrustedDialogUtil.cpp`).
 - **Where they run:** in the shell's process (`lcn-qt-host` standalone in Linux Form A; the shared `ui` host in macOS,
   Windows, and Linux Form B, §5).

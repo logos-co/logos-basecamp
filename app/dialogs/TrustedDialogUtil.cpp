@@ -10,8 +10,10 @@
 #include <QKeyEvent>
 #include <QLabel>
 #include <QMouseEvent>
+#include <QPointer>
 #include <QPushButton>
 #include <QVBoxLayout>
+#include <QWindow>
 
 #include <algorithm>
 #include <mutex>
@@ -40,7 +42,7 @@ constexpr char kFirstMoment[] = "trustedFirstMoment";
 // It listens at the application, so a button that is made later waits too.
 class FirstMoment final : public QObject {
 public:
-    FirstMoment(QDialog* sheet, const QAbstractButton* cancel) : QObject(sheet), m_sheet(sheet), m_cancel(cancel) {
+    FirstMoment(QDialog* sheet, QAbstractButton* cancel) : QObject(sheet), m_sheet(sheet), m_cancel(cancel) {
         setObjectName(QLatin1String(kFirstMoment));
         qApp->installEventFilter(this);
     }
@@ -72,15 +74,20 @@ protected:
                 || (key->matches(QKeySequence::InsertParagraphSeparator) && !qobject_cast<QAbstractButton*>(watched)))
                 return false;   // the last is Return in a list, which hands it on to the default button, the Cancel
             [[fallthrough]];
+        case QEvent::Shortcut:   // Alt with the button's letter
+            return holds(watched) && refuses();
         case QEvent::MouseButtonPress:
         case QEvent::MouseButtonDblClick:
-        case QEvent::Shortcut:   // Alt with the button's letter
+            if (watched == m_sheet->windowHandle()) m_focus = m_sheet->focusWidget();   // the sheet's window gets the press first
             if (!holds(watched)) return false;
-            m_refused = !m_over;
-            if (m_refused) begin();   // somebody who clicks on and on gets through only after a pause
+            m_refused = refuses();
+            // Qt has moved the focus to the button by now. Left there, Space would be a Yes as soon as the moment is over.
+            if (QWidget* back = m_focus ? m_focus.data() : m_cancel; m_refused && back) back->setFocus();
             return m_refused;
-        case QEvent::MouseMove:   // the press was refused and is still down: a list would mark the rows it passes
-            return m_refused && static_cast<QMouseEvent*>(event)->buttons() != Qt::NoButton && holds(watched);
+        case QEvent::MouseMove:   // the rest of a press that was refused: a list would mark the rows it passes, or say it was clicked
+        case QEvent::MouseButtonRelease:
+            return m_refused && holds(watched)
+                && (event->type() == QEvent::MouseButtonRelease || static_cast<QMouseEvent*>(event)->buttons() != Qt::NoButton);
         default:
             return false;
         }
@@ -106,14 +113,21 @@ private:
             || qobject_cast<const QAbstractItemView*>(widget->parentWidget());   // its rows are drawn on a child, which gets the mouse
     }
 
+    bool refuses() {
+        if (m_over) return false;
+        begin();   // somebody who clicks on and on gets through only after a pause
+        return true;
+    }
+
     void begin() {
         if (!m_seen) return;
         m_over = m_lastRound = false;
-        m_time.start(yesWaitMs(), this);
+        m_time.start(yesWaitMs(), Qt::PreciseTimer, this);   // another kind may end a twentieth early
     }
 
     QDialog* m_sheet;
-    const QAbstractButton* m_cancel;
+    QAbstractButton* m_cancel;
+    QPointer<QWidget> m_focus;   // who had the focus before the last press
     QBasicTimer m_time;
     bool m_seen = false, m_lastRound = false, m_over = false, m_refused = false;
 };

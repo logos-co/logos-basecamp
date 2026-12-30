@@ -47,7 +47,8 @@ TrustDialogFn defaultTrustDialogHook();
 //   4. Has it refuse the mouse, the keys and Alt with a letter on all its buttons but `defaultCancelButton`, and on its
 //      lists, in its first moment, and again when one of them comes or moves or was pressed too early, and when the sheet
 //      is in front again. A press that names the button, a screen reader's or `click()`, is meant for it and counts.
-//      Return presses the default button in that way, so a Yes must not be the default.
+//      Return presses the default button in that way, so a Yes must not be the default. A press that is refused leaves the
+//      keyboard's focus where it was. A sheet reads its list at the Yes, and acts on no signal of it.
 //
 // Returns true iff the trusted-dialog helper was installed (non-null return from `trust_dialog`).
 // Fail-closed: callers in `libbasecamp_shell` MUST refuse to show a security dialog if this

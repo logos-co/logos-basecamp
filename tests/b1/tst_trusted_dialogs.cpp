@@ -519,6 +519,16 @@ void click(QWidget* on, bool twice = false) {
     for (const QEvent::Type type : events) QApplication::sendEvent(on, mouse(type, on).get());
 }
 
+// The same as a window system queues it: Qt finds the widget itself and gives it the focus, as it does for a person.
+void clickInTheWindow(const QWidget* on) {
+    const QWidget* window = on->window();
+    const QPointF at = on->mapTo(window, QPointF(on->rect().center()));
+    for (const QEvent::Type type : {QEvent::MouseButtonPress, QEvent::MouseButtonRelease})
+        QWindowSystemInterface::handleMouseEvent<QWindowSystemInterface::AsynchronousDelivery>(
+            window->windowHandle(), at, window->mapToGlobal(at), type == QEvent::MouseButtonPress ? Qt::LeftButton : Qt::NoButton,
+            Qt::LeftButton, type);
+}
+
 void key(QWidget* on, int code) {
     for (const QEvent::Type type : {QEvent::KeyPress, QEvent::KeyRelease}) {
         QKeyEvent event(type, code, Qt::NoModifier, code == Qt::Key_Space ? QStringLiteral(" ") : QString());
@@ -607,6 +617,12 @@ void testASheetsFirstMoment() {
                 sheet->open();
                 settle();
                 assert(sheet->isVisible() && !takesYes(sheet.get()));
+                // The focus stays where it was. On the Yes, Space would be a yes as soon as the moment is over.
+                const QWidget* const focus = sheet->focusWidget();
+                assert(focus && focus != yes);
+                clickInTheWindow(yes);
+                settle();
+                assert(sheet->isVisible() && sheet->focusWidget() == focus);
                 click(yes);
                 click(yes, /*twice=*/true);
                 key(yes, Qt::Key_Space);
@@ -758,8 +774,21 @@ void testASheetsFirstMoment() {
         }
         click(sheet.findChild<QPushButton*>(QStringLiteral("trustedIntentChoose")));   // too early; begins a moment of the usual length
         waitForTheMoment(sheet);
+        int clicked = 0;
+        QObject::connect(list, &QListWidget::itemClicked, [&clicked] { ++clicked; });
         onTheSecondRow({QEvent::MouseButtonPress, QEvent::MouseButtonRelease});
-        assert(list->currentRow() == 1);
+        assert(list->currentRow() == 1 && clicked == 1);
+        {
+            // In a later first moment the list says nothing of a click either, though it remembers the row of its last press.
+            const LongMoment moment;
+            QEvent inFrontAgain(QEvent::WindowActivate);
+            QApplication::sendEvent(&sheet, &inFrontAgain);
+            assert(!takesYes(&sheet));
+            onTheSecondRow({QEvent::MouseButtonPress, QEvent::MouseButtonRelease});
+            assert(clicked == 1);
+        }
+        click(sheet.findChild<QPushButton*>(QStringLiteral("trustedIntentChoose")));
+        waitForTheMoment(sheet);
         click(sheet.findChild<QPushButton*>(QStringLiteral("trustedIntentChoose")));
         assert(chosen == QStringLiteral("other_wallet_ui") && !sheet.isVisible());
     }
@@ -787,11 +816,7 @@ void testASheetsFirstMoment() {
         TrustedUninstallDialog sheet(uninstall, &parent, &table);
         sheet.open();
         early ? settle() : waitForTheMoment(sheet);
-        const QPointF at = sheet.confirmButton()->mapTo(&sheet, QPointF(sheet.confirmButton()->rect().center()));
-        for (const QEvent::Type type : {QEvent::MouseButtonPress, QEvent::MouseButtonRelease})
-            QWindowSystemInterface::handleMouseEvent<QWindowSystemInterface::AsynchronousDelivery>(
-                sheet.windowHandle(), at, sheet.mapToGlobal(at), type == QEvent::MouseButtonPress ? Qt::LeftButton : Qt::NoButton,
-                Qt::LeftButton, type);
+        clickInTheWindow(sheet.confirmButton());
         QThread::msleep(static_cast<unsigned long>(yesWaitMs() + 150));
         settle();
         if (early) waitForTheMoment(sheet);
