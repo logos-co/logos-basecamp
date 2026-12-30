@@ -1914,7 +1914,7 @@ def test():
         @step("a Quit before logosd's first answer: once it has failed the window takes the answer, and \"Try again\" ends Basecamp")
         def _():
             started_again()
-            window, process = main_window(), shell_process()
+            process = shell_process()
             words = "logosd has answered late", "did not end Basecamp at the Quit", "has taken logosd's first answer"
             before = [shell_log().count(w) for w in words]
 
@@ -1922,7 +1922,8 @@ def test():
                 return [shell_log().count(w) - n for w, n in zip(words, before)]
             with LateAndDeafToAQuit() as logosd:
                 kill(process)   # logosd starts the window again, and the new one hears nothing from it
-                until(60, "another window", lambda: (w := main_window()) and w != window, every=0.5)
+                until(5, "the window goes", lambda: not main_window(), every=0.02)   # by its number nobody can tell: the next one gets the same
+                until(60, "another window", main_window, every=0.5)
                 person.press(main_window()[0], ["ctrl+q"])
                 time.sleep(1)
                 logosd.hears.set()
