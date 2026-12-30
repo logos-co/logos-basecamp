@@ -11,7 +11,7 @@ add_compile_options(-UNDEBUG)
 
 enable_testing()
 
-find_package(Qt6 COMPONENTS Core Gui Widgets Quick Qml QuickControls2 Network REQUIRED)
+find_package(Qt6 COMPONENTS Core Gui GuiPrivate Widgets Quick Qml QuickControls2 Network REQUIRED)
 find_package(LcnQtGuard CONFIG REQUIRED)
 find_package(LcnRouteKeeper CONFIG REQUIRED)
 find_package(LogosSdk CONFIG REQUIRED)
@@ -310,6 +310,7 @@ target_link_libraries(tst_trusted_dialogs PRIVATE
     ${B1_EMBED_LIBS}
     Qt6::Core
     Qt6::Gui
+    Qt6::GuiPrivate   # QWindowSystemInterface: a press as a window system queues it
     Qt6::Widgets
 )
 add_test(NAME tst_trusted_dialogs COMMAND tst_trusted_dialogs)

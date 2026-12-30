@@ -30,6 +30,8 @@
 #include <QTemporaryDir>
 #include <QThread>
 #include <QWidget>
+#include <QWindow>
+#include <qpa/qwindowsysteminterface.h>
 
 #include <cassert>
 #include <functional>
@@ -591,9 +593,9 @@ void testASheetsFirstMoment() {
     };
     for (const auto& make : sheets) {
         const auto yesAndCancel = [](const QDialog& sheet) {
-            QPushButton *yes = nullptr, *cancel = nullptr;
+            QPushButton *yes = nullptr, *cancel = nullptr;   // every sheet makes its Cancel first
             for (QPushButton* b : sheet.findChildren<QPushButton*>())
-                if (!b->isHidden()) (b->isDefault() ? cancel : yes) = b;
+                if (!b->isHidden()) (cancel ? yes : cancel) = b;
             assert(yes && cancel && yes->isEnabled());
             return std::pair(yes, cancel);
         };
@@ -608,6 +610,7 @@ void testASheetsFirstMoment() {
                 click(yes);
                 click(yes, /*twice=*/true);
                 key(yes, Qt::Key_Space);
+                key(yes, Qt::Key_Return);
                 settle();
                 assert(sheet->isVisible() && !takesYes(sheet.get()));
                 assert(yes->isEnabled());   // it is refused, not switched off: Tab finds the button where it always is
@@ -618,14 +621,16 @@ void testASheetsFirstMoment() {
             click(yes);
             assert(!sheet->isVisible() && sheet->result() == QDialog::Accepted);
         }
-        for (const bool byKey : {false, true}) {
+        // Return is no yes: it presses the default button with click(), which counts at once, so that must be the Cancel.
+        for (const int how : {0, static_cast<int>(Qt::Key_Escape), static_cast<int>(Qt::Key_Return)}) {
             const std::unique_ptr<QDialog> sheet(make());
             const auto [yes, cancel] = yesAndCancel(*sheet);
             const LongMoment moment;
             sheet->open();
             settle();
             assert(!takesYes(sheet.get()));
-            byKey ? key(yes, Qt::Key_Escape) : click(cancel);
+            if (how == 0) click(cancel);
+            else key(how == Qt::Key_Escape ? yes : sheet->focusWidget() ? sheet->focusWidget() : sheet.get(), how);
             assert(!sheet->isVisible() && sheet->result() == QDialog::Rejected);
         }
     }
@@ -725,17 +730,72 @@ void testASheetsFirstMoment() {
         sheet.close();
     }
 
-    // A press that waited while the program stood still is as early as it was made.
+    // The chooser's list: its Yes takes the row that is marked, so a stray click must not mark another one, nor what was typed.
     {
+        TrustedIntentChooserDialog sheet(choose, &parent, &table);
+        auto* list = sheet.findChild<QListWidget*>(QStringLiteral("trustedIntentProviderList"));
+        QString chosen;
+        QObject::connect(&sheet, &TrustedIntentChooserDialog::providerChosen,
+                         [&chosen](const QString&, const QString& app) { chosen = app; });
+        const auto onTheSecondRow = [list](std::initializer_list<QEvent::Type> events) {
+            const QPointF at = list->visualItemRect(list->item(1)).center();
+            for (const QEvent::Type type : events) {
+                QMouseEvent event(type, at, list->viewport()->mapToGlobal(at), type == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton,
+                                  type == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton, Qt::NoModifier);
+                QApplication::sendEvent(list->viewport(), &event);
+            }
+        };
+        {
+            const LongMoment moment;
+            sheet.open();
+            settle();
+            onTheSecondRow({QEvent::MouseButtonPress, QEvent::MouseMove, QEvent::MouseButtonRelease});
+            onTheSecondRow({QEvent::MouseButtonPress, QEvent::MouseButtonRelease, QEvent::MouseButtonDblClick, QEvent::MouseButtonRelease});
+            key(list, Qt::Key_Down);
+            QKeyEvent letter(QEvent::KeyPress, Qt::Key_O, Qt::NoModifier, QStringLiteral("o"));   // a list goes to the row that begins so
+            QApplication::sendEvent(list, &letter);
+            assert(sheet.isVisible() && list->currentRow() == 0);
+        }
+        click(sheet.findChild<QPushButton*>(QStringLiteral("trustedIntentChoose")));   // too early; begins a moment of the usual length
+        waitForTheMoment(sheet);
+        onTheSecondRow({QEvent::MouseButtonPress, QEvent::MouseButtonRelease});
+        assert(list->currentRow() == 1);
+        click(sheet.findChild<QPushButton*>(QStringLiteral("trustedIntentChoose")));
+        assert(chosen == QStringLiteral("other_wallet_ui") && !sheet.isVisible());
+    }
+
+    // A button that is made while the sheet is open waits too.
+    {
+        const LongMoment moment;
         TrustedUninstallDialog sheet(uninstall, &parent, &table);
         sheet.open();
         settle();
-        QPushButton* yes = sheet.confirmButton();
+        QPushButton later(&sheet);
+        bool said = false;
+        QObject::connect(&later, &QPushButton::clicked, [&said] { said = true; });
+        later.show();
+        click(&later);
+        assert(!said);
+        later.click();   // that names the button
+        assert(said);
+        sheet.close();
+    }
+
+    // A press that waited while the program stood still is as early as it was made. The window system's queue has it, and the end of the
+    // moment can come first. A press of after the moment, in the same way, counts.
+    for (const bool early : {true, false}) {
+        TrustedUninstallDialog sheet(uninstall, &parent, &table);
+        sheet.open();
+        early ? settle() : waitForTheMoment(sheet);
+        const QPointF at = sheet.confirmButton()->mapTo(&sheet, QPointF(sheet.confirmButton()->rect().center()));
         for (const QEvent::Type type : {QEvent::MouseButtonPress, QEvent::MouseButtonRelease})
-            QCoreApplication::postEvent(yes, mouse(type, yes).release());
-        QThread::msleep(static_cast<unsigned long>(yesWaitMs() + 100));
-        waitForTheMoment(sheet);
-        assert(sheet.isVisible());
+            QWindowSystemInterface::handleMouseEvent<QWindowSystemInterface::AsynchronousDelivery>(
+                sheet.windowHandle(), at, sheet.mapToGlobal(at), type == QEvent::MouseButtonPress ? Qt::LeftButton : Qt::NoButton,
+                Qt::LeftButton, type);
+        QThread::msleep(static_cast<unsigned long>(yesWaitMs() + 150));
+        settle();
+        if (early) waitForTheMoment(sheet);
+        assert(sheet.isVisible() == early && (early || sheet.result() == QDialog::Accepted));
         sheet.close();
     }
     std::cout << "[PASS] testASheetsFirstMoment\n";

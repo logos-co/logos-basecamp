@@ -1,6 +1,7 @@
 #include "TrustedDialogUtil.h"
 
 #include <QAbstractButton>
+#include <QAbstractItemView>
 #include <QApplication>
 #include <QBasicTimer>
 #include <QDialog>
@@ -8,6 +9,7 @@
 #include <QFrame>
 #include <QKeyEvent>
 #include <QLabel>
+#include <QMouseEvent>
 #include <QPushButton>
 #include <QVBoxLayout>
 
@@ -33,13 +35,14 @@ constexpr char kFirstMoment[] = "trustedFirstMoment";
 
 // A click that was meant for something else must not land on a Yes: a sheet can come up under the mouse, a moment after a click in the
 // app that brought it about, and the second click of a double click is then on the way. So a sheet refuses every press on a button that
-// is not its Cancel until it was on the screen for yesWaitMs(). It refuses the press and leaves the button as it is: whether a button
-// is on is the sheet's own rule, which can change while it is open, and a press needs both.
+// is not its Cancel, and on a list, whose marked row a Yes can mean, until it was on the screen for yesWaitMs(). It refuses the press and
+// leaves the button as it is: whether a button is on is the sheet's own rule, which can change while it is open, and a press needs both.
+// It listens at the application, so a button that is made later waits too.
 class FirstMoment final : public QObject {
 public:
     FirstMoment(QDialog* sheet, const QAbstractButton* cancel) : QObject(sheet), m_sheet(sheet), m_cancel(cancel) {
         setObjectName(QLatin1String(kFirstMoment));
-        sheet->installEventFilter(this);
+        qApp->installEventFilter(this);
     }
 
     bool isOver() const { return m_over; }
@@ -50,8 +53,6 @@ protected:
             if (event->type() == QEvent::Show) {
                 m_over = m_seen = false;
                 m_time.stop();
-                for (auto* button : m_sheet->findChildren<QAbstractButton*>())
-                    if (button != m_cancel) button->installEventFilter(this);
             } else if (event->type() == QEvent::Paint && !m_seen) {
                 m_seen = true;   // only now: a sheet can wait behind another one before it is on the screen
                 begin();
@@ -63,35 +64,48 @@ protected:
         switch (event->type()) {
         case QEvent::Show:   // the button has come, or another one came and moved it: what is under the mouse is new again
         case QEvent::Move:
-            begin();
+            if (holds(watched)) begin();
             return false;
         case QEvent::KeyPress:
             if (const auto* key = static_cast<QKeyEvent*>(event);
-                key->key() == Qt::Key_Tab || key->key() == Qt::Key_Backtab || key->matches(QKeySequence::Cancel))
-                return false;
+                key->key() == Qt::Key_Tab || key->key() == Qt::Key_Backtab || key->matches(QKeySequence::Cancel)
+                || (key->matches(QKeySequence::InsertParagraphSeparator) && !qobject_cast<QAbstractButton*>(watched)))
+                return false;   // the last is Return in a list, which hands it on to the default button, the Cancel
             [[fallthrough]];
         case QEvent::MouseButtonPress:
         case QEvent::MouseButtonDblClick:
         case QEvent::Shortcut:   // Alt with the button's letter
-            if (m_over) return false;
-            begin();   // somebody who clicks on and on gets through only after a pause
-            return true;
+            if (!holds(watched)) return false;
+            m_refused = !m_over;
+            if (m_refused) begin();   // somebody who clicks on and on gets through only after a pause
+            return m_refused;
+        case QEvent::MouseMove:   // the press was refused and is still down: a list would mark the rows it passes
+            return m_refused && static_cast<QMouseEvent*>(event)->buttons() != Qt::NoButton && holds(watched);
         default:
             return false;
         }
     }
 
-    // The end of the time goes round the event loop once more, behind the presses that waited while the program was busy.
+    // The end of the time has one more round, for the presses that waited while the program was busy. It is longer than one pass of the
+    // event loop, because in a pass the timers can come before what the window system has queued.
     void timerEvent(QTimerEvent*) override {
+        constexpr int kLastRoundMs = 50;
         if (std::exchange(m_lastRound, true)) {
             m_time.stop();
             m_over = true;
         } else {
-            m_time.start(0, this);
+            m_time.start(kLastRoundMs, this);
         }
     }
 
 private:
+    bool holds(QObject* watched) const {
+        const auto* widget = qobject_cast<QWidget*>(watched);
+        if (!widget || widget == m_cancel || widget->window() != m_sheet) return false;
+        return qobject_cast<const QAbstractButton*>(widget) || qobject_cast<const QAbstractItemView*>(widget)
+            || qobject_cast<const QAbstractItemView*>(widget->parentWidget());   // its rows are drawn on a child, which gets the mouse
+    }
+
     void begin() {
         if (!m_seen) return;
         m_over = m_lastRound = false;
@@ -101,7 +115,7 @@ private:
     QDialog* m_sheet;
     const QAbstractButton* m_cancel;
     QBasicTimer m_time;
-    bool m_seen = false, m_lastRound = false, m_over = false;
+    bool m_seen = false, m_lastRound = false, m_over = false, m_refused = false;
 };
 
 }  // namespace
