@@ -673,6 +673,8 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
   - Whoever goes on in another window while Basecamp starts keeps that one in front. Windows refuses the launcher then, Basecamp's button in
     the taskbar flashes, and `launcher.log` says so.
   - A window that is hidden comes back first, by the launcher's link (G1483). The shell answers once it is there.
+  - While Basecamp asks something, its main window takes no keys: Qt disables it. The launcher then puts the question in front. With the main
+    window in front the person sees both, and the keys go to nobody until a click in the question.
 - **Verification:** the step "Basecamp comes in front of the window that it is started from" of `intents_e2e.py` on Windows, which needs somebody
   logged in.
 - **Status:** built.

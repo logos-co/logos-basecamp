@@ -7,8 +7,8 @@
 
 namespace logos::launcher {
 
-// Puts the window of this process in front, out of the taskbar too. False when Windows does not allow it: the person has gone on in
-// another window meanwhile. True as well for a process without a window.
+// Puts the window of this process in front, out of the taskbar too; while it asks something, the question. False when Windows does not
+// allow it: the person has gone on in another window meanwhile. True as well for a process without a window.
 bool putInFront(std::uint32_t process);
 
 }  // namespace logos::launcher

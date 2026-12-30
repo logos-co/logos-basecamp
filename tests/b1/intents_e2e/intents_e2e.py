@@ -1019,7 +1019,11 @@ def comes_in_front():
         started("it runs, and is in the taskbar alone")
         open_managers()
         ask(APPS, "request_uninstall", SHIPPED, "Uninstall")
-        started("it runs, and asks something", "Basecamp .* Uninstall Package.*")
+        # The window behind the question takes no keys: the question itself has to be the one in front.
+        question = "Basecamp .* Uninstall Package.*"
+        started("it runs, and asks something", question)
+        person.minimise(window)
+        started("it runs, asks something, and is in the taskbar alone", question)
         answer("Uninstall", "no")
         if not behind:
             close_the_window()
