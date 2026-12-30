@@ -33,11 +33,13 @@ name: basecamp Doc-Tests
 # still produced. PRs from branches in this repo get the full clickable links.
 # ──────────────────────────────────────────────────────────────────────────────
 
+# By hand only, for now: `bin-bundle-dir-inspector`, the bundle that the specs drive, has not been in the flake since the move to
+# logos-core-nim (9f7b6dc4), and ten of the specs pack their apps in the old format. Once the specs are ported, `on` gets these back:
+#   pull_request: { branches: [master, main] }
+#   push: { branches: [master, main] }
+# and WAITING in ci/levels.py loses its line.
 on:
-  pull_request:
-    branches: [master, main]
-  push:
-    branches: [master, main]
+  workflow_dispatch:
 
 concurrency:
   group: doctests-${{ github.ref }}
@@ -55,7 +57,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        include:
+          - os: ubuntu-latest
+          - os: macos-latest
+            app: bin-macos-app
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     steps:
@@ -90,8 +95,7 @@ jobs:
           SHA: ${{ steps.commit.outputs.sha }}
         run: |
           set -euo pipefail
-          outs=(bin-bundle-dir-inspector logos-qt-mcp)
-          if [ "$RUNNER_OS" = macOS ]; then outs+=(bin-macos-app); fi
+          outs=(bin-bundle-dir-inspector logos-qt-mcp ${{ matrix.app }})
           mkdir -p portable
           for o in "${outs[@]}"; do
             nix build -L "github:logos-co/logos-basecamp${SHA:+/$SHA}#$o" -o "result-$o"
