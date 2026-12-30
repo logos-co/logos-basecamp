@@ -136,6 +136,11 @@ Basecamp ships two coexisting Linux builds:
   bar's question on macOS and its own mnemonics elsewhere), and while it is open the host refuses view-window
   activation (and revokes Wayland keyboard focus in Form A). `lcn-qt-host` also installs the combined shortcut matcher.
   Secrets go into a control whose buffer is erased on close.
+- **Their first moment:** a sheet can come up under the mouse, right after a click in the app that brought it about. So no press on a
+  button that says yes counts until the sheet was on the screen for the system's double-click time, and at least half a second. That
+  begins again when such a button comes or moves while the sheet is open, when one is pressed too early, and when what was in front of
+  the sheet is gone. "Cancel" counts at once.
+  `configureTrustedDialog` does it for every sheet (`app/dialogs/TrustedDialogUtil.cpp`).
 - **Where they run:** in the shell's process (`lcn-qt-host` standalone in Linux Form A; the shared `ui` host in macOS,
   Windows, and Linux Form B, §5).
 

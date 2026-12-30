@@ -3,6 +3,7 @@
 // PackageCoordinator and the sheets are the window's own; intents_module is played.
 #include "MainUIBackend.h"
 #include "PackageCoordinator.h"
+#include "dialogs/TrustedDialogUtil.h"
 #include "dialogs/TrustedDialogsController.h"
 #include "dialogs/TrustedInstallDialog.h"
 #include "dialogs/TrustedIntentChooserDialog.h"
@@ -18,6 +19,7 @@
 #include <QLabel>
 #include <QPointer>
 #include <QPushButton>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
@@ -208,6 +210,38 @@ private slots:
         // Nobody pressed anything: nothing is answered, and there is nothing to tell.
         QVERIFY(m_module->answers.isEmpty());
         QVERIFY(shown<TrustedNoticeDialog>().isEmpty());
+    }
+
+    // The second one's sheet is there as soon as the first one's is gone, under the mouse of somebody who was about to press.
+    void aClickThatWasMeantForTheSheetBeforeIsNoYes_data() { eachKind(); }
+    void aClickThatWasMeantForTheSheetBeforeIsNoYes()
+    {
+        QFETCH(QString, kind);
+        m_module->ask(QStringLiteral("h1"), kind, QStringLiteral("chat_ui"));
+        m_module->ask(QStringLiteral("h2"), kind, QStringLiteral("notes_ui"));
+        look();
+        QTRY_COMPARE(sheets().size(), 1);
+        QTRY_VERIFY(logos::dialogs::takesYes(sheets().first()));
+
+        const int before = QApplication::doubleClickInterval();
+        QApplication::setDoubleClickInterval(60'000);   // too early, however slow this machine is
+        const auto back = qScopeGuard([before] { QApplication::setDoubleClickInterval(before); });
+        m_module->end(QStringLiteral("h1"));
+        look();
+        QTRY_COMPARE(sheets().size(), 1);
+        QTRY_COMPARE(packageOf(sheets().first()), QStringLiteral("notes_ui"));
+        QTest::mouseClick(yes(sheets().first()), Qt::LeftButton);
+        QCOMPARE(sheets().size(), 1);
+        QTest::mouseDClick(yes(sheets().first()), Qt::LeftButton);
+        QCOMPARE(sheets().size(), 1);
+        QVERIFY(m_module->answers.isEmpty());
+
+        QApplication::setDoubleClickInterval(before);
+        QTest::mouseClick(yes(sheets().first()), Qt::LeftButton);   // too early too; from here it is the usual time
+        QTRY_VERIFY_WITH_TIMEOUT(logos::dialogs::takesYes(sheets().first()), 30'000);
+        QTest::mouseClick(yes(sheets().first()), Qt::LeftButton);
+        QTRY_COMPARE(m_module->answers.size(), 1);
+        QCOMPARE(m_module->answers.first().first(), QStringLiteral("h2"));
     }
 
     void theSheetGoesWhenTheModuleStartsAgain_data() { eachKind(); }

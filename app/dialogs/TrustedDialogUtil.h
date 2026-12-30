@@ -11,6 +11,7 @@
 //   - Authenticated vs untrusted separation (`SPEC BCP l.386`): untrusted app/publisher
 //     text is ALWAYS rendered with `Qt::PlainText` + `Qt::NoTextInteraction` inside a clearly
 //     labelled container visually separate from authenticated identifiers.
+//   - A sheet's first moment: no press on a button that says yes counts until the sheet was on the screen for `yesWaitMs()`.
 
 #include <lcn/trusted_qt_host.h>
 
@@ -43,6 +44,9 @@ TrustDialogFn defaultTrustDialogHook();
 //   2. Sets `defaultCancelButton` (if provided) as the default & autoDefault button.
 //   3. Registers `dlg` with the process's single-image `LcnQt::guard_widgets` helper via
 //      `hostTable->trust_dialog` (preferred) or `defaultTrustDialogHook()`.
+//   4. Has it refuse the mouse, the keys and Alt with a letter on all its buttons but `defaultCancelButton` in its first
+//      moment, and again when one of them comes or moves or was pressed too early, and when the sheet is in front again. A press that names the button, a screen
+//      reader's or `click()`, is meant for it and counts.
 //
 // Returns true iff the trusted-dialog helper was installed (non-null return from `trust_dialog`).
 // Fail-closed: callers in `libbasecamp_shell` MUST refuse to show a security dialog if this
@@ -50,6 +54,14 @@ TrustDialogFn defaultTrustDialogHook();
 bool configureTrustedDialog(QDialog* dlg,
                             const lcn_trusted_qt_host_v1_t* hostTable = nullptr,
                             QPushButton* defaultCancelButton = nullptr);
+
+// How long that moment is: the time in which the system still takes a second click for a part of the first one, and at least
+// half a second. Chromium holds its own questions back for the first (`ui/views/input_event_activation_protector.cc`), Firefox
+// for a second (`security.dialog_enable_delay`).
+int yesWaitMs();
+
+// Whether the moment is over, so that a press on a button that says yes counts.
+bool takesYes(const QDialog* sheet);
 
 // Creates a read-only plain-text QLabel (`Qt::PlainText`, `Qt::NoTextInteraction`, word-wrapped).
 QLabel* makePlainLabel(const QString& text, QWidget* parent, const char* objectName = nullptr);

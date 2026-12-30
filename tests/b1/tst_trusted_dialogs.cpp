@@ -11,24 +11,30 @@
 #include "dialogs/TrustedNoticeDialog.h"
 #include "notice/NoticeWindow.h"
 #include "dialogs/TrustedUninstallDialog.h"
+#include "dialogs/WindowRestartDialog.h"
 #if defined(__linux__)
 #include "views/FormAViewManager.h"
 #endif
 
 #include <QApplication>
+#include <QDeadlineTimer>
 #include <QDir>
 #include <QFile>
 #include <QFrame>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QListWidget>
+#include <QMouseEvent>
 #include <QPointer>
 #include <QPushButton>
 #include <QTemporaryDir>
+#include <QThread>
 #include <QWidget>
 
 #include <cassert>
+#include <functional>
 #include <iostream>
+#include <memory>
 #include <vector>
 
 namespace {
@@ -497,6 +503,229 @@ void testCatalogueSheet() {
     std::cout << "[PASS] testCatalogueSheet\n";
 }
 
+// ── A sheet's first moment: a press on a button that says yes does not count yet, and Cancel does ──
+
+std::unique_ptr<QMouseEvent> mouse(QEvent::Type type, const QWidget* on) {
+    const QPointF at = on->rect().center();
+    return std::make_unique<QMouseEvent>(type, at, on->mapToGlobal(at), Qt::LeftButton,
+                                         type == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton, Qt::NoModifier);
+}
+
+void click(QWidget* on, bool twice = false) {
+    std::vector<QEvent::Type> events{QEvent::MouseButtonPress, QEvent::MouseButtonRelease};
+    if (twice) events.insert(events.end(), {QEvent::MouseButtonDblClick, QEvent::MouseButtonRelease});
+    for (const QEvent::Type type : events) QApplication::sendEvent(on, mouse(type, on).get());
+}
+
+void key(QWidget* on, int code) {
+    for (const QEvent::Type type : {QEvent::KeyPress, QEvent::KeyRelease}) {
+        QKeyEvent event(type, code, Qt::NoModifier, code == Qt::Key_Space ? QStringLiteral(" ") : QString());
+        QApplication::sendEvent(on, &event);
+    }
+}
+
+void settle() {
+    for (int i = 0; i < 10; ++i) QApplication::processEvents();
+}
+
+// While it lives, the moment that begins is a minute long: however slow the machine is, a press is too early.
+struct LongMoment {
+    const int before = QApplication::doubleClickInterval();
+    LongMoment() { QApplication::setDoubleClickInterval(60'000); }
+    ~LongMoment() { QApplication::setDoubleClickInterval(before); }
+};
+
+void waitForTheMoment(const QDialog& sheet) {
+    const QDeadlineTimer limit(30'000);
+    while (!logos::dialogs::takesYes(&sheet)) {
+        assert(!limit.hasExpired());
+        QApplication::processEvents(QEventLoop::AllEvents, 50);
+    }
+}
+
+void testASheetsFirstMoment() {
+    using namespace logos::dialogs;
+    FakeHostCtx ctx;
+    lcn_trusted_qt_host_v1_t table{};
+    table.version = LCN_TRUSTED_QT_HOST_VERSION;
+    table.size = sizeof(lcn_trusted_qt_host_v1_t);
+    table.host_ctx = &ctx;
+    table.trust_dialog = &hostTrustDialog;
+    table.register_trusted_dialog_observer = &hostRegisterObserver;
+    QWidget parent;
+    parent.resize(800, 600);
+    parent.show();
+
+    // How long: the system's double click, and never less than half a second.
+    const int system = QApplication::doubleClickInterval();
+    QApplication::setDoubleClickInterval(900);
+    assert(yesWaitMs() == 900);
+    QApplication::setDoubleClickInterval(200);
+    assert(yesWaitMs() == 500);
+    QApplication::setDoubleClickInterval(system);
+
+    InstallDialogSpec install;
+    install.packageName = QStringLiteral("chat_ui");
+    IntentChooserSpec choose;
+    choose.dispatchId = QStringLiteral("c1");
+    choose.intentName = QStringLiteral("wallet.send");
+    choose.choices = {{QStringLiteral("wallet_ui"), {}, false}, {QStringLiteral("other_wallet_ui"), {}, false}};
+    IntentChooserSpec offer = choose;
+    offer.installOfferMode = true;
+    UninstallDialogSpec uninstall;
+    uninstall.targets = {QStringLiteral("chat_ui")};
+    CatalogueDialogSpec catalogue;
+    catalogue.apps = {{QStringLiteral("chat_ui"), QStringLiteral("1.0.0"), {}}};
+    ApprovalDialogSpec approval;
+    approval.consumerInstance = QStringLiteral("chat_ui");
+
+    // Every sheet whose Yes is on when it comes up. The question for a secret has its OK off until something was typed.
+    const std::vector<std::function<QDialog*()>> sheets = {
+        [&]() { return new TrustedInstallDialog(install, &parent, &table); },
+        [&]() { return new TrustedIntentChooserDialog(choose, &parent, &table); },
+        [&]() { return new TrustedIntentChooserDialog(offer, &parent, &table); },
+        [&]() { return new TrustedUninstallDialog(uninstall, &parent, &table); },
+        [&]() { return new TrustedCatalogueDialog(catalogue, &parent, &table); },
+        [&]() { return new TrustedApprovalDialog(approval, &parent, &table); },
+        [&]() { return new WindowRestartDialog(QStringLiteral("chat_ui"), &parent, &table); },
+    };
+    for (const auto& make : sheets) {
+        const auto yesAndCancel = [](const QDialog& sheet) {
+            QPushButton *yes = nullptr, *cancel = nullptr;
+            for (QPushButton* b : sheet.findChildren<QPushButton*>())
+                if (!b->isHidden()) (b->isDefault() ? cancel : yes) = b;
+            assert(yes && cancel && yes->isEnabled());
+            return std::pair(yes, cancel);
+        };
+        {
+            const std::unique_ptr<QDialog> sheet(make());
+            const auto [yes, cancel] = yesAndCancel(*sheet);
+            {
+                const LongMoment moment;
+                sheet->open();
+                settle();
+                assert(sheet->isVisible() && !takesYes(sheet.get()));
+                click(yes);
+                click(yes, /*twice=*/true);
+                key(yes, Qt::Key_Space);
+                settle();
+                assert(sheet->isVisible() && !takesYes(sheet.get()));
+                assert(yes->isEnabled());   // it is refused, not switched off: Tab finds the button where it always is
+            }
+            click(yes);   // too early as well, and the moment begins again with it: a minute would be over the limit
+            waitForTheMoment(*sheet);
+            assert(sheet->isVisible());
+            click(yes);
+            assert(!sheet->isVisible() && sheet->result() == QDialog::Accepted);
+        }
+        for (const bool byKey : {false, true}) {
+            const std::unique_ptr<QDialog> sheet(make());
+            const auto [yes, cancel] = yesAndCancel(*sheet);
+            const LongMoment moment;
+            sheet->open();
+            settle();
+            assert(!takesYes(sheet.get()));
+            byKey ? key(yes, Qt::Key_Escape) : click(cancel);
+            assert(!sheet->isVisible() && sheet->result() == QDialog::Rejected);
+        }
+    }
+
+    // The sheet to install has its own rule for its buttons, by the verdict on the publisher, which comes while it is open.
+    {
+        TrustedInstallDialog sheet(install, &parent, &table);
+        auto* trustAndInstall = sheet.findChild<QPushButton*>(QStringLiteral("trustedInstallTrustAndConfirm"));
+        assert(trustAndInstall);
+        QList<bool> yes;
+        QObject::connect(&sheet, &TrustedInstallDialog::confirmed, [&yes](const QString&, bool trust) { yes << trust; });
+        const auto say = [&sheet](std::initializer_list<const char*> what) {
+            QVariantMap trust{{QStringLiteral("summary"), QStringLiteral("A line about the publisher.")}};
+            for (const char* w : what) trust.insert(QLatin1String(w), true);
+            sheet.updateTrustSummary(trust);
+        };
+        say({"pending"});
+        sheet.open();
+        waitForTheMoment(sheet);
+        assert(!sheet.confirmButton()->isEnabled());   // the end of the moment switches nothing on
+        click(sheet.confirmButton());
+        say({"blocked"});
+        waitForTheMoment(sheet);
+        assert(!sheet.confirmButton()->isEnabled());
+        click(sheet.confirmButton());
+        {
+            // "Trust & Install" comes, in the place where "Install" was.
+            const LongMoment moment;
+            say({"needsPrompt", "canTrust"});
+            settle();
+            assert(trustAndInstall->isVisible() && !takesYes(&sheet));
+            click(trustAndInstall);
+            click(sheet.confirmButton());
+        }
+        assert(yes.isEmpty() && sheet.isVisible());
+        click(sheet.confirmButton());
+        waitForTheMoment(sheet);
+        click(trustAndInstall);
+        assert(yes == QList<bool>{true} && !sheet.isVisible());
+    }
+
+    // It begins with the first picture on the screen: a sheet can wait behind another one.
+    {
+        TrustedUninstallDialog sheet(uninstall, &parent, &table);
+        sheet.setUpdatesEnabled(false);
+        sheet.open();
+        for (int i = 0; i < 8; ++i) {
+            QThread::msleep(static_cast<unsigned long>(yesWaitMs() / 6));
+            settle();
+        }
+        assert(sheet.isVisible() && !takesYes(&sheet));
+        sheet.setUpdatesEnabled(true);
+        waitForTheMoment(sheet);
+        sheet.close();
+    }
+
+    // Again when what was in front of it is gone, a later sheet or another window: the second click on that one lands on this one.
+    for (const bool sheetInFront : {true, false}) {
+        TrustedUninstallDialog sheet(uninstall, &parent, &table);
+        sheet.open();
+        waitForTheMoment(sheet);
+        const LongMoment moment;
+        if (sheetInFront) {
+            TrustedNoticeDialog notice(QStringLiteral("Title"), QStringLiteral("Heading"), QStringLiteral("text"), {}, &parent, &table);
+            notice.open();
+            settle();
+            assert(takesYes(&sheet));   // it is behind that one, which takes every click
+            notice.close();
+        } else {
+            QWidget other;
+            other.show();
+            other.activateWindow();
+            settle();
+            assert(!sheet.isActiveWindow() && takesYes(&sheet));
+            other.close();
+            sheet.activateWindow();
+        }
+        settle();
+        assert(!takesYes(&sheet));
+        click(sheet.confirmButton());
+        assert(sheet.isVisible());
+        sheet.close();
+    }
+
+    // A press that waited while the program stood still is as early as it was made.
+    {
+        TrustedUninstallDialog sheet(uninstall, &parent, &table);
+        sheet.open();
+        settle();
+        QPushButton* yes = sheet.confirmButton();
+        for (const QEvent::Type type : {QEvent::MouseButtonPress, QEvent::MouseButtonRelease})
+            QCoreApplication::postEvent(yes, mouse(type, yes).release());
+        QThread::msleep(static_cast<unsigned long>(yesWaitMs() + 100));
+        waitForTheMoment(sheet);
+        assert(sheet.isVisible());
+        sheet.close();
+    }
+    std::cout << "[PASS] testASheetsFirstMoment\n";
+}
+
 }  // namespace
 
 // The launcher's window: what comes from files and other programs is shown as it is, and not without end.
@@ -538,6 +767,7 @@ int main(int argc, char** argv) {
     testAllTrustedDialogsAndFocusRevocation();
     testWindowsO11UnsandboxedNotice();
     testCatalogueSheet();
+    testASheetsFirstMoment();
     if (!qEnvironmentVariableIsEmpty("BASECAMP_SOURCE_DIR")) {
         testOverlayDialogsQmlHasZeroDecisionDialogs();
     }

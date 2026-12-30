@@ -375,8 +375,16 @@ def answer(word, what):
             "yes": ["Tab", "space"] if word in ("Install", RESTART) else ["shift+Tab", "space"]}
     if what == "closed":
         person.close(window)
-    else:
+    elif what == "no":
         person.press(window, keys[what])
+    else:
+        time.sleep(1)   # a sheet takes no yes in its first half second
+        for now in keys[what], keys[what][-1:], keys[what][-1:]:   # on a slow machine that was still too early, and nothing has happened
+            person.press(window, now)
+            for _ in range(20):
+                if window not in sheets(word):
+                    return
+                time.sleep(0.1)
     until(10, f"the sheet to {word.lower()} goes after \"{what}\"", lambda: window not in sheets(word))
 
 
