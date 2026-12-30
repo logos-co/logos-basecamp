@@ -3,15 +3,19 @@
 
 usage: levels.py plan <level>                 the jobs of a level, as lines for $GITHUB_OUTPUT
        levels.py complete <level> <results>   fails unless every job of the level is green (results: toJSON(needs))
-       levels.py check <names.json>           fails when a workflow names something that the flake has not, or a check runs in no
-                                              level or in two (nix/ci-workflows.nix, the flake's check `ci-workflows`)
+       levels.py night <owner/repository>     warns when the last night on master was red, or none has ended for two days; never fails
+       levels.py check <names.json>           fails when a workflow names something that the flake has not, when a check runs in no
+                                              level or in two, or when a job that a release rests on has another form than here
+                                              (nix/ci-workflows.nix, the flake's check `ci-workflows`)
 
 Levels: `push` (a push to master, a pull request), `nightly` (what push leaves out, every night), `full` (both: a release).
 """
+import datetime
 import itertools
 import json
 import pathlib
 import re
+import subprocess
 import sys
 
 X86, ARM, MAC = "x86_64-linux", "aarch64-linux", "aarch64-darwin"
@@ -65,6 +69,33 @@ def incomplete(level, results):
     return wrong
 
 
+def night_faults(get, repository, now):
+    """What is wrong with the nights, in words. `get` asks GitHub's API."""
+    runs = get(f"repos/{repository}/actions/workflows/nightly.yml/runs?branch=master&status=completed&per_page=10")["workflow_runs"]
+    for run in runs:   # the newest first; one that somebody stopped has not ended, and one of the level `push` was no night
+        for job in get(f"repos/{repository}/actions/runs/{run['id']}/jobs?per_page=50")["jobs"]:
+            if job["name"] in ("checks / complete (nightly)", "checks / complete (full)") and job["conclusion"] in ("success", "failure"):
+                of = f"of {run['created_at'][:10]}, on {run['head_sha'][:8]}: {run['html_url']}"
+                age = now - datetime.datetime.fromisoformat(run["created_at"].replace("Z", "+00:00"))
+                return ([f"the last night was red, {of}"] if job["conclusion"] == "failure" else []) + \
+                       ([f"no night has ended for {age.days} days; the last one is {of}"] if age.days >= 2 else [])
+    return ["no night has ended yet"]
+
+
+def ask_github(path):
+    done = subprocess.run(["gh", "api", path], capture_output=True, text=True, timeout=20)   # eleven of these fit into the job's time
+    if done.returncode:
+        raise OSError(" ".join(done.stderr.split())[:200])
+    return json.loads(done.stdout)
+
+
+def night(get, repository, now):
+    try:
+        return night_faults(get, repository, now)
+    except (OSError, ValueError, KeyError, subprocess.TimeoutExpired) as e:   # whatever GitHub says, the push goes on
+        return [f"the last night is not known: {e}"]
+
+
 # ── the workflows against the flake ─────────────────────────────────────────
 
 # `.#name` and `github:logos-co/logos-basecamp[/rev]#name`: this flake. Another flake's names are not ours to judge.
@@ -115,36 +146,105 @@ def names_in(step, row):
 def in_flake(name, system, flake):
     """As `nix build .#name` on that system looks it up."""
     parts = name.split(".")
-    if len(parts) == 3 and parts[0] in ("packages", "checks"):
-        return parts[2] in flake[parts[0]].get(parts[1], [])
+    if len(parts) == 3 and parts[0] in ("packages", "checks"):   # packages for Windows are built on Linux; a check runs where it is for
+        return parts[2] in flake[parts[0]].get(parts[1], []) and (parts[0] == "packages" or parts[1] == system)
     return len(parts) == 1 and system is not None and name in flake["packages"].get(system, [])
+
+
+# ── the form of what a release rests on ─────────────────────────────────────
+# A fault can be written in more ways than anybody lists, and GitHub counts most of them as green. So what is allowed is written down
+# here, and everything else is wrong. Whoever needs another form changes it in both places, and says why.
+
+TOKENS = {name: {"required": True} for name in ("ATTIC_TOKEN_CI", "ATTIC_TOKEN_PUBLIC")}
+RELEASE = "startsWith(github.ref, 'refs/heads/release/')"
+
+
+def called(level):
+    """The job of build.yml and of nightly.yml that calls checks.yml."""
+    return {"permissions": {"contents": "read", "actions": "read"}, "uses": "./.github/workflows/checks.yml",
+            "with": {"level": "${{ %s }}" % level}, "secrets": {name: "${{ secrets.%s }}" % name for name in TOKENS}}
+
+
+def other_words(run):
+    """What a step's script has besides one `nix build`, names of this flake and flags that change nothing about them."""
+    script = commands(run).replace("${{ matrix.arch }}", "arch").strip()
+    left = re.sub(r"^nix build(?=\s)|(?<=\s)(--no-link|-L|--keep-going|(--out-link|-o)\s+[\w-]+|\.#[\w.-]+)(?=\s|$)", "", script)
+    return " ".join(left.split())
+
+
+def misshapen(files):
+    wrong = []
+
+    def must(where, got, want, but=()):
+        got = {key: value for key, value in got.items() if key not in but} if but else got
+        if got != want:
+            wrong.append(f"{where}: has to be {want}, and is {got}")
+
+    build, nightly, checks = files["build.yml"]["jobs"], files["nightly.yml"]["jobs"], files["checks.yml"]["jobs"]
+    for name in ("build.yml", "nightly.yml", "checks.yml"):
+        must(name, files[name], {"permissions": {"contents": "read"}}, but=("name", True, "concurrency", "jobs"))   # True: YAML's `on`
+    must("checks.yml, its secrets", files["checks.yml"][True]["workflow_call"].get("secrets"), TOKENS)
+    must("build.yml, job checks", build.get("checks"), called(f"{RELEASE} && 'full' || 'push'"))
+    must("nightly.yml, its jobs", nightly, {"checks": called("inputs.level || 'nightly'")})
+    must("build.yml, its other jobs", list(build), ["checks", "release"])
+    must("build.yml, job release", build.get("release", {}), {"needs": "checks", "if": f"github.event_name == 'push' && {RELEASE}"},
+         but=("runs-on", "permissions", "steps"))
+    must("build.yml, the commit of the release's tag", [step["with"].get("target_commitish") for step in build.get("release", {}).get("steps", [])
+                                                        if "tag_name" in step.get("with", {})], ["${{ github.sha }}"])
+
+    machine = ("runs-on", "timeout-minutes", "environment", "steps")
+    must("checks.yml, job plan", checks.get("plan", {}), {"permissions": {"contents": "read", "actions": "read"},
+                                                         "outputs": {job: "${{ steps.plan.outputs.%s }}" % job for job in JOBS}}, but=machine)
+    must("checks.yml, job plan, step `plan`", [step for step in checks.get("plan", {}).get("steps", []) if step.get("id")],
+         [{"name": "The jobs of this level", "id": "plan", "shell": "bash", "env": {"LEVEL": "${{ inputs.level }}"},
+           "run": 'python3 ci/levels.py plan "$LEVEL" | tee -a "$GITHUB_OUTPUT"'}])
+    must("checks.yml, job complete", checks.get("complete", {}),   # `night` goes by the name
+         {"name": "complete (${{ inputs.level }})", "needs": ["plan", *JOBS], "if": "${{ always() }}"}, but=machine)
+    must("checks.yml, job complete, its step", [step for step in checks.get("complete", {}).get("steps", []) if "uses" not in step],
+         [{"name": "Every job of this level is green", "env": {"LEVEL": "${{ inputs.level }}", "RESULTS": "${{ toJSON(needs) }}"},
+           "run": 'python3 ci/levels.py complete "$LEVEL" "$RESULTS"'}])
+    for name in JOBS:
+        job, where = checks.get(name, {}), f"checks.yml, job {name}"
+        must(where, job, {"needs": ["plan", "appimage"] if name == "linux-floor" else "plan", "if": f"needs.plan.outputs.{name} != '[]'",
+                          "strategy": {"fail-fast": False, "matrix": {"include": "${{ fromJSON(needs.plan.outputs.%s) }}" % name}}}, but=machine)
+        for step in job.get("steps", []):
+            if OURS.search(commands(step.get("run") or "")):
+                at = f"{where}, step \"{step.get('name', '?')}\""
+                must(at, step, {}, but=("name", "if", "run"))
+                must(f"{at}, besides one `nix build` with names of this flake", other_words(step["run"]), "")
+    for name, text in files.items():
+        for job in text["jobs"].values():
+            for used in [job.get("uses")] + [step.get("uses") for step in job.get("steps") or []]:
+                if used and not re.fullmatch(r"\./.*|[^@]+@[0-9a-f]{40}", used):
+                    wrong.append(f"{name}: `{used}` can be another action tomorrow; take it by its commit")
+    return wrong
 
 
 def check(root, flake, waiting=WAITING):
     import yaml
-    wrong, built, waited, jobs = [], {}, set(), set()
-    for path in sorted((root / ".github/workflows").glob("*.y*ml")):
-        text = yaml.safe_load(path.read_text())
+    files = {path.name: yaml.safe_load(path.read_text()) for path in sorted((root / ".github/workflows").glob("*.y*ml"))}
+    wrong, built, waited, jobs = misshapen(files), {}, set(), set()
+    for file, text in files.items():
         starts = text.get("on", text.get(True))   # YAML reads a bare `on` as true
         by_hand = set(starts if isinstance(starts, (dict, list)) else [starts]) == {"workflow_dispatch"}
         for job_id, job in text["jobs"].items():
-            if path.name == "checks.yml":
+            if file == "checks.yml":
                 jobs.add(job_id)
-            for system, row in runs_on(path.name, job_id, job):
+            for system, row in runs_on(file, job_id, job):
                 for step in job.get("steps") or []:
                     # A step that runs only sometimes, or may fail, is no place for a check.
                     always = step.get("if") in (None, "${{ !cancelled() }}") and not step.get("continue-on-error")
                     for name, readable in names_in(step, row):
-                        where = f"{path.name}, job {job_id}, step \"{step.get('name', '?')}\""
+                        where = f"{file}, job {job_id}, step \"{step.get('name', '?')}\""
                         if not readable:
                             wrong.append(f"{where}: `{name}` cannot be read before it runs; write the names out")
                         elif in_flake(name, system, flake):
-                            if path.name == "checks.yml" and always:
+                            if file == "checks.yml" and always:
                                 built.setdefault((system, name.split(".")[-1] if name.startswith("checks.") else name), set()).add(job_id)
-                            if (path.name, name) in waiting:
+                            if (file, name) in waiting:
                                 wrong.append(f"{where}: `{name}` is there again; take it out of WAITING in ci/levels.py")
-                        elif (path.name, name) in waiting and by_hand:
-                            waited.add((path.name, name))
+                        elif (file, name) in waiting and by_hand:
+                            waited.add((file, name))
                         else:
                             wrong.append(f"{where}: the flake has no `{name}` on {system or 'a system that nobody can read here'}")
     for path in sorted((root / "ci").glob("*Jenkinsfile")):
@@ -177,6 +277,10 @@ def main(args):
         wrong = incomplete(args[1], json.loads(args[2]))
         print("\n".join(wrong) or f"every job of level {args[1]} is green")
         return bool(wrong)
+    if len(args) == 2 and args[0] == "night":
+        for fault in night(ask_github, args[1], datetime.datetime.now(datetime.timezone.utc)):
+            print(f"::warning::{fault}")
+        return 0
     if len(args) == 2 and args[0] == "check":
         wrong, built = check(pathlib.Path("."), json.loads(pathlib.Path(args[1]).read_text()))
         print("\n".join(wrong) or f"{len(built)} names in checks.yml, each in the flake; every check in one level")

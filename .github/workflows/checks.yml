@@ -16,11 +16,22 @@ on:
         description: push, nightly or full
         required: true
         type: string
+    secrets:   # empty in a pull request from a fork; the public one is there for master alone
+      ATTIC_TOKEN_CI:
+        required: true
+      ATTIC_TOKEN_PUBLIC:
+        required: true
+
+permissions:
+  contents: read
 
 jobs:
   plan:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
     outputs:
       linux: ${{ steps.plan.outputs.linux }}
       linux-long: ${{ steps.plan.outputs.linux-long }}
@@ -32,9 +43,16 @@ jobs:
       windows: ${{ steps.plan.outputs.windows }}
       windows-long: ${{ steps.plan.outputs.windows-long }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
+      # It only shows: what a red night means for a push is for people to say.
+      - name: The last night
+        if: inputs.level == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 ci/levels.py night "$GITHUB_REPOSITORY"
       - name: The jobs of this level
         id: plan
+        shell: bash   # with pipefail, which GitHub's own shell has not
         env:
           LEVEL: ${{ inputs.level }}
         run: python3 ci/levels.py plan "$LEVEL" | tee -a "$GITHUB_OUTPUT"
@@ -50,9 +68,9 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 180
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
 
-      - uses: logos-co/setup-nix-cache-action@v1
+      - uses: logos-co/setup-nix-cache-action@c3ebf5b2c9efbae4324a6497db5d0aa2b5163d3b   # v1
         with:
           attic-token-ci: ${{ secrets.ATTIC_TOKEN_CI }}
           attic-token-public: ${{ secrets.ATTIC_TOKEN_PUBLIC }}
@@ -117,9 +135,9 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 240
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
 
-      - uses: logos-co/setup-nix-cache-action@v1
+      - uses: logos-co/setup-nix-cache-action@c3ebf5b2c9efbae4324a6497db5d0aa2b5163d3b   # v1
         with:
           attic-token-ci: ${{ secrets.ATTIC_TOKEN_CI }}
           attic-token-public: ${{ secrets.ATTIC_TOKEN_PUBLIC }}
@@ -161,9 +179,9 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
 
-      - uses: logos-co/setup-nix-cache-action@v1
+      - uses: logos-co/setup-nix-cache-action@c3ebf5b2c9efbae4324a6497db5d0aa2b5163d3b   # v1
         with:
           attic-token-ci: ${{ secrets.ATTIC_TOKEN_CI }}
           attic-token-public: ${{ secrets.ATTIC_TOKEN_PUBLIC }}
@@ -178,7 +196,7 @@ jobs:
           src=$(find -L result-appimage -name '*.AppImage' -type f -print -quit)
           cp "$src" "logos-basecamp-${ARCH%%-*}.AppImage"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
         with:
           name: appimage-${{ matrix.arch }}
           path: logos-basecamp-*.AppImage
@@ -198,9 +216,9 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093   # v4.3.0
         with:
           name: appimage-${{ matrix.arch }}
           path: ${{ runner.temp }}/appimage
@@ -221,7 +239,7 @@ jobs:
           HOST_FILES="$RUNNER_TEMP/floor/host-files.txt" scripts/linux-floor-check.sh "$app" "$RUNNER_TEMP/floor"
           cat "$RUNNER_TEMP/floor/host-files.txt"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
         if: ${{ !cancelled() }}
         with:
           name: linux-floor-${{ matrix.arch }}
@@ -241,9 +259,9 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 180
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
 
-      - uses: logos-co/setup-nix-cache-action@v1
+      - uses: logos-co/setup-nix-cache-action@c3ebf5b2c9efbae4324a6497db5d0aa2b5163d3b   # v1
         with:
           attic-token-ci: ${{ secrets.ATTIC_TOKEN_CI }}
           attic-token-public: ${{ secrets.ATTIC_TOKEN_PUBLIC }}
@@ -273,9 +291,9 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 240
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
 
-      - uses: logos-co/setup-nix-cache-action@v1
+      - uses: logos-co/setup-nix-cache-action@c3ebf5b2c9efbae4324a6497db5d0aa2b5163d3b   # v1
         with:
           attic-token-ci: ${{ secrets.ATTIC_TOKEN_CI }}
           attic-token-public: ${{ secrets.ATTIC_TOKEN_PUBLIC }}
@@ -303,9 +321,9 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 180
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
 
-      - uses: logos-co/setup-nix-cache-action@v1
+      - uses: logos-co/setup-nix-cache-action@c3ebf5b2c9efbae4324a6497db5d0aa2b5163d3b   # v1
         with:
           attic-token-ci: ${{ secrets.ATTIC_TOKEN_CI }}
           attic-token-public: ${{ secrets.ATTIC_TOKEN_PUBLIC }}
@@ -324,7 +342,7 @@ jobs:
           app=$(find result/ -name '*.app' -maxdepth 1 -print -quit)
           tar -czf logos-basecamp-aarch64-unsigned.app.tar.gz -C result "$(basename "$app")"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
         with:
           name: macos-app-aarch64-darwin
           path: logos-basecamp-aarch64-unsigned.app.tar.gz
@@ -349,9 +367,9 @@ jobs:
       - name: Make the persisted workspace writable
         run: chmod -R u+w . || true
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
 
-      - uses: logos-co/setup-nix-cache-action@v1
+      - uses: logos-co/setup-nix-cache-action@c3ebf5b2c9efbae4324a6497db5d0aa2b5163d3b   # v1
         with:
           attic-token-ci: ${{ secrets.ATTIC_TOKEN_CI }}
           attic-token-public: ${{ secrets.ATTIC_TOKEN_PUBLIC }}
@@ -377,7 +395,7 @@ jobs:
           cp -L result-installer/*-setup.exe .
           ls -la ./*-setup.exe
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
         with:
           name: windows-x86_64
           path: '*-setup.exe'
@@ -398,9 +416,9 @@ jobs:
       - name: Make the persisted workspace writable
         run: chmod -R u+w . || true
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
 
-      - uses: logos-co/setup-nix-cache-action@v1
+      - uses: logos-co/setup-nix-cache-action@c3ebf5b2c9efbae4324a6497db5d0aa2b5163d3b   # v1
         with:
           attic-token-ci: ${{ secrets.ATTIC_TOKEN_CI }}
           attic-token-public: ${{ secrets.ATTIC_TOKEN_PUBLIC }}
@@ -418,7 +436,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
       - name: Every job of this level is green
         env:
           LEVEL: ${{ inputs.level }}

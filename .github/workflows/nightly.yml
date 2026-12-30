@@ -17,9 +17,17 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.level || 'nightly' }}
   cancel-in-progress: false
 
+permissions:
+  contents: read
+
 jobs:
   checks:
+    permissions:
+      contents: read
+      actions: read
     uses: ./.github/workflows/checks.yml
     with:
       level: ${{ inputs.level || 'nightly' }}
-    secrets: inherit
+    secrets:   # both by name: the public one is the environment's, and reaches no job that its caller does not hand it to
+      ATTIC_TOKEN_CI: ${{ secrets.ATTIC_TOKEN_CI }}
+      ATTIC_TOKEN_PUBLIC: ${{ secrets.ATTIC_TOKEN_PUBLIC }}

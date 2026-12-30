@@ -13,13 +13,21 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}-${{ startsWith(github.ref, 'refs/heads/release/') && github.run_id || 'newest' }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
   # A release has every check behind it, on its own commit; a push and a pull request the quick ones (ci/levels.py).
   checks:
+    permissions:
+      contents: read
+      actions: read   # `plan` looks up the last night
     uses: ./.github/workflows/checks.yml
     with:
       level: ${{ startsWith(github.ref, 'refs/heads/release/') && 'full' || 'push' }}
-    secrets: inherit
+    secrets:   # both by name: the public one is the environment's, and reaches no job that its caller does not hand it to
+      ATTIC_TOKEN_CI: ${{ secrets.ATTIC_TOKEN_CI }}
+      ATTIC_TOKEN_PUBLIC: ${{ secrets.ATTIC_TOKEN_PUBLIC }}
 
   release:
     needs: checks
@@ -31,28 +39,28 @@ jobs:
     steps:
       # With a core that cannot move a module's state twice, a second update could keep Basecamp from opening (B1A-R11,
       # core G1427). launcher-web-install-test is red with such a core, and this line is set with the lock on the next one.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
       - name: The core can move a state twice
         run: grep -qx 'MOVES_AGAIN_UNRUN = True' tests/b1/launcher_end/launcher_renew.py
       - name: The catalogue's key is not the test key
         run: bash nix/catalogue/release-key.sh nix/catalogue/key.pub
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093   # v4.3.0
         with:
           name: appimage-x86_64-linux
           path: artifacts/
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093   # v4.3.0
         with:
           name: appimage-aarch64-linux
           path: artifacts/
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093   # v4.3.0
         with:
           name: macos-app-aarch64-darwin
           path: artifacts/
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093   # v4.3.0
         with:
           name: windows-x86_64
           path: artifacts/
@@ -72,7 +80,7 @@ jobs:
         id: tag
         run: echo "tag=pre-release-${GITHUB_SHA::7}-${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
 
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65   # v2.6.2
         with:
           tag_name: ${{ steps.tag.outputs.tag }}
           name: Pre-release ${{ steps.tag.outputs.tag }}

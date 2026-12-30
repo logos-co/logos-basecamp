@@ -65,10 +65,10 @@ jobs:
     timeout-minutes: 120
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
 
       - name: Setup Nix cache
-        uses: logos-co/setup-nix-cache-action@v1
+        uses: logos-co/setup-nix-cache-action@c3ebf5b2c9efbae4324a6497db5d0aa2b5163d3b   # v1
         with:
           attic-token-ci: ${{ secrets.ATTIC_TOKEN_CI }}
           attic-token-public: ${{ secrets.ATTIC_TOKEN_PUBLIC }}
@@ -104,7 +104,7 @@ jobs:
           ls -la portable
 
       - name: Upload Basecamp's portable outputs
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
         with:
           name: basecamp-portable-${{ matrix.os }}
           path: portable/
@@ -200,10 +200,10 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
 
       - name: Setup Nix cache
-        uses: logos-co/setup-nix-cache-action@v1
+        uses: logos-co/setup-nix-cache-action@c3ebf5b2c9efbae4324a6497db5d0aa2b5163d3b   # v1
         with:
           attic-token-ci: ${{ secrets.ATTIC_TOKEN_CI }}
           attic-token-public: ${{ secrets.ATTIC_TOKEN_PUBLIC }}
@@ -237,7 +237,7 @@ jobs:
           fi
 
       - name: Download Basecamp's portable outputs
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093   # v4.3.0
         with:
           name: basecamp-portable-${{ matrix.os }}
           path: ${{ runner.temp }}/portable
@@ -292,7 +292,7 @@ jobs:
 
       - name: Upload the execution report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
         with:
           name: basecamp-doctest-report-${{ matrix.spec }}-${{ matrix.os }}
           path: report-out/index.html
@@ -356,7 +356,7 @@ jobs:
   # they do at runtime; `assemble` tells the import gate so.
   windows:
     name: windows
-    uses: logos-co/logos-windows-ci/.github/workflows/windows-ci.yml@v1
+    uses: logos-co/logos-windows-ci/.github/workflows/windows-ci.yml@6e312f89bb9a0b2bffcbacdb3029220e8f7ddd3e   # v1
     with:
       targets: bin-bundle-dir-inspector logos-qt-mcp intents-fixtures depsvc-lgx
       extra-targets: >-
@@ -409,7 +409,7 @@ jobs:
     steps:
       # Reports only: the Windows leg also uploads its ~600 MB staged tree.
       - name: Download all reports
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093   # v4.3.0
         with:
           path: artifacts
           pattern: basecamp-doctest-report-*
@@ -441,7 +441,7 @@ jobs:
       - name: Check out the published site
         id: live
         continue-on-error: true      # gh-pages doesn't exist on the very first run
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
         with:
           ref: gh-pages
           path: live
@@ -581,7 +581,7 @@ jobs:
 
       - name: Deploy to gh-pages
         if: steps.arrange.outputs.found != ''
-        uses: peaceiris/actions-gh-pages@v4
+        uses: peaceiris/actions-gh-pages@84c30a85c19949d7eee79c4ff27748b70285e453   # v4.1.0
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
           publish_dir: ./site
@@ -594,7 +594,7 @@ jobs:
 
       - name: Comment on PR with report links
         if: ${{ github.event_name == 'pull_request' && steps.arrange.outputs.found != '' }}
-        uses: actions/github-script@v7
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b   # v7.1.0
         with:
           script: |
             const base = "${{ steps.arrange.outputs.base }}";

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """levels_test.py <names.json>: levels.py sees each fault that it is there for. Run by the flake's check `ci-workflows`."""
 import copy
+import datetime
 import json
 import pathlib
 import shutil
@@ -10,7 +11,7 @@ import tempfile
 import levels
 
 FLAKE = json.loads(pathlib.Path(sys.argv[1]).read_text())
-CHECKS = ".github/workflows/checks.yml"
+CHECKS, BUILD, NIGHTLY = (f".github/workflows/{name}.yml" for name in ("checks", "build", "nightly"))
 failed = 0
 
 
@@ -63,6 +64,40 @@ expect("a name that is waited for, and nothing names it", levels.check(pathlib.P
 expect("a workflow that waits, and starts by itself", changed(".github/workflows/doctests.yml", "  workflow_dispatch:\n", "  push:\n"),
        "no `bin-bundle-dir-inspector`")
 
+# The form of what a release rests on: each of these is a run that GitHub shows green, or a release behind a red check.
+RELEASE_NEEDS, LONG = "  release:\n    needs: checks\n", "linux-long"
+for what, path, old, new, *words in (
+    ("a last job that may be left out", CHECKS, "    if: ${{ always() }}\n", "", "job complete"),
+    ("a last job that misses one", CHECKS, "appimage, linux-floor, macos,", "appimage, macos,", "job complete"),
+    ("a last job that may fail", CHECKS, "    if: ${{ always() }}\n", "    if: ${{ always() }}\n    continue-on-error: true\n", "job complete"),
+    ("a last job whose verdict nobody hears", CHECKS, '"$LEVEL" "$RESULTS"', '"$LEVEL" "$RESULTS" || true', "job complete, its step"),
+    ("a release with a push's checks", BUILD, "&& 'full' || 'push'", "&& 'push' || 'push'", "job checks"),
+    ("a release that waits for nothing", BUILD, RELEASE_NEEDS, "  release:\n", "job release"),
+    ("a release after red checks", BUILD, "if: github.event_name", "if: always() && github.event_name", "job release"),
+    ("a second job beside the release", BUILD, "\n  release:\n", "\n  other:\n    runs-on: x\n  release:\n", "its other jobs"),
+    ("a release's tag on another commit", BUILD, "          target_commitish: ${{ github.sha }}\n", "", "the commit of the release's tag"),
+    ("a job that may fail", CHECKS, "  linux:\n    needs: plan\n", "  linux:\n    needs: plan\n    continue-on-error: true\n", "job linux"),
+    ("a job that waits for no plan", CHECKS, "    needs: [plan, appimage]\n", "    needs: appimage\n", "job linux-floor"),
+    ("a job that goes by another one's list", CHECKS, f"outputs.{LONG} != '[]'", "outputs.windows-long != '[]'", f"job {LONG}"),
+    ("a job with another one's systems", CHECKS, f"fromJSON(needs.plan.outputs.{LONG})", "fromJSON(needs.plan.outputs.windows-long)", f"job {LONG}"),
+    ("a job with a list of its own", CHECKS, "${{ fromJSON(needs.plan.outputs.%s) }}" % LONG, "[{arch: x86_64-linux, runner: ubuntu-latest}]", f"job {LONG}"),
+    ("a plan that hands out another list", CHECKS, "steps.plan.outputs.macos-long", "steps.plan.outputs.macos", "job plan"),
+    ("a plan whose failure the pipe hides", CHECKS, "        shell: bash   # with pipefail, which GitHub's own shell has not\n", "", "step `plan`"),
+    ("a step that may fail", CHECKS, "      - name: The app\n", "      - name: The app\n        continue-on-error: true\n", "step \"The app\""),
+    ("a step with a shell of its own", CHECKS, "      - name: The app\n", "      - name: The app\n        shell: bash {0}\n", "step \"The app\""),
+    ("a build that may fail", CHECKS, " .#catalogue-test\n", " .#catalogue-test || true\n", "besides one `nix build`", "|| true"),
+    ("a build whose failure a pipe hides", CHECKS, "result-appimage -L", "result-appimage -L 2>&1 | tee build.log", "| tee build.log"),
+    ("a build that builds nothing", CHECKS, "nix build .#bin-macos-app", "nix build --dry-run .#bin-macos-app", "--dry-run"),
+    ("a name that is only said", CHECKS, "nix build .#bin-macos-app", "echo .#bin-macos-app", "echo"),
+    ("a name that is the link's", CHECKS, "--out-link result -L", "--out-link .#symbol-gate -L", "--out-link"),
+    ("a check of one system in a job of two", CHECKS, ".#checks.${{ matrix.arch }}.state-words", ".#checks.x86_64-linux.state-words",
+     "no `checks.x86_64-linux.state-words` on aarch64-linux"),
+    ("more rights than reading", NIGHTLY, "\npermissions:\n  contents: read\n", "\n", "nightly.yml"),
+    ("all secrets at once", BUILD, "      ATTIC_TOKEN_CI: ${{ secrets.ATTIC_TOKEN_CI }}\n", "", "job checks"),
+    ("an action by its tag", BUILD, "action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65", "action-gh-release@v2", "take it by its commit"),
+):
+    expect(what, changed(path, old, new), *words)
+
 for level in levels.LEVELS:
     green = {job: {"result": "success" if levels.systems(job, level) else "skipped"} for job in levels.JOBS} | {"plan": {"result": "success"}}
     expect(f"level {level}, all green", levels.incomplete(level, green))
@@ -70,4 +105,35 @@ for level in levels.LEVELS:
 push = {job: {"result": "success" if levels.systems(job, "push") else "skipped"} for job in levels.JOBS} | {"plan": {"result": "success"}}
 expect("a job that was left out", levels.incomplete("push", push | {"linux-floor": {"result": "skipped"}}), "linux-floor: skipped")
 expect("a push's jobs for a release", levels.incomplete("full", push), "linux-long: skipped")
+
+# What a push says about the last night, with a GitHub of the test's own.
+NOW = datetime.datetime(2026, 1, 10, 9, tzinfo=datetime.timezone.utc)
+
+
+def github(*nights):
+    """Nights, the newest first: (day, the name of the last job, how it ended)."""
+    def get(path):
+        if "/jobs" in path:
+            _, name, ended = nights[int(path.split("/runs/")[1].split("/")[0])]
+            return {"jobs": [{"name": "checks / linux", "conclusion": "failure"}, {"name": f"checks / complete ({name})", "conclusion": ended}]}
+        return {"workflow_runs": [{"id": i, "created_at": f"2026-01-{day:02}T03:00:00Z", "head_sha": f"{day:040}", "html_url": f"url{day}"}
+                                  for i, (day, _, _) in enumerate(nights)]}
+    return get
+
+
+def unreachable(path):
+    raise OSError("HTTP 502")
+
+
+for what, get, *words in (
+    ("a green night", github((10, "nightly", "success"), (9, "nightly", "failure"))),
+    ("a red night", github((10, "nightly", "failure"), (9, "nightly", "success")), "was red", "2026-01-10", "url10"),
+    ("a night that somebody stopped, after a red one", github((10, "nightly", "cancelled"), (9, "nightly", "failure")), "was red", "url9"),
+    ("a run by hand of the level `push`, after a red night", github((10, "push", "success"), (9, "nightly", "failure")), "was red", "url9"),
+    ("a full run by hand, after a red night", github((10, "full", "success"), (9, "nightly", "failure"))),
+    ("no night for days", github((7, "nightly", "success")), "for 3 days", "url7"),
+    ("no night at all", github(), "no night has ended yet"),
+    ("a GitHub that does not answer", unreachable, "not known", "HTTP 502"),
+):
+    expect(what, levels.night(get, "o/r", NOW), *words)
 sys.exit(1 if failed else 0)

@@ -268,6 +268,8 @@ Every check runs in one job of `.github/workflows/checks.yml`, at one level for 
 | `nightly` | 03:00 UTC on `master` | arm64 Linux, the launcher, the rest of Form B, the offline catalogue, macOS with a real `logosd`, the test programs for Windows |
 | `full` | a push to `release/**`, before the release is made | both |
 
+Each push says whether the last night was red, as a warning of its job `plan`; it stops nothing.
+
 Any level by hand, on any branch: `gh workflow run nightly.yml --ref <branch> -f level=push`.
 
 A new check in `flake.nix` needs a place in `checks.yml`. Until it has one, and whenever a workflow or a file in `ci/` names something
