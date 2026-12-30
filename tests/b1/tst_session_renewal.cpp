@@ -494,11 +494,24 @@ void aRenamingThatIsOwed() {
         s.start(Package{.build = 2});
         s.state("intents_g2")->present = false;
         const Renewal r = s.plan(Package{.build = 3});
-        assert(!r.write && r.refused.find("intents_g2") != std::string::npos && r.refused.find("--start-fresh intents") != std::string::npos);
+        assert(!r.write && r.refused.find("--start-fresh intents") != std::string::npos);
+        EQ(r.refused.substr(0, r.refused.find(". ")), std::string("The stored state of intents is neither under intents_g2 nor under intents"));
         const Renewal fresh = s.plan(Package{.build = 3}, "2", {"intents"});
         assert(fresh.refused.empty() && fresh.write);
         s.held = fresh.mark.held;
         EQ(s.transfers(), std::string("local_store_g2>local_store_g3 "));
+    }
+    {
+        // The same when a package between did not have the part, and its state is gone since: removed by the person, or lost. Nothing
+        // tells the two apart.
+        Session s(Package{});
+        s.start(Package{.build = 2});
+        s.start(Package{.build = 3, .without = {"intents"}});
+        s.state("intents_g2")->present = false;
+        const Renewal r = s.plan(Package{.build = 4});
+        assert(!r.write && r.refused.find("neither under intents_g2 nor under intents") != std::string::npos);
+        const Renewal fresh = s.plan(Package{.build = 4}, "2", {"intents"});
+        assert(fresh.refused.empty() && fresh.write);
     }
 }
 
@@ -1330,7 +1343,7 @@ void theListOfStates() {
         {"name":"a \"b\" \u00e4","holder":"none","instance":"","present":true,"link":false,"bytes":-1.5e3,"files":1,"origin":"","moved":""}]},"status":"ok"})");
     assert(all && all->size() == 3u);
     assert(!(*all)[0].present && !(*all)[0].taken && (*all)[0].instance == "intents");
-    assert((*all)[1].present && (*all)[1].taken);
+    assert((*all)[1].present && (*all)[1].taken && (*all)[1].from == "intents" && (*all)[0].from.empty());
     assert((*all)[2].instance.empty() && (*all)[2].assignment.rfind("a \"b\"", 0) == 0);
     // A move that is recorded, with the directory still under the former name. An instance that is retired gets none any more.
     for (const char* holder : {"live", "retired"}) {

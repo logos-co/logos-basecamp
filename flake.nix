@@ -1475,6 +1475,18 @@ PY
           grep -rF "\"$words\"" ${logos-core-nim}/src/logos_core/runtime > $out
           cat $out
         '';
+        # Where a part's state lies, the launcher takes from `logosctl state list` by core's words. With other words it would stop a
+        # start, and its message would advise to give up a state that is there under its former name.
+        state-words = pkgs.runCommand "logos-basecamp-state-words" { } ''
+          says() {   # FILE CORE'S-WORDS THE-LAUNCHER'S
+            echo "looking for: $2"
+            grep -F -- "$2" ${logos-core-nim}/src/logos_core/runtime/$1 | tee -a $out
+            grep -qF -- "$3" ${./launcher/SessionRenewal.cpp}
+          }
+          says stateadmin.nim 'hoLive = "live"' '== "live"'
+          says stateadmin.nim '.moved = "to " & target & ", " & mode' 'kTo = "to ", kMove = ", move"'
+          says plumbing.nim 'tmMove = "move"' 'kMove = ", move"'
+        '';
         # Core has no codes for the refusals that the shell acts on when an app opens in the running window, so the shell goes by
         # core's sentences (SharedWindowOpening.h). Without the first one the notice "Restart window" would not come any more.
         opening-words = pkgs.runCommand "logos-basecamp-opening-words" { } ''

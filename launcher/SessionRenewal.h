@@ -74,6 +74,7 @@ struct StateEntry {
     std::string instance;     // who has it; empty for nobody
     bool present = false;     // the directory is there
     bool taken = false;       // a transfer brought it: the entry of state_transfers was applied
+    std::string from;         // the directory that a move made it of; empty for none
 };
 std::optional<std::vector<StateEntry>> parseStateList(std::string_view json);
 // One instance, as `logosctl --json state show` tells of it.

@@ -556,7 +556,9 @@ std::optional<std::vector<StateEntry>> parseStateList(std::string_view json) {
     for (const Value& e : entries->items()) {
         const Value* present = e.find("present");
         const Value* origin = e.find("origin");
-        StateEntry s{textOf(e.find("name")), textOf(e.find("instance")), false, false};
+        StateEntry s;
+        s.assignment = textOf(e.find("name"));
+        s.instance = textOf(e.find("instance"));
         if (s.assignment.empty() || !present || !present->is(Kind::Bool) || !origin || !origin->is(Kind::Text))
             return std::nullopt;
         s.present = present->as_bool();
@@ -567,11 +569,13 @@ std::optional<std::vector<StateEntry>> parseStateList(std::string_view json) {
         if (textOf(e.find("holder")) == "live") live.insert(s.assignment);
         out.push_back(std::move(s));
     }
-    // The renaming that logosd owes.
     for (StateEntry& s : out) {
-        const auto before = given.find(s.instance);
-        if (!s.taken || s.present || live.count(s.assignment) == 0u || before == given.end() || !out[before->second].present) continue;
-        out[before->second].present = false;
+        const auto at = given.find(s.instance);
+        if (!s.taken || at == given.end()) continue;
+        StateEntry& before = out[at->second];
+        s.from = before.assignment;
+        if (s.present || live.count(s.assignment) == 0u || !before.present) continue;
+        before.present = false;   // the renaming that logosd owes
         s.present = true;
     }
     return out;
@@ -813,7 +817,8 @@ Renewal planRenewal(const RenewalInput& in) {
             own = stateOf(source);
         }
         const bool fresh = in.startFresh.count(n.first) != 0u;
-        if (own && own->taken && !own->present && !fresh) return nowhere(n.first, source, "");
+        // Also when the person removed it (`logosctl state purge`): core keeps no record of that, so it looks like one that is lost.
+        if (own && own->taken && !own->present && !fresh) return nowhere(n.first, source, own->from);
         if (own && own->present && !fresh) {
             transfers.push_back(Value::map({Entry{Value::text("from"), Value::text(source)},
                                             Entry{Value::text("mode"), Value::text("move")},
