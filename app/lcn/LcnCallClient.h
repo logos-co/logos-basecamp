@@ -20,6 +20,7 @@
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <mutex>
 #include <optional>
 #include <span>
 #include <string>
@@ -99,8 +100,15 @@ public:
     LcnCallClient() = default;
     explicit LcnCallClient(QString socketPath) : m_socketPath(std::move(socketPath)) {}
 
-    void setSocketPath(QString path) { m_socketPath = std::move(path); }
-    const QString& socketPath() const { return m_socketPath; }
+    // Any thread, as DaemonCtlClient's.
+    void setSocketPath(QString path) {
+        std::lock_guard<std::mutex> lock(m_pathMu);
+        m_socketPath = std::move(path);
+    }
+    QString socketPath() const {
+        std::lock_guard<std::mutex> lock(m_pathMu);
+        return m_socketPath;
+    }
     void setActivator(Activator activator) { m_activator = std::move(activator); }
 
     // Runs one command and waits up to `timeoutMs` for its end; past that it shuts its write side
@@ -110,6 +118,7 @@ public:
 private:
     LcnCallResult runOnce(const logos::sdk::cbor::Value& command, int timeoutMs, bool* connectFailed) const;
 
+    mutable std::mutex m_pathMu;
     QString m_socketPath;
     Activator m_activator;
 };

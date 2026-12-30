@@ -146,6 +146,54 @@ void anAnswerThatNobodyWaitsForAnyMore() {
     }
 }
 
+// The lists of modules are read on several threads: an answer that comes late is from before the one that is there.
+void anOlderListThatComesLast() {
+    Session s;
+    played::Logosd logosd(s.socket);
+    s.runtime->start();
+    s.isKnown();
+    const auto asked = logosd.asked("list_modules");
+    logosd.holdNext();
+    logos::lcn::workers::start([&] { s.runtime->refreshModules(); });
+    until("the first question", [&] { return logosd.asked("list_modules") == asked + 1; });
+    logosd.setModules({"new_module"});
+    s.runtime->refreshModules();
+    const QStringList now{QStringLiteral("new_module")};
+    assert(s.runtime->knownModulesAsRead() == now && s.runtime->moduleRunsAsRead(QStringLiteral("new_module")));
+    logosd.letAnswer();
+    assert(logos::lcn::workers::waitAll(10000));
+    assert(s.runtime->knownModulesAsRead() == now && s.runtime->moduleRunsAsRead(QStringLiteral("new_module")));
+    // What was read is told without another question.
+    assert(logosd.asked("list_modules") == asked + 2);
+}
+
+// The window went over to another logosd: the list that the first one still owes is not the second one's.
+void aListOfTheLogosdBefore() {
+    Session s, other;
+    played::Logosd logosd(s.socket), second(other.socket);
+    second.setModules({"other_module"});
+    s.runtime->start();
+    s.isKnown();
+    const auto asked = logosd.asked("list_modules");
+    logosd.holdNext();
+    logos::lcn::workers::start([&] { s.runtime->refreshModules(); });
+    until("the question", [&] { return logosd.asked("list_modules") == asked + 1; });
+    logos::lcn::NodeConnectionConfig c;
+    c.mode = logos::lcn::NodeConnectionMode::ExternalLocal;
+    c.sessionDir = other.dir.path();
+    c.firstAnswerMs = 200;
+    c.askAgainMs = 10;
+    second.hold();
+    assert(!s.runtime->switchNodeMode(c) && s.runtime->isWaiting());
+    logosd.letAnswer();
+    assert(logos::lcn::workers::waitAll(10000));
+    assert(!s.runtime->hasModules());
+    second.letAnswer();
+    until("the second one's answer", [&] { return s.lateAnswers == 1; });
+    s.runtime->refreshModules();
+    assert(s.runtime->moduleRunsAsRead(QStringLiteral("other_module")) && !s.runtime->moduleRunsAsRead(QStringLiteral("basecamp_view")));
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -157,7 +205,8 @@ int main(int argc, char** argv) {
     for (const auto& [name, test] : std::initializer_list<std::pair<const char*, void (*)()>>{
              {"an answer in time", anAnswerInTime}, {"an answer that comes late", anAnswerThatComesLate},
              {"a logosd that refuses first", aLogosdThatRefusesFirst}, {"a socket that comes late", aSocketThatComesLate},
-             {"an answer that nobody waits for any more", anAnswerThatNobodyWaitsForAnyMore}}) {
+             {"an answer that nobody waits for any more", anAnswerThatNobodyWaitsForAnyMore}, {"an older list that comes last", anOlderListThatComesLast},
+             {"a list of the logosd before", aListOfTheLogosdBefore}}) {
         std::cout << "== " << name << std::endl;
         test();
     }

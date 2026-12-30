@@ -470,7 +470,7 @@ LcnCallResult LcnCallClient::runOnce(const Value& command, int timeoutMs, bool* 
     const auto deadline = Clock::now() + std::chrono::milliseconds(std::max(timeoutMs, 1));
     std::string cerr;
     const OwnerSocketHandle h = connectOwnerSocketHandle(
-        m_socketPath.toStdString(), std::max(1, std::min(timeoutMs, 5000)), &cerr);
+        socketPath().toStdString(), std::max(1, std::min(timeoutMs, 5000)), &cerr);
     if (h == kInvalidOwnerSocket) {
         *connectFailed = true;
         r.error = QString::fromStdString(cerr);
@@ -619,7 +619,7 @@ LcnCallResult LcnCallClient::runOnce(const Value& command, int timeoutMs, bool* 
 #else
     const auto deadline = Clock::now() + std::chrono::milliseconds(std::max(timeoutMs, 1));
     std::string cerr;
-    int fd = connectOwnerSocket(m_socketPath.toStdString(), std::max(1, std::min(timeoutMs, 5000)), &cerr);
+    int fd = connectOwnerSocket(socketPath().toStdString(), std::max(1, std::min(timeoutMs, 5000)), &cerr);
     if (fd < 0) {
         *connectFailed = true;
         r.error = QString::fromStdString(cerr);

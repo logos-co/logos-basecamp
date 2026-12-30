@@ -4,6 +4,7 @@
 
 #include <array>
 #include <cstdint>
+#include <mutex>
 #include <optional>
 #include <span>
 #include <string>
@@ -280,8 +281,15 @@ public:
     explicit DaemonCtlClient(std::string socketPath = {});
     ~DaemonCtlClient() = default;
 
-    void setSocketPath(std::string socketPath) { socket_path_ = std::move(socketPath); }
-    const std::string& socketPath() const noexcept { return socket_path_; }
+    // Any thread: a switch to another node sets it while a list is read beside the window.
+    void setSocketPath(std::string socketPath) {
+        std::lock_guard<std::mutex> lock(path_mu_);
+        socket_path_ = std::move(socketPath);
+    }
+    std::string socketPath() const {
+        std::lock_guard<std::mutex> lock(path_mu_);
+        return socket_path_;
+    }
 
     // Verifies the socket exists, is connectable, and belongs to the current user.
     bool ping(int timeoutMs = 2000) const;
@@ -420,6 +428,7 @@ public:
     CtlReply shutdownRuntime(int timeoutMs = 15000) const;
 
 private:
+    mutable std::mutex path_mu_;
     std::string socket_path_;
 };
 

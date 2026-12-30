@@ -644,7 +644,7 @@ CtlReply DaemonCtlClient::roundTrip(const Value& commandMap, int timeoutMs) cons
     CtlReply reply;
 #if defined(_WIN32)
     std::string err;
-    const OwnerSocketHandle h = connectOwnerSocketHandle(socket_path_, timeoutMs, &err);
+    const OwnerSocketHandle h = connectOwnerSocketHandle(socketPath(), timeoutMs, &err);
     if (h == kInvalidOwnerSocket) {
         reply.error_message = err;
         return reply;
@@ -688,7 +688,7 @@ CtlReply DaemonCtlClient::roundTrip(const Value& commandMap, int timeoutMs) cons
     return decodeCtlReply(resp);
 #elif defined(__unix__) || defined(__APPLE__)
     std::string err;
-    const int fd = connectUnixSocketVerified(socket_path_, timeoutMs, &err);
+    const int fd = connectUnixSocketVerified(socketPath(), timeoutMs, &err);
     if (fd < 0) {
         reply.error_message = err;
         return reply;

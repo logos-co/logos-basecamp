@@ -31,12 +31,14 @@
 #include <atomic>
 #include <cassert>
 #include <condition_variable>
+#include <csignal>
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
 #include <mutex>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace played {
@@ -87,10 +89,14 @@ private:
     Socket m_listen;
 };
 
-// Answers `daemon-info`, `list_modules` with one app's view that runs, and everything else with an empty map.
+// Answers `daemon-info`, `list_modules` with the modules that run (one app's view, until the test says otherwise), and everything
+// else with an empty map. An answer that is held is the one from when the question came.
 class Logosd {
 public:
     explicit Logosd(const QString& path) {
+#if !defined(_WIN32)
+        ::signal(SIGPIPE, SIG_IGN);   // who asked may be gone when the answer goes
+#endif
         m_path = QDir::toNativeSeparators(path).toStdString();
         m_listen = listenAt(m_path);
         m_accepts = std::thread([this]() {
@@ -119,10 +125,19 @@ public:
         std::lock_guard<std::mutex> lock(m_mu);
         m_held = true;
     }
+    // Only the next question waits; the ones after it are answered.
+    void holdNext() {
+        std::lock_guard<std::mutex> lock(m_mu);
+        m_next = m_oneHeld = true;
+    }
+    void setModules(std::vector<std::string> modules) {
+        std::lock_guard<std::mutex> lock(m_mu);
+        m_modules = std::move(modules);
+    }
     void letAnswer() {
         {
             std::lock_guard<std::mutex> lock(m_mu);
-            m_held = false;
+            m_held = m_oneHeld = false;
         }
         m_let.notify_all();
     }
@@ -156,18 +171,21 @@ private:
         std::string what(command->find("op")->text_view());
         if (what == "rc") what = std::string(command->find("method")->text_view());
         const bool refused = refusals > 0 && refusals-- > 0;
+        std::vector<Value> modules;
         {
             std::unique_lock<std::mutex> lock(m_mu);
             m_asked.push_back(what);
-            m_let.wait(lock, [this] { return !m_held; });
+            for (const std::string& m : m_modules)
+                modules.push_back(Value::map({field("instance", Value::text(m)), field("module", Value::text(m)), field("state", Value::text("ready"))}));
+            const bool next = std::exchange(m_next, false);
+            m_let.wait(lock, [this, next] { return !m_held && !(next && m_oneHeld); });
         }
         Value result = Value::map({});
         if (what == "daemon-info") {
             result = Value::map({field("runtime_instance_id", Value::text("the-runtime")), field("started_at_ms", Value::uint(4711u)),
                                  field("trust_revision", Value::uint(1u)), field("version", Value::text("played"))});
         } else if (what == "list_modules") {
-            result = Value::map({field("modules", Value::array({Value::map({field("instance", Value::text("m-1")), field("module", Value::text("basecamp_view")),
-                                                                            field("state", Value::text("ready"))})}))});
+            result = Value::map({field("modules", Value::array(std::move(modules)))});
         }
         const Value outcome = refused ? Value::map({field("message", Value::text("every worker is busy")), field("reason", Value::text("busy")),
                                                     field("status", Value::text("refused"))})
@@ -191,7 +209,8 @@ private:
     std::atomic<bool> m_ends{false};
     std::mutex m_mu;
     std::condition_variable m_let;
-    bool m_held = false;
+    bool m_held = false, m_next = false, m_oneHeld = false;
+    std::vector<std::string> m_modules{"basecamp_view"};
     std::vector<std::string> m_asked;
     std::thread m_accepts;
     std::vector<std::thread> m_each;

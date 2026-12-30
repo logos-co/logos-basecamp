@@ -162,12 +162,22 @@ public:
     QStringList loadedModules() const override;
     // Whether an instance of `module` runs, whatever the instance is called.
     bool moduleRuns(const QString& module) const;
+    // The same from the list that was read last, without a question: the window goes by these, since it would stand still
+    // for as long as logosd does not answer. Whoever wants a newer list calls refreshModules() on a thread beside it.
+    QStringList knownModulesAsRead() const { return namesIn(lastRows(), false); }
+    QStringList loadedModulesAsRead() const { return namesIn(lastRows(), true); }
+    bool moduleRunsAsRead(const QString& module) const { return runsIn(lastRows(), module); }
+    QString modulesInfoAsRead() const { return infoOf(lastRows()); }
+    using ModuleRows = std::shared_ptr<const std::vector<ModuleRecordInfo>>;
+    ModuleRows lastRows() const;
+    // Whether the list has been read at all from this logosd.
+    bool hasModules() const;
     bool loadModule(const QString& name, LoadPolicy policy = LoadPolicy::RequiredDeps) override;
     bool unloadModule(const QString& name, bool withDependents = false) override;
     QString registerModuleFile(const QString& path) override;
     QString modulesInfoJson() const override;
-    void refreshModules() override;
-    QVariantList allStats() const override;
+    void refreshModules() override;   // any thread
+    QVariantList allStats() const override;   // any thread
 
     // ── Extended LCN Runtime Surface ─────────────────────────────────────
     void stop();
@@ -246,8 +256,7 @@ public:
     // Brings an instance to `ready` through the logosctl instance (start, or recover after an
     // error), as the launcher's activation does (DAEMON.md §7a).
     // With `actOnce`, it starts or recovers at most once and gives up when the instance fails.
-    // Safe off the GUI thread (lcn_call's activator runs on the store step's and the uninstall's
-    // threads): it reads its own copy of the module list and writes the cache only on the GUI thread.
+    // Any thread (lcn_call's activator runs on the store step's and the uninstall's).
     bool ensureInstanceRunning(const QString& module, const QString& instance, int timeoutMs,
                                QString* errorOut = nullptr, bool actOnce = false);
 
@@ -342,7 +351,7 @@ private:
                             const QString& packageVersion, QString* errorOut);
     // The instances a package's uninstall stops: the Runtime's records that name it, read whole now,
     // and a UI app's paired backend. Nullopt, with `errorOut`, when the list cannot be read (A2 on
-    // 8d64782): the uninstall ends. GUI thread (it refreshes the module cache).
+    // 8d64782): the uninstall ends. GUI thread.
     std::optional<std::vector<logos::lcn::UninstallInstance>> packageInstances(const QString& package,
                                                                                const QString& version,
                                                                                QString* errorOut) const;
@@ -370,8 +379,19 @@ private:
                                 int timeoutMs, QString* errorOut);
     // The provider (module, instance) lcn_call should name for `moduleOrInstance`.
     std::pair<QString, QString> cliProviderFor(const QString& moduleOrInstance) const;
-    // The cache is the GUI thread's: it reads it without a lock, so only the GUI thread writes it.
+    // Any thread. The window's thread, the one that starts an app's dependencies and the ones that read beside the window all
+    // do this, and one answer can overtake another: the list whose reading began last stays, so that a list from before a
+    // start or a stop never covers the one from after it.
     void refreshCacheInternal() const;
+    void keepRows(std::vector<ModuleRecordInfo> rows, std::uint64_t reading) const;
+    void forgetRows();   // another logosd: what is still on its way from the last one is dropped as well
+    ModuleRows freshRows() const;
+    // The config's, for any thread: a switch of the node replaces them under a reading.
+    std::shared_ptr<const logos::builtin::InstanceNames> names() const;
+    void keepNames(logos::builtin::InstanceNames names);
+    QStringList namesIn(const ModuleRows& rows, bool runningOnly) const;
+    static bool runsIn(const ModuleRows& rows, const QString& module);
+    QString infoOf(const ModuleRows& rows) const;
     // The module list, read whole now; nullopt when it cannot be. Touches no cache: any thread.
     std::optional<std::vector<ModuleRecordInfo>> readModuleRows(bool formerToo = false) const;
     std::optional<std::uint64_t> queryExecutionRevision(const QString& instance) const;
@@ -417,7 +437,11 @@ private:
     StartGuard m_startGuard;
     WhyNotSetUp m_whyNotSetUp;
 
-    mutable std::vector<ModuleRecordInfo> m_cachedModules;
+    mutable std::atomic<std::uint64_t> m_readings{0};   // counts them as they begin
+    mutable std::mutex m_rowsMu;
+    mutable ModuleRows m_rows;   // null: never read
+    mutable std::uint64_t m_rowsReading = 0;
+    std::shared_ptr<const logos::builtin::InstanceNames> m_names;   // under m_rowsMu too
     mutable std::optional<DaemonInfo> m_cachedDaemonInfo;
     QObject m_here;   // on the GUI thread, for what comes back to it; the last member, so it goes first
 };

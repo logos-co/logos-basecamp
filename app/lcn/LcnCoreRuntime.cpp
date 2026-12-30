@@ -222,6 +222,7 @@ LcnCoreRuntime::LcnCoreRuntime(NodeConnectionConfig config)
       m_ctl(std::make_unique<DaemonCtlClient>()),
       m_cli(std::make_unique<LcnCallClient>()),
       m_shell(std::make_unique<ShellClient>()) {
+    keepNames(m_config.names);
     m_pairSource = std::make_shared<CtlViewPairSource>(*m_ctl);
     m_cli->setActivator([this](int timeoutMs, QString* errorOut) {
         return activateSystemInstance(QLatin1String(kCliInstance), QLatin1String(kCliInstance), m_cliSocketPath,
@@ -640,12 +641,12 @@ void LcnCoreRuntime::start() {
 
 void LcnCoreRuntime::connected(bool late) {
     m_started = true;
-    refreshCacheInternal();
+    if (!late) refreshCacheInternal();   // after a late answer the window reads it, beside itself: logosd may be slow again
     // [G967 on] View instances a previous Basecamp left running serve nobody now; each starts
     // again when its app opens. After a late answer the person may have opened one, so all stay.
     if (!late) {
-        const std::vector<ModuleRecordInfo> records = m_cachedModules;  // unloadModule refreshes it
-        for (const auto& m : records) {
+        const ModuleRows records = lastRows();
+        for (const auto& m : *records) {
             // Every instance of basecamp_view but the shell's is an app's view instance.
             if (m.running && m.module == QLatin1String(kViewModule) &&
                 m.instance != QLatin1String(kShellInstance)) {
@@ -1111,8 +1112,9 @@ bool LcnCoreRuntime::switchNodeMode(const NodeConnectionConfig& newConfig, QStri
     const bool devTrust = m_config.allowDevTrust;
     m_config = newConfig;
     m_config.allowDevTrust = devTrust;
+    keepNames(m_config.names);
     m_cachedDaemonInfo.reset();
-    m_cachedModules.clear();
+    forgetRows();
     start();
     if (!m_started) {
         if (errorOut) *errorOut = m_lastError;
@@ -1123,9 +1125,50 @@ bool LcnCoreRuntime::switchNodeMode(const NodeConnectionConfig& newConfig, QStri
 
 void LcnCoreRuntime::refreshCacheInternal() const {
     if (m_waiting) return;   // the GUI thread would wait with it; the late answer reads the list
+    const std::uint64_t reading = ++m_readings;
     // A list that cannot be read whole leaves the cache as it was.
-    if (std::optional<std::vector<ModuleRecordInfo>> rows = readModuleRows())
-        m_cachedModules = std::move(*rows);
+    if (std::optional<std::vector<ModuleRecordInfo>> rows = readModuleRows()) keepRows(std::move(*rows), reading);
+}
+
+void LcnCoreRuntime::keepRows(std::vector<ModuleRecordInfo> rows, std::uint64_t reading) const {
+    auto kept = std::make_shared<const std::vector<ModuleRecordInfo>>(std::move(rows));
+    std::lock_guard<std::mutex> lock(m_rowsMu);
+    if (reading < m_rowsReading) return;
+    m_rowsReading = reading;
+    m_rows = std::move(kept);
+}
+
+void LcnCoreRuntime::keepNames(logos::builtin::InstanceNames names) {
+    auto kept = std::make_shared<const logos::builtin::InstanceNames>(std::move(names));
+    std::lock_guard<std::mutex> lock(m_rowsMu);
+    m_names = std::move(kept);
+}
+
+std::shared_ptr<const logos::builtin::InstanceNames> LcnCoreRuntime::names() const {
+    std::lock_guard<std::mutex> lock(m_rowsMu);
+    return m_names;
+}
+
+void LcnCoreRuntime::forgetRows() {
+    std::lock_guard<std::mutex> lock(m_rowsMu);
+    m_rowsReading = ++m_readings;
+    m_rows.reset();
+}
+
+LcnCoreRuntime::ModuleRows LcnCoreRuntime::lastRows() const {
+    static const ModuleRows none = std::make_shared<const std::vector<ModuleRecordInfo>>();
+    std::lock_guard<std::mutex> lock(m_rowsMu);
+    return m_rows ? m_rows : none;
+}
+
+LcnCoreRuntime::ModuleRows LcnCoreRuntime::freshRows() const {
+    refreshCacheInternal();
+    return lastRows();
+}
+
+bool LcnCoreRuntime::hasModules() const {
+    std::lock_guard<std::mutex> lock(m_rowsMu);
+    return m_rows != nullptr;
 }
 
 std::optional<std::vector<ModuleRecordInfo>> LcnCoreRuntime::readModuleRows(bool formerToo) const {
@@ -1165,16 +1208,13 @@ std::optional<std::vector<ModuleRecordInfo>> LcnCoreRuntime::readModuleRows(bool
                      r.state == QLatin1String("started"));
         r.remote = !r.runtimeId.isEmpty() && !here.isEmpty() && r.runtimeId != here;
         // What a built-in was before an update is never the one that is meant.
-        if (!formerToo && !r.remote && m_config.names.isFormer(r.instance.toStdString())) continue;
+        if (!formerToo && !r.remote && names()->isFormer(r.instance.toStdString())) continue;
         rows.push_back(std::move(r));
     }
     return rows;
 }
 
-std::vector<ModuleRecordInfo> LcnCoreRuntime::listModuleRecords() const {
-    refreshCacheInternal();
-    return m_cachedModules;
-}
+std::vector<ModuleRecordInfo> LcnCoreRuntime::listModuleRecords() const { return *freshRows(); }
 
 std::optional<DaemonInfo> LcnCoreRuntime::daemonInfo() const {
     if (m_waiting || !m_ctl || m_ctl->socketPath().empty()) return m_cachedDaemonInfo;
@@ -1183,39 +1223,31 @@ std::optional<DaemonInfo> LcnCoreRuntime::daemonInfo() const {
     return m_cachedDaemonInfo;
 }
 
-QStringList LcnCoreRuntime::knownModules() const {
-    refreshCacheInternal();
+QStringList LcnCoreRuntime::namesIn(const ModuleRows& rows, bool runningOnly) const {
     QStringList out;
-    for (const auto& m : m_cachedModules) {
+    for (const auto& m : *rows) {
+        if (runningOnly && !m.running) continue;
         const QString key = shownName(m);
         if (!key.isEmpty() && !out.contains(key)) out.append(key);
     }
     return out;
 }
 
-QStringList LcnCoreRuntime::loadedModules() const {
-    refreshCacheInternal();
-    QStringList out;
-    for (const auto& m : m_cachedModules) {
-        if (!m.running) continue;
-        const QString key = shownName(m);
-        if (!key.isEmpty() && !out.contains(key)) out.append(key);
-    }
-    return out;
-}
-
-bool LcnCoreRuntime::moduleRuns(const QString& module) const {
-    refreshCacheInternal();
-    return std::any_of(m_cachedModules.cbegin(), m_cachedModules.cend(),
+bool LcnCoreRuntime::runsIn(const ModuleRows& rows, const QString& module) {
+    return std::any_of(rows->cbegin(), rows->cend(),
                        [&module](const ModuleRecordInfo& m) { return m.running && m.module == module; });
 }
 
+QStringList LcnCoreRuntime::knownModules() const { return namesIn(freshRows(), false); }
+QStringList LcnCoreRuntime::loadedModules() const { return namesIn(freshRows(), true); }
+bool LcnCoreRuntime::moduleRuns(const QString& module) const { return runsIn(freshRows(), module); }
+
 QString LcnCoreRuntime::presentName(const QString& name) const {
-    return QString::fromStdString(m_config.names.present(name.toStdString()));
+    return QString::fromStdString(names()->present(name.toStdString()));
 }
 
 QString LcnCoreRuntime::shownName(const ModuleRecordInfo& m) const {
-    return m.instance.isEmpty() ? m.module : QString::fromStdString(m_config.names.first(m.instance.toStdString()));
+    return m.instance.isEmpty() ? m.module : QString::fromStdString(names()->first(m.instance.toStdString()));
 }
 
 bool LcnCoreRuntime::isCalled(const ModuleRecordInfo& m, const QString& name) const {
@@ -1223,7 +1255,8 @@ bool LcnCoreRuntime::isCalled(const ModuleRecordInfo& m, const QString& name) co
 }
 
 QString LcnCoreRuntime::resolveModuleNameFor(const QString& instanceOrModule) const {
-    for (const auto& m : m_cachedModules) {
+    const ModuleRows rows = lastRows();
+    for (const auto& m : *rows) {
         if (isCalled(m, instanceOrModule)) {
             if (!m.module.isEmpty()) return m.module;
         }
@@ -1261,11 +1294,11 @@ bool LcnCoreRuntime::loadModule(const QString& name, LoadPolicy /*policy*/) {
         return false;
     }
     // Check if already running (idempotent per ICoreRuntime contract).
-    refreshCacheInternal();
+    const ModuleRows rows = freshRows();
     QString modName = name;
     QString instId = presentName(name);
     ModuleRecordInfo asked;
-    for (const auto& m : m_cachedModules) {
+    for (const auto& m : *rows) {
         if (isCalled(m, name)) {
             if (m.running) return true;
             if (!m.module.isEmpty()) modName = m.module;
@@ -1319,10 +1352,10 @@ bool LcnCoreRuntime::wasHeldBack(const QString& name) const {
 
 bool LcnCoreRuntime::unloadModule(const QString& name, bool /*withDependents*/) {
     if (m_waiting || !m_ctl || m_ctl->socketPath().empty()) return false;
-    refreshCacheInternal();
+    const ModuleRows rows = freshRows();
     QString modName = name;
     QString instId = presentName(name);
-    for (const auto& m : m_cachedModules) {
+    for (const auto& m : *rows) {
         if (isCalled(m, name)) {
             if (!m.module.isEmpty()) modName = m.module;
             if (!m.instance.isEmpty()) instId = m.instance;
@@ -1350,10 +1383,11 @@ QString LcnCoreRuntime::registerModuleFile(const QString& /*path*/) {
     return {};
 }
 
-QString LcnCoreRuntime::modulesInfoJson() const {
-    refreshCacheInternal();
+QString LcnCoreRuntime::modulesInfoJson() const { return infoOf(freshRows()); }
+
+QString LcnCoreRuntime::infoOf(const ModuleRows& rows) const {
     QJsonArray arr;
-    for (const auto& m : m_cachedModules) {
+    for (const auto& m : *rows) {
         QJsonObject obj;
         obj[QStringLiteral("name")] = shownName(m);
         obj[QStringLiteral("module")] = m.module;
@@ -1379,7 +1413,7 @@ QVariantList LcnCoreRuntime::allStats() const {
     for (const auto& h : stats->hosts) {
         QVariantMap row;
         const QString name =
-            QString::fromStdString(h.instance.empty() ? h.module : m_config.names.first(h.instance));
+            QString::fromStdString(h.instance.empty() ? h.module : names()->first(h.instance));
         row[QStringLiteral("name")] = name;
         row[QStringLiteral("module")] = QString::fromStdString(h.module);
         row[QStringLiteral("pid")] = static_cast<qulonglong>(h.pid);
@@ -1512,7 +1546,8 @@ bool LcnCoreRuntime::revokeGrant(const QString& grantId, const QString& /*reason
 }
 
 std::pair<QString, QString> LcnCoreRuntime::cliProviderFor(const QString& moduleOrInstance) const {
-    for (const auto& m : m_cachedModules) {
+    const ModuleRows rows = lastRows();
+    for (const auto& m : *rows) {
         if (isCalled(m, moduleOrInstance)) {
             return {m.module.isEmpty() ? moduleOrInstance : m.module, m.instance};
         }
@@ -1778,21 +1813,21 @@ bool LcnCoreRuntime::ensureInstanceRunning(const QString& module, const QString&
     int backoffMs = 20;
     QString lastState;
     bool actedBefore = false;
-    // lcn_call's activator calls this on the store step's and the uninstall's threads, while the
-    // GUI thread reads the cache unlocked: this reads its own copy, and the cache is written only on
-    // the GUI thread, as before.
+    // lcn_call's activator calls this on the store step's and the uninstall's threads.
     const bool gui = logos::lcn::workers::onGuiThread();
     while (t.elapsed() < timeoutMs) {
+        const std::uint64_t reading = ++m_readings;
         std::optional<std::vector<ModuleRecordInfo>> rows = readModuleRows();
-        if (gui && rows) m_cachedModules = *rows;
+        if (rows) keepRows(*rows, reading);
         if (!rows && !gui) {
-            // Unread, off the GUI thread: nothing to go by (the cache is not this thread's), so ask
-            // again rather than act on nothing.
+            // Unread, off the GUI thread: what was read before may be from before the change that asks for this, so
+            // ask again rather than act on it.
             QThread::msleep(static_cast<unsigned long>(backoffMs));
             backoffMs = std::min(backoffMs * 2, 500);
             continue;
         }
-        const std::vector<ModuleRecordInfo>& seen = rows ? *rows : m_cachedModules;
+        const ModuleRows before = rows ? nullptr : lastRows();
+        const std::vector<ModuleRecordInfo>& seen = rows ? *rows : *before;
         const ModuleRecordInfo* rec = nullptr;
         for (const auto& m : seen) {
             if (m.instance == instance) {
@@ -1921,6 +1956,7 @@ std::optional<std::vector<logos::lcn::UninstallInstance>> LcnCoreRuntime::packag
         }
     }
     std::optional<std::vector<logos::lcn::InstanceRow>> rows;
+    const std::uint64_t reading = ++m_readings;
     if (std::optional<std::vector<ModuleRecordInfo>> records = readModuleRows()) {
         rows.emplace();
         for (const ModuleRecordInfo& r : *records) {
@@ -1932,7 +1968,7 @@ std::optional<std::vector<logos::lcn::UninstallInstance>> LcnCoreRuntime::packag
             }
             rows->push_back({r.instance, r.module, pkgName, pkgVer});
         }
-        if (logos::lcn::workers::onGuiThread()) m_cachedModules = std::move(*records);
+        keepRows(std::move(*records), reading);
     }
     const auto pair = viewPairFor(package);
     auto instances = logos::lcn::instancesToStop(rows, pair ? pair->backend : QString(), package, version);
@@ -2258,7 +2294,8 @@ std::optional<Value> appGrantCommand(std::string_view kind, const QString& targe
 
 void LcnCoreRuntime::settleBuiltInsOffThread(QObject* context,
                                              std::function<void(const std::vector<GrantNews>& news)> done) const {
-    const auto& all = m_config.names.all();
+    const auto known = names();
+    const auto& all = known->all();
     if (std::all_of(all.begin(), all.end(), [](const auto& n) { return n.former.empty(); })) return;
     auto news = std::make_shared<std::vector<GrantNews>>();
     logos::lcn::runOffThread(
@@ -2294,7 +2331,7 @@ void LcnCoreRuntime::settleBuiltInsOffThread(QObject* context,
             };
             ops.issue = [this, &contracts](const std::string& kind, const std::string& target, QString* err) {
                 const std::optional<Value> command =
-                    appGrantCommand(kind, QString::fromStdString(target), contracts, m_config.names);
+                    appGrantCommand(kind, QString::fromStdString(target), contracts, *names());
                 if (!command) {
                     setErr(err, QStringLiteral("its roots are unavailable"));
                     return false;
@@ -2317,7 +2354,7 @@ void LcnCoreRuntime::settleBuiltInsOffThread(QObject* context,
                                                 {}, {}, only, err);
             };
             ops.log = [](const QString& line) { qInfo().noquote() << "LcnCoreRuntime:" << line; };
-            *news = settleBuiltIns(m_config.names, {{"shell", contracts.consent}, {"intents", contracts.intents}}, ops);
+            *news = settleBuiltIns(*names(), {{"shell", contracts.consent}, {"intents", contracts.intents}}, ops);
             return true;
         },
         [this, news, done = std::move(done)](bool, const QString&) {
@@ -2576,8 +2613,8 @@ StoreOps LcnCoreRuntime::storeOps() const {
         }
         return true;
     };
-    // Its own list_modules calls, not listModuleRecords(): the store step runs off the GUI thread,
-    // and the cache is the GUI thread's. Narrowed to the module, every page (Fable's F4); a list that
+    // Its own list_modules calls, not listModuleRecords(), which gives an older list when it cannot read one.
+    // Narrowed to the module, every page (Fable's F4); a list that
     // cannot be read whole is "cannot tell", which refuses. The pin still follows in its own call:
     // the guard that closes that gap is logosd's (basecamp-fixes' set-package-pin proposal).
     ops.hasInstance = [ctl](const QString& module, QString* err) -> std::optional<bool> {
@@ -2690,7 +2727,7 @@ StoreOps LcnCoreRuntime::storeOps() const {
         //      and `<app>_backend -> intents_module` (`invoke_intent`, `get_intent_result`,
         //      `cancel_intent`) via `lcn_call` `grant issue` (revoked by `UninstallOrder`'s
         //      `grantsIssuedByCli`).
-        ops.issueGrants = [ctl, cli, names = m_config.names, verifiedViews, verifiedBackends, contracts](
+        ops.issueGrants = [ctl, cli, names = *names(), verifiedViews, verifiedBackends, contracts](
                               const QJsonObject&, const QMap<QString, QString>& createdInstances,
                               QString* err) -> bool {
             if (!ctl) {
