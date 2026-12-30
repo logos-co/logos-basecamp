@@ -143,9 +143,14 @@ int main(int argc, char** argv) {
             say("pin", ok ? QStringLiteral("logosd says ok") : QStringLiteral("refused"));
             if (pins == 1 && !late) {
                 MainUIBackend window(&node, profile);
+                bool told = false;
                 QObject::connect(&window, &MainUIBackend::repositoryOperationCompleted, &window,
-                                 [](const QString&, const QString&, bool read, const QString& error) { say("refresh", read ? QStringLiteral("read") : error); });
+                                 [&told](const QString&, const QString&, bool read, const QString& error) {
+                                     say("refresh", read ? QStringLiteral("read") : error);
+                                     told = true;
+                                 });
                 window.refreshCatalogs();
+                until("catalogue", [&told] { return told; }, 60);
             }
             return ok;
         };

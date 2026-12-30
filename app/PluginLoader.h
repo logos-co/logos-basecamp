@@ -73,7 +73,7 @@ public:
 
     // Re-check open views (Fable, 2026-12-10): reads view-pairs and reports, by
     // openViewNoLongerHolds, each open view whose opening no longer holds. The shell calls it when the
-    // installed set may have changed; every opening's own read checks them too.
+    // installed set may have changed; every opening's own read checks them too. Read beside the window.
     void recheckOpenViews();
     // The view is gone (closed, unloaded or stopped for good): nothing to re-check.
     void viewClosed(const QString& name);
@@ -125,6 +125,7 @@ private:
     // may predate what that view was opened on; the next one checks it.
     QTimer* m_openViewsCheck = nullptr;
     bool m_pollInFlight = false;
+    bool m_pollAgain = false;   // asked for while one was out, which may be from before the change
     quint64 m_viewsOpened = 0;
     QElapsedTimer m_clock;  // for OpenViewDecisions' failed reads
     qint64 nowMs() const;

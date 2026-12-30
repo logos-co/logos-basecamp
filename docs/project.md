@@ -145,6 +145,9 @@ Every desktop build has the two managers built in. The other apps are in the off
   `MainUIBackend` owns `CoreModuleManager`, `UIPluginManager`, and `PackageCoordinator` as Qt children (reverse-order
   teardown guarantees `PackageCoordinator` stops emitting before `UIPluginManager` detaches views and
   `CoreModuleManager` closes runtime handles).
+  The lists that the pages show (installed apps, apps to install, modules and their load) are read on threads beside the window
+  (`logos::lcn::runOffThread`), one reading of each at a time, so that a `logosd` or a Package Manager that says nothing does not
+  stop the window. The pages show what was read last, and a `basecamp://app/` link waits for a list from after it came.
 - **`FormAViewManager` / `FormBViewManager`:** Manages view surface lifecycles:
   - In **Form A**, embeds Wayland surfaces received by `FormACompositor` over the Runtime-created `"surface"`
     socketpair and enforces `wl_shm` `SIGBUS` handling and trusted-dialog keyboard focus revocation.

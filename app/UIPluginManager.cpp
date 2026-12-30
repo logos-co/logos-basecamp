@@ -557,11 +557,6 @@ void UIPluginManager::unloadCoreModule(const QString& moduleName)
     }, Qt::QueuedConnection);
 }
 
-void UIPluginManager::refreshUiModules()
-{
-    if (m_packageCoordinator) m_packageCoordinator->refresh();
-}
-
 bool UIPluginManager::isShellInternalApp(const QString& name) const
 {
     if (name == QLatin1String("main_ui")) return true;

@@ -2,6 +2,7 @@
 
 #include "InspectorArgs.h"
 #include "lcn/GrantBuilder.h"
+#include "lcn/UninstallOrder.h"
 #include "utils/BuiltInApps.h"
 #include "utils/InstalledIntegrity.h"
 #include "utils/LogosBasecampPaths.h"
@@ -15,6 +16,9 @@
 #include <QSet>
 #include <QTimer>
 #include <QVariantList>
+
+#include <memory>
+#include <utility>
 
 namespace {
 
@@ -113,24 +117,32 @@ logos::lcn::LcnCoreRuntime* CoreModuleManager::lcnRuntime() const
 
 QStringList CoreModuleManager::knownModules() const
 {
-    return m_core->knownModules();
+    const auto* lcn = lcnRuntime();
+    return lcn ? lcn->knownModulesAsRead() : m_core->knownModules();
 }
 
 QStringList CoreModuleManager::loadedModules() const
 {
-    return m_core->loadedModules();
+    const auto* lcn = lcnRuntime();
+    return lcn ? lcn->loadedModulesAsRead() : m_core->loadedModules();
 }
 
 bool CoreModuleManager::moduleRuns(const QString& module) const
 {
-    auto* lcn = lcnRuntime();
-    return lcn ? lcn->moduleRuns(module) : m_core->loadedModules().contains(module);
+    const auto* lcn = lcnRuntime();
+    return lcn ? lcn->moduleRunsAsRead(module) : m_core->loadedModules().contains(module);
+}
+
+QString CoreModuleManager::modulesInfoJson() const
+{
+    const auto* lcn = lcnRuntime();
+    return lcn ? lcn->modulesInfoAsRead() : m_core->modulesInfoJson();
 }
 
 bool CoreModuleManager::modulesUnknown() const
 {
     auto* lcn = lcnRuntime();
-    return lcn && lcn->isWaiting();
+    return lcn && (lcn->isWaiting() || !lcn->hasModules());
 }
 
 bool CoreModuleManager::loadModule(const QString& name)
@@ -146,7 +158,7 @@ void CoreModuleManager::loadModuleInBackground(const QString& name, std::functio
         return;
     }
     logos::integrity::preflightInBackground(
-        m_core->modulesInfoJson(), name, m_installedModulesRoot, this,
+        modulesInfoJson(), name, m_installedModulesRoot, this,
         [this, name, done](const logos::integrity::Preflight& check) {
             const bool loaded = loadPreflighted(name, check);
             if (done) done(loaded);
@@ -218,13 +230,43 @@ QVariantMap CoreModuleManager::moduleStats(const QString& name) const
     return m_moduleStats.value(name);
 }
 
-void CoreModuleManager::refresh()
+void CoreModuleManager::refresh(std::function<void()> then)
 {
+    // No copy of a built-in is looked for in logosd's list: it names no folder.
+    if (lcnRuntime()) {
+        if (then) m_afterRefresh.append(std::move(then));
+        m_refreshAsked = true;
+        readModules();
+        return;
+    }
     m_core->refreshModules();
     for (const auto& copy : logos::builtin::setAsideFromCore(*m_core, m_installedModulesRoot,
                                                              LogosBasecampPaths::setAsideDirectory()))
         emit builtInCopySetAside(copy.name, copy.from, copy.to, copy.loaded);
     emit coreModulesChanged();
+    if (then) then();
+}
+
+void CoreModuleManager::readModules()
+{
+    if (m_reading) return;
+    m_reading = true;
+    m_refreshAsked = false;
+    auto* lcn = lcnRuntime();
+    auto stats = std::make_shared<QVariantList>();
+    logos::lcn::runOffThread(
+        this,
+        [lcn, stats](QString*) {
+            *stats = lcn->allStats();
+            lcn->refreshModules();
+            return true;
+        },
+        [this, stats, asked = std::exchange(m_afterRefresh, {})](bool, const QString&) {
+            m_reading = false;
+            takeStats(*stats);
+            for (const auto& then : asked) then();
+            if (m_refreshAsked) readModules();
+        });
 }
 
 QString CoreModuleManager::getMethods(const QString& moduleName)
@@ -424,8 +466,12 @@ bool CoreModuleManager::switchNodeMode(const logos::lcn::NodeConnectionConfig& c
 
 void CoreModuleManager::updateModuleStats()
 {
-    const QVariantList allStats = m_core->allStats();
+    if (lcnRuntime()) readModules();
+    else takeStats(m_core->allStats());
+}
 
+void CoreModuleManager::takeStats(const QVariantList& allStats)
+{
     for (const QVariant& entry : allStats) {
         const QVariantMap moduleObj = entry.toMap();
         const QString name = moduleObj.value(QStringLiteral("name")).toString();

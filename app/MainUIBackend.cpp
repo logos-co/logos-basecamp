@@ -246,14 +246,6 @@ MainUIBackend::MainUIBackend(ICoreRuntime* core,
     // model's own dataChanged/modelReset signals rather than any signal here.
     connect(m_uiPluginManager, &UIPluginManager::uiModulesChanged,
             this,              &MainUIBackend::refreshUiModulesModel);
-    // Clear the Modules Reload overlay once the user-initiated UI refresh
-    // lands its first uiModulesChanged (list is already updated by then).
-    connect(m_uiPluginManager, &UIPluginManager::uiModulesChanged,
-            this, [this]() {
-                if (!m_pendingUiModulesRefresh) return;
-                m_pendingUiModulesRefresh = false;
-                endModulesLoading();
-            });
     reemit(m_uiPluginManager, &UIPluginManager::launcherAppsChanged,
            this,              &MainUIBackend::launcherAppsChanged);
     reemit(m_uiPluginManager, &UIPluginManager::recentlyClosedAppsChanged,
@@ -504,12 +496,11 @@ void MainUIBackend::loadCoreModule(const QString& n)          { m_uiPluginManage
 void MainUIBackend::unloadCoreModule(const QString& n)        { m_uiPluginManager->unloadCoreModule(n); }
 void MainUIBackend::refreshUiModules()
 {
-    if (!m_pendingUiModulesRefresh) {
-        beginModulesLoading();
-        m_pendingUiModulesRefresh = true;
-    }
-    m_uiPluginManager->refreshUiModules();
+    // The page's overlay stays until the list has been read, or could not be.
+    beginModulesLoading();
+    m_packageCoordinator->whenInstalledRead([this]() { endModulesLoading(); });
 }
+void MainUIBackend::whenAppsRead(std::function<void()> then) { m_packageCoordinator->whenInstalledRead(std::move(then)); }
 void MainUIBackend::onAppLauncherClicked(const QString& n)    { m_uiPluginManager->onAppLauncherClicked(n); }
 void MainUIBackend::setWorkspaceApp(const QString& n)         { m_uiPluginManager->setWorkspaceApp(n); }
 void MainUIBackend::setOverlayActive(bool active)             { m_overlayActive = active; }
@@ -1141,7 +1132,7 @@ void MainUIBackend::pushInstalledToIntentsModule()
             {QStringLiteral("iconSource"), icon}});
     }
     if (m_core) {
-        for (const QJsonValue& v : QJsonDocument::fromJson(m_core->modulesInfoJson().toUtf8()).array()) {
+        for (const QJsonValue& v : QJsonDocument::fromJson(m_coreModuleManager->modulesInfoJson().toUtf8()).array()) {
             const QJsonObject module = v.toObject();
             const QString name = module.value(QStringLiteral("name")).toString();
             if (name.isEmpty() || plugins.contains(name) || m_uiPluginManager->isAppBackend(name)) continue;
@@ -1637,8 +1628,7 @@ void MainUIBackend::retryStorage()                                         { m_p
 void MainUIBackend::refreshCoreModules()
 {
     beginModulesLoading();
-    m_coreModuleManager->refresh();
-    QTimer::singleShot(0, this, [this]() { endModulesLoading(); });
+    m_coreModuleManager->refresh([this]() { endModulesLoading(); });
 }
 QString MainUIBackend::getCoreModuleMethods(const QString& n)       { return m_coreModuleManager->getMethods(n); }
 QString MainUIBackend::getCoreModuleEvents(const QString& n)        { return m_coreModuleManager->getEvents(n); }

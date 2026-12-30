@@ -82,7 +82,6 @@ public slots:
     void loadCoreModule(const QString& moduleName);
     void unloadCoreModule(const QString& moduleName);
 
-    Q_INVOKABLE void refreshUiModules();
 
     void onAppLauncherClicked(const QString& appName);
 

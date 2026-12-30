@@ -918,32 +918,48 @@ public:
 
     // Handles a `basecamp://` link on the Qt GUI thread strictly via `LinkUrlInbox` ->
     // `LinkRequestCoordinator` (`B1A-R4`, `docs/presentation-profile.md` §6):
-    //   - Invalid URLs emit `linkFailed` (no untrusted URL echoed) and return `{false, reason}`.
+    //   - Invalid URLs emit `linkFailed` (no untrusted URL echoed) and answer `false` with the reason.
     //   - `basecamp://app/<name>` goes through `MainUIBackend::beginAppLaunch` (admitted app
     //     registry check + startup park deadline, NEVER arbitrary Runtime module starts).
     //   - `basecamp://intent/<name>?p=...` routes as untrusted requester `"logos_link"` enforcing
-    //     `"web": true` opt-in, emitting `linkFailed` on refusal and returning `{false, reason}`!
-    std::pair<bool, std::string> handleLinkUrlOnGui(const std::string& rawUrl) {
+    //     `"web": true` opt-in, emitting `linkFailed` on refusal and answering `false` with the reason!
+    using LinkAnswer = std::function<void(bool accepted, const std::string& reason)>;
+    void handleLinkUrlOnGui(const std::string& rawUrl, LinkAnswer answer = {}) {
+        if (!answer) answer = [](bool, const std::string&) {};
         const QString qurl = QString::fromUtf8(rawUrl.data(), static_cast<qsizetype>(rawUrl.size()));
         const auto parsed = LinkUrl::parse(qurl);
         if (parsed.kind == LinkUrl::Request::Invalid) {
             // Post so `LinkRequestCoordinator` emits `linkFailed` -> `linkFailedToast`!
             LinkUrlInbox::instance().post(qurl);
-            return {false, parsed.error.isEmpty() ? "invalid basecamp:// URL" : parsed.error.toStdString()};
+            answer(false, parsed.error.isEmpty() ? "invalid basecamp:// URL" : parsed.error.toStdString());
+            return;
         }
 
         if (!m_window || !m_window->backend()) {
             LinkUrlInbox::instance().post(qurl);
-            return {true, {}};
+            answer(true, {});
+            return;
         }
 
         // [B1A-R10] Refresh installed Q5 package inventory before handling `basecamp://app/<name>`
-        // so apps installed while the shell is running are immediately discoverable.
+        // so apps installed while the shell is running are immediately discoverable. The link waits for
+        // it, and the window does not.
         if (parsed.kind == LinkUrl::Request::Intent &&
             parsed.intent == ShellIntents::kAppLaunchIntent) {
-            m_window->backend()->refreshUiModules();
+            const auto waiting = std::make_shared<LinkAnswer>(std::move(answer));
+            m_linksWaiting.push_back(waiting);
+            QPointer<ShellWindowController> self(this);   // a late window may outlive this controller
+            m_window->backend()->whenAppsRead([self, qurl, waiting]() {
+                if (!self || self->m_stopping.load(std::memory_order_acquire)) return;   // teardown() has answered
+                std::erase(self->m_linksWaiting, waiting);
+                self->passLink(qurl, *waiting);
+            });
+            return;
         }
+        passLink(qurl, answer);
+    }
 
+    void passLink(const QString& qurl, const LinkAnswer& answer) {
         QString syncFailure;
         const QMetaObject::Connection failConn = QObject::connect(
             m_window->backend(), &MainUIBackend::linkFailed, this,
@@ -954,10 +970,7 @@ public:
         LinkUrlInbox::instance().post(qurl);
         QObject::disconnect(failConn);
 
-        if (!syncFailure.isEmpty()) {
-            return {false, syncFailure.toStdString()};
-        }
-        return {true, {}};
+        answer(syncFailure.isEmpty(), syncFailure.toStdString());
     }
 
     // Another package's launcher found this session running. Any program of the account can say so: the version is
@@ -1000,6 +1013,7 @@ public:
                 if (w) w(false);
             }
         }
+        for (const auto& answer : std::exchange(m_linksWaiting, {})) (*answer)(false, "shell stopped");
 
         if (QCoreApplication* app = QCoreApplication::instance()) {
             app->removeEventFilter(this);
@@ -1065,7 +1079,7 @@ protected:
             auto* foe = static_cast<QFileOpenEvent*>(event);
             const QString u = foe->url().toString();
             if (!u.isEmpty()) {
-                (void)handleLinkUrlOnGui(u.toStdString());
+                handleLinkUrlOnGui(u.toStdString());
                 return true;
             }
         } else if (watched == m_window.get() && event->type() == QEvent::Close) {
@@ -1472,7 +1486,7 @@ private:
                         names.sort();
                         if (names != m_lastKnownInstances) {
                             m_lastKnownInstances = names;
-                            m_window->backend()->refreshUiModules();
+                            m_window->backend()->whenAppsRead();
                         }
                         lookAtApps();
                     });
@@ -1504,8 +1518,9 @@ private:
                                                       QDateTime::currentMSecsSinceEpoch())) {
             *m_restartedFor = QString::fromStdString(*app);
             m_window->restoreWindow();
-            if (const auto [ok, why] = handleLinkUrlOnGui(LinkUrl::forApp(QString::fromStdString(*app)).toStdString()); !ok)
-                qWarning().noquote() << "basecamp_shell: the app that the window was restarted for does not open:" << QString::fromStdString(why);
+            handleLinkUrlOnGui(LinkUrl::forApp(QString::fromStdString(*app)).toStdString(), [](bool ok, const std::string& why) {
+                if (!ok) qWarning().noquote() << "basecamp_shell: the app that the window was restarted for does not open:" << QString::fromStdString(why);
+            });
         }
 
         // 8. After an update of Basecamp the apps' grants go over to the present built-ins (BuiltInGrants.h).
@@ -1529,7 +1544,7 @@ private:
         if (m_consent) m_consent->setLocalRuntimeId(m_core->runtimeInstanceId().toStdString());
         if (!m_window || !m_window->backend()) return;   // not started yet: the rest comes with the start
         m_window->backend()->refreshNodeStatus();
-        m_window->backend()->refreshUiModules();
+        m_window->backend()->whenAppsRead();
         settleBuiltIns();
         lookAtApps();
         tellOwnRules();
@@ -1778,6 +1793,7 @@ private:
     std::atomic<bool> m_stopping{false};
     std::mutex m_waitMu;
     std::vector<std::function<void(bool)>> m_windowWaiters;
+    std::vector<std::shared_ptr<LinkAnswer>> m_linksWaiting;   // GUI thread; for the list of the installed apps
 
     std::unique_ptr<ShellRuntimeAdapter> m_runtime;
     std::unique_ptr<logos::lcn::LcnCoreRuntime> m_core;
@@ -1939,7 +1955,7 @@ BasecampShellModule::open_link(logos::sdk::Invocation /*inv*/,
                 finish({false, "shell stopped"});
                 return;
             }
-            finish(ctrl->handleLinkUrlOnGui(url));
+            ctrl->handleLinkUrlOnGui(url, [finish](bool ok, const std::string& why) { finish({ok, why}); });
         },
         Qt::QueuedConnection);
 

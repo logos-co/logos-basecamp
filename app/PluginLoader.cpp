@@ -39,6 +39,7 @@
 #include <algorithm>
 #include <cmath>
 #include <memory>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -611,24 +612,14 @@ void PluginLoader::viewClosed(const QString& name)
 
 void PluginLoader::recheckOpenViews()
 {
-    if (m_openViews.empty()) return;
-#ifndef LOGOS_MOCK_BACKEND  // the fixture backend has no node, so no view-pairs
-    auto* rt = m_coreModuleManager ? m_coreModuleManager->lcnRuntime() : nullptr;
-    if (!rt) return;
-    QString err;
-    const auto now = rt->viewPairs(&err);
-    if (!now) {
-        recheckFailed(err);
-        return;
-    }
-    checkOpenViews(*now);
-#endif
+    if (m_pollInFlight) m_pollAgain = true;
+    else pollOpenViews();
 }
 
 void PluginLoader::pollOpenViews()
 {
     if (m_openViews.empty() || m_pollInFlight) return;
-#ifndef LOGOS_MOCK_BACKEND
+#ifndef LOGOS_MOCK_BACKEND  // the fixture backend has no node, so no view-pairs
     auto* rt = m_coreModuleManager ? m_coreModuleManager->lcnRuntime() : nullptr;
     if (!rt) return;
     m_pollInFlight = true;
@@ -641,12 +632,11 @@ void PluginLoader::pollOpenViews()
         QMetaObject::invokeMethod(qApp, [self, now = std::move(now), err, opened]() {
             if (!self) return;
             self->m_pollInFlight = false;
-            if (self->m_viewsOpened != opened) return;
-            if (!now) {
-                self->recheckFailed(err);
-                return;
+            if (self->m_viewsOpened == opened) {
+                if (now) self->checkOpenViews(*now);
+                else self->recheckFailed(err);
             }
-            self->checkOpenViews(*now);
+            if (std::exchange(self->m_pollAgain, false)) self->pollOpenViews();
         }, Qt::QueuedConnection);
     });
 #endif

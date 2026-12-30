@@ -28,6 +28,7 @@
 #include <QPointer>
 #include <QTimer>
 
+#include <memory>
 #include <utility>
 
 namespace {
@@ -60,6 +61,9 @@ PackageCoordinator::PackageCoordinator(CoreModuleManager* coreModuleManager,
     , m_appsModel(appsModel)
 {
     configureTrust();
+    m_askAgain.setSingleShot(true);
+    m_askAgain.setInterval(kAskAgainMs);
+    connect(&m_askAgain, &QTimer::timeout, this, &PackageCoordinator::readInstalled);
 }
 
 PackageCoordinator::~PackageCoordinator() = default;
@@ -535,36 +539,104 @@ void PackageCoordinator::shellIntentEnded(const QString& dispatchId)
     }
 }
 
-void PackageCoordinator::refresh()
+void PackageCoordinator::refresh() { whenInstalledRead({}); }
+
+void PackageCoordinator::whenInstalledRead(std::function<void()> then)
 {
+    if (then) m_waitingForInstalled.append(std::move(then));
     if (qEnvironmentVariableIsSet("LOGOS_MOCK_FIXTURE")) {
         loadFromMockFixture();
-    } else {
-        loadFromLiveDaemon();
+        tellInstalledRead(std::exchange(m_waitingForInstalled, {}));
+        return;
     }
+    m_installedAsked = true;
+    readInstalled();
+}
+
+void PackageCoordinator::tellInstalledRead(const QList<std::function<void()>>& waiting)
+{
+    for (const auto& then : waiting) then();
+}
+
+void PackageCoordinator::readInstalled()
+{
+    if (m_readingInstalled) return;
+    m_installedAsked = false;
+    m_askAgain.stop();
+    const auto waiting = std::exchange(m_waitingForInstalled, {});
+    auto* lcn = m_coreModuleManager ? m_coreModuleManager->lcnRuntime() : nullptr;
+    if (!lcn) {
+        takeInstalled({}, {});
+        tellInstalledRead(waiting);
+        return;
+    }
+    m_readingInstalled = true;
+    if (!m_dependencyDataReady && !std::exchange(m_installedUnknown, true)) emit installedUnknownChanged();
+    auto packages = std::make_shared<QVariantList>();
+    logos::lcn::runOffThread(
+        this,
+        [lcn, packages](QString* why) {
+            *packages = lcn->listInstalledPackages(why);
+            lcn->refreshModules();   // takeInstalled() goes by both lists
+            return why->isEmpty();
+        },
+        [this, packages, waiting](bool, const QString& why) {
+            m_readingInstalled = false;
+            takeInstalled(*packages, why);
+            tellInstalledRead(waiting);
+            if (m_installedAsked) readInstalled();
+        });
+}
+
+void PackageCoordinator::setAppsLoading(bool loading)
+{
+    if (std::exchange(m_appsLoading, loading) != loading) emit appsLoadingChanged();
 }
 
 void PackageCoordinator::requestCatalog()
 {
-    if (m_catalogFetched) return;
-    m_catalogError.clear();
+    if (m_catalogFetched || m_readingCatalog) return;
     if (qEnvironmentVariableIsSet("LOGOS_MOCK_FIXTURE")) {
         const QVariantMap calls = readMockFixtureCalls();
         applyCatalogRows(calls.value(QStringLiteral("package_downloader.getCatalog")).toList());
         m_repositories = calls.value(QStringLiteral("package_downloader.getRepositories")).toList();
         emit repositoriesChanged();
-    } else if (auto* lcn = m_coreModuleManager ? m_coreModuleManager->lcnRuntime() : nullptr) {
-        const QVariantList rows = lcn->listAvailablePackages(&m_catalogError);
-        if (m_catalogError.isEmpty()) applyCatalogRows(rows);
-        else qWarning().noquote() << "PackageCoordinator: the list of packages was not read:" << m_catalogError;
+        catalogRead({});
+        return;
     }
+    auto* lcn = m_coreModuleManager ? m_coreModuleManager->lcnRuntime() : nullptr;
+    if (!lcn) {
+        catalogRead({});
+        return;
+    }
+    m_readingCatalog = true;
+    setAppsLoading(true);
+    auto rows = std::make_shared<QVariantList>();
+    logos::lcn::runOffThread(
+        this,
+        [lcn, rows](QString* why) {
+            *rows = lcn->listAvailablePackages(why);
+            return why->isEmpty();
+        },
+        [this, rows](bool ok, const QString& why) {
+            m_readingCatalog = false;
+            if (ok) applyCatalogRows(*rows);
+            else qWarning().noquote() << "PackageCoordinator: the list of packages was not read:" << why;
+            if (std::exchange(m_catalogAgain, false)) requestCatalog();
+            else catalogRead(why);
+        });
+}
+
+void PackageCoordinator::catalogRead(const QString& why)
+{
     // What was not read is asked for again by whoever needs it next. Those who wait get their answer now all the same.
-    m_catalogFetched = m_catalogError.isEmpty();
-    const auto waiters = std::move(m_waitingForCatalog);
-    m_waitingForCatalog.clear();
-    for (const auto& fn : waiters) {
+    m_catalogFetched = why.isEmpty();
+    setAppsLoading(false);
+    for (const auto& fn : std::exchange(m_waitingForCatalog, {})) {
         if (fn) fn();
     }
+    if (std::exchange(m_tellCatalogRead, false))
+        emit repositoryOperationCompleted(QStringLiteral("refresh"), QString(), why.isEmpty(), logos::lcn::withWayOut(why));
 }
 
 void PackageCoordinator::whenCatalogLoaded(std::function<void()> then)
@@ -597,19 +669,16 @@ void PackageCoordinator::loadFromMockFixture()
     }
 }
 
-void PackageCoordinator::loadFromLiveDaemon()
+void PackageCoordinator::takeInstalled(QVariantList installed, const QString& why)
 {
-    QVariantList installed;
     QVariantList uiPlugins;
     bool read = true;
 
     if (auto* lcn = m_coreModuleManager ? m_coreModuleManager->lcnRuntime() : nullptr) {
-        QString err;
-        installed = lcn->listInstalledPackages(&err);
         // No answer is not "nothing is installed": what was known stays. A node without a Package Manager has no packages.
-        read = err.isEmpty() || !lcn->hasPackageManager();
+        read = why.isEmpty() || !lcn->hasPackageManager();
         if (!read) {
-            qWarning().noquote() << "PackageCoordinator: the installed packages could not be read, and are asked for again:" << err;
+            qWarning().noquote() << "PackageCoordinator: the installed packages could not be read, and are asked for again:" << why;
             installed = m_installedPackagesCache;
         }
 
@@ -618,7 +687,8 @@ void PackageCoordinator::loadFromLiveDaemon()
         // `<view_module>/view.cbor` resource folder appear as UI apps in `uiPlugins` (visible in
         // Basecamp's sidebar and reachable via `basecamp://app/<pkg>`).
         QSet<QString> rcModules;
-        for (const auto& rec : lcn->listModuleRecords()) {
+        const auto records = lcn->lastRows();
+        for (const auto& rec : *records) {
             if (!rec.module.isEmpty()) rcModules.insert(rec.module);
         }
 
@@ -774,31 +844,7 @@ void PackageCoordinator::loadFromLiveDaemon()
 
     scanLocalUiPlugins(uiPlugins);
     applyInstalledInventory(installed, uiPlugins, read);
-    if (!read) askForInstalledAgain();
-}
-
-void PackageCoordinator::askForInstalledAgain()
-{
-    if (m_askingForInstalled) return;
-    m_askingForInstalled = true;
-    QTimer::singleShot(kAskAgainMs, this, [this]() {
-        auto* lcn = m_coreModuleManager ? m_coreModuleManager->lcnRuntime() : nullptr;
-        if (!lcn) {
-            m_askingForInstalled = false;
-            return;
-        }
-        logos::lcn::runOffThread(
-            this,
-            [lcn](QString* err) {
-                (void)lcn->listInstalledPackages(err);
-                return err->isEmpty();
-            },
-            [this](bool ok, const QString&) {
-                m_askingForInstalled = false;
-                if (ok) refresh();
-                else askForInstalledAgain();
-            });
-    });
+    if (!read) m_askAgain.start();
 }
 
 void PackageCoordinator::scanLocalUiPlugins(QVariantList& uiPluginsOut) const
@@ -1043,8 +1089,9 @@ void PackageCoordinator::refreshRepositories()
 void PackageCoordinator::refreshCatalogs()
 {
     m_catalogFetched = false;
-    requestCatalog();
-    emit repositoryOperationCompleted(QStringLiteral("refresh"), QString(), m_catalogFetched, logos::lcn::withWayOut(m_catalogError));
+    m_tellCatalogRead = true;
+    if (m_readingCatalog) m_catalogAgain = true;   // the one that is out may be from before the change
+    else requestCatalog();
 }
 
 void PackageCoordinator::removeRepository(const QString& url)

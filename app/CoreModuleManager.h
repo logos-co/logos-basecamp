@@ -5,6 +5,7 @@
 #include "utils/InstalledPlacement.h"
 
 #include <QHash>
+#include <QList>
 #include <QMap>
 #include <QMutex>
 #include <QObject>
@@ -34,14 +35,17 @@ public:
     ICoreRuntime* coreRuntime() const { return m_core; }
     logos::lcn::LcnCoreRuntime* lcnRuntime() const;
 
-    // Thin wrappers over ICoreRuntime.
+    // Thin wrappers over ICoreRuntime. With logosd these three give the list that was read last and ask nobody: every page
+    // and every signal calls them on the window's thread, which would stand still while logosd does not answer. The list
+    // is read again beside the window, every two seconds and by refresh(), and after each start and stop made here.
     QStringList knownModules() const;
     QStringList loadedModules() const;
     // Whether an instance of `module` runs. loadedModules() has the instances' names, which need
     // not be their modules'.
     bool moduleRuns(const QString& module) const;
-    // While logosd's first answer is awaited nobody knows what runs.
+    // Until logosd has given its list once, nobody knows what runs.
     bool modulesUnknown() const;
+    QString modulesInfoJson() const;
     bool loadModule(const QString& name);
     void loadModuleInBackground(const QString& name, std::function<void(bool)> done);
     logos::integrity::Preflight lastRefusal(const QString& name) const;
@@ -54,8 +58,8 @@ public:
     // Cached as of the last 2s stats tick (host-stats).
     QVariantMap moduleStats(const QString& name) const;
 
-    // Re-scans / refreshes module list from logosd, then emits coreModulesChanged().
-    Q_INVOKABLE void refresh();
+    // Reads the module list from logosd, beside the window, then emits coreModulesChanged() and calls `then`.
+    void refresh(std::function<void()> then = {});
 
     // Schema-aware CBOR/CDDL introspection (via basecamp-inspector.sock `[BC-C2]`),
     // serialised to JSON for QML's Module Inspector.
@@ -94,6 +98,9 @@ private slots:
     void updateModuleStats();
 
 private:
+    // One reading at a time, load figures and modules, on a thread of its own.
+    void readModules();
+    void takeStats(const QVariantList& allStats);
     bool loadPreflighted(const QString& name, const logos::integrity::Preflight& check);
 
     QString m_installedModulesRoot;
@@ -102,4 +109,7 @@ private:
     ICoreRuntime* m_core = nullptr;  // not owned; owned by main()
     QTimer* m_statsTimer = nullptr;  // owned (parent=this)
     QMap<QString, QVariantMap> m_moduleStats;
+    bool m_reading = false;
+    bool m_refreshAsked = false;   // since the reading that is out began: that one may be from before the change
+    QList<std::function<void()>> m_afterRefresh;
 };

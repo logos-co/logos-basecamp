@@ -10,10 +10,12 @@
 
 #include <QDateTime>
 #include <QHash>
+#include <QList>
 #include <QMap>
 #include <QObject>
 #include <QSet>
 #include <QStringList>
+#include <QTimer>
 #include <QVariantList>
 #include <QVariantMap>
 
@@ -59,6 +61,7 @@ public:
     QString storageError() const { return m_storageError; }
     QVariantMap repositorySource(const QString& repositoryUrl) const;
 
+    // The packages that can be installed are being read.
     bool appsLoading() const { return m_appsLoading; }
     bool dependencyDataReady() const { return m_dependencyDataReady; }
     // Whether this node's Package Manager was asked for the installed packages and has never answered. "Nothing is
@@ -125,7 +128,11 @@ public slots:
     Q_INVOKABLE void cancelMultiUninstall(const QStringList& moduleNames);
     Q_INVOKABLE void cancelPendingAction(const QString& moduleName);
 
+    // Each reads its list from logosd on a thread beside the window, one reading at a time: the Package Manager may take up to
+    // half a minute not to answer. What is asked while one is out that may be from before the change is read again after it.
     Q_INVOKABLE void refresh();
+    // The same, then `then`, whether or not there was an answer. The list is one that was asked for after this call.
+    void whenInstalledRead(std::function<void()> then);
     Q_INVOKABLE void requestCatalog();
     void whenCatalogLoaded(std::function<void()> then);
     bool catalogFetched() const { return m_catalogFetched; }
@@ -217,13 +224,16 @@ private:
     void finishIntent(const QString& requestId, bool ok, const QString& error = QString(),
                       const QVariant& data = QVariant(), std::function<void(bool heard)> heard = {});
     void loadFromMockFixture();
-    void loadFromLiveDaemon();
+    void readInstalled();
+    // `why`: why there was no answer.
+    void takeInstalled(QVariantList installed, const QString& why);
+    static void tellInstalledRead(const QList<std::function<void()>>& waiting);
+    void catalogRead(const QString& why);
+    void setAppsLoading(bool loading);
     void scanLocalUiPlugins(QVariantList& uiPluginsOut) const;
     // `read`: the packages are an answer of now, not what was known before.
     void applyInstalledInventory(const QVariantList& installedPackages,
                                  const QVariantList& uiPlugins, bool read = true);
-    // A read that failed is asked again, away from the GUI thread, until one succeeds.
-    void askForInstalledAgain();
     void applyCatalogRows(const QVariantList& catalog);
     // Unloads the package's app and modules, then uninstalls it in logosd's order
     // (LcnCoreRuntime::uninstallPackageOffThread, away from the GUI thread). `done(false, error)` when
@@ -282,9 +292,14 @@ private:
     bool m_appsLoading = false;
     bool m_dependencyDataReady = false;
     bool m_installedUnknown = false;
-    bool m_askingForInstalled = false;
+    bool m_readingInstalled = false;
+    bool m_installedAsked = false;   // since the reading that is out began
+    QTimer m_askAgain;   // after a reading that failed, until one succeeds
+    QList<std::function<void()>> m_waitingForInstalled;
     bool m_catalogFetched = false;
-    QString m_catalogError;   // why the last time gave no list
+    bool m_readingCatalog = false;
+    bool m_catalogAgain = false;
+    bool m_tellCatalogRead = false;   // a refresh was asked for: its end is told
     QList<std::function<void()>> m_waitingForCatalog;
 
     logos::trust::PublisherKeyring* m_publisherKeyring = nullptr;

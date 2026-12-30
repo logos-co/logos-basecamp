@@ -379,6 +379,8 @@ public slots:
     // UI Modules refresh — forwarded to UIPluginManager which in turn asks
     // PackageCoordinator to rescan the catalog (PackageCoordinator owns the IPC).
     Q_INVOKABLE void refreshUiModules();
+    // The apps are read again without the page's overlay, then `then`. What it finds is a list from after this call.
+    void whenAppsRead(std::function<void()> then = {});
 
     // App Launcher operations — delegated to UIPluginManager.
     void onAppLauncherClicked(const QString& appName);
@@ -693,5 +695,4 @@ private:
 
     // Settings → Modules Reload overlay (see modulesLoading Q_PROPERTY).
     int  m_modulesLoadingCount = 0;
-    bool m_pendingUiModulesRefresh = false;
 };

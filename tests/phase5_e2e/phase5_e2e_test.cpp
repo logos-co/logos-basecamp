@@ -654,6 +654,7 @@ private slots:
         source->fail(error);
 
         loader.recheckOpenViews();  // 1, at 0 s: the shell's re-check
+        QTRY_VERIFY_WITH_TIMEOUT(!loader.pollInFlightForTesting() && !source->failedReads().isEmpty(), 5000);
         clockMs = 10000;
         loader.load(request(QStringLiteral("q9_refused")));  // 2, at 10 s: an opening's own read
         QTRY_VERIFY_WITH_TIMEOUT(!failed.isEmpty(), 5000);
@@ -666,7 +667,7 @@ private slots:
         clockMs = 31000;  // 3: the poll
 
         QTRY_VERIFY_WITH_TIMEOUT(!closed.isEmpty(), 8000);
-        QCOMPARE(source->failedReads(), QStringLiteral("0 window, 10000 window, 31000 worker"));
+        QCOMPARE(source->failedReads(), QStringLiteral("0 worker, 10000 window, 31000 worker"));
         QCOMPARE(closed.count(), 1);
         QCOMPARE(closed.first().at(0).toString(), QStringLiteral("q9_open"));
         QCOMPARE(closed.first().at(1).toString(),
