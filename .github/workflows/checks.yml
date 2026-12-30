@@ -241,7 +241,7 @@ jobs:
           mapfile -t libs < <(awk -v a="${ARCH%%-*}" '{ sub(/#.*/, "") } NF == 0 { next } $1 == "run-time" { print $2; next }
             NF == 2 || $3 == a { print $2 }' nix/host-libraries.txt | sort -u)
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends fuse3 xvfb weston binutils python3 "${libs[@]}"
+          sudo apt-get install -y --no-install-recommends fuse3 xvfb xdotool weston binutils python3 "${libs[@]}"
 
       - name: The AppImage on Ubuntu 26.04
         run: |

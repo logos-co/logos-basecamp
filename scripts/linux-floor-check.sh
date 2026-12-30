@@ -2,7 +2,8 @@
 # [G1202] linux-floor-check.sh <AppImage> [<work folder>]: the AppImage on this host, which is the Linux floor
 # (Ubuntu 26.04) or later. These are the checks the README's "Ubuntu 26.04 or later" rests on; CI's
 # linux-floor job runs them on its 26.04 runners. Run it as an ordinary user, with python3, readelf
-# (binutils; or READELF=<path>), ldd, Xvfb, weston and fusermount3 (fuse3) on PATH. Exits 1 if a check fails.
+# (binutils; or READELF=<path>), ldd, Xvfb, xdotool, weston and fusermount3 (fuse3) on PATH. Exits 1 if a check
+# fails. Where the host has Nix, a file that is looked for in the Nix store is found: linux-floor-vm.sh has none.
 #
 #   1. No ELF file in the AppImage asks for a GLIBC_2.* above the floor's 2.43 (FLOOR_GLIBC).
 #   2. `ldd -r` over every ELF file, LD_LIBRARY_PATH=usr/lib as AppRun sets it: nothing missing, and ldd
@@ -10,7 +11,8 @@
 #      take names from lcn-qt-host, which loads them; those count as there when lcn-qt-host has them.
 #   3. The bundled libsqlite3, loaded by this host's python3 and libm, computes cosh and sinh
 #      (scripts/sqlite-cosh.py --check).
-#   4. 40 s offscreen, then 40 s under Xvfb (xcb): the shell's host still runs.
+#   4. 40 s offscreen, then 40 s under Xvfb (xcb): the shell's host still runs. There it is typed into too: it stays, and
+#      it has the table for dead keys.
 #   5. The AppImage file itself (FUSE) under a headless weston, QT_QPA_PLATFORM unset, one app's view opened
 #      (--uri basecamp://app/package_manager_ui): still running at 75 s, Wayland's plugin in the shell's
 #      host, and logosd says that the view is ready. The view's host has NoNewPrivs 1 and Seccomp 2.
@@ -134,7 +136,13 @@ display=:97
 Xvfb "$display" -screen 0 1280x800x24 -nolisten tcp > "$w/xvfb.log" 2>&1 &
 x=$!; sleep 3
 if start xcb 40 DISPLAY="$display" QT_QPA_PLATFORM=xcb "$root/AppRun" --new-instance; then
-  pass "4. xcb: running at 40 s; $(plugin "$(main)")"; stop
+  m=$(main); pass "4. xcb: running at 40 s; $(plugin "$m")"
+  # Keys into the search field, which Ctrl+K takes: a letter, then a dead key with its letter.
+  DISPLAY=$display xdotool mousemove 640 235 click 1 key ctrl+k sleep 1 key a key dead_acute key e; sleep 5
+  if [ "$(main)" != "$m" ]; then fail "4. a key: the shell's host ended"
+  elif grep -rqs --include=logosd.log 'failed to create compose table' "$w/home"; then fail "4. a dead key: no table for it"
+  else pass "4. the shell takes keys, dead ones too"; fi
+  stop
 else fail "4. xcb"; fi
 kill "$x" 2>/dev/null; wait "$x" 2>/dev/null
 
