@@ -38,10 +38,10 @@ JOBS = {
     "windows-long": {"push": [], "nightly": [X86]},
 }
 # The jobs that start what another one uploads, on a machine without Nix: the other one, which therefore runs at each level where they
-# do, and the script.
+# do, and the script, with the option that it needs there.
 STARTS = {
     "linux-floor": ("appimage", "scripts/linux-floor-check.sh"),
-    "macos-start": ("macos-app", "scripts/macos-app-check.py"),
+    "macos-start": ("macos-app", "scripts/macos-app-check.py --as-a-person"),
 }
 LEVELS = {"push": ["push"], "nightly": ["nightly"], "full": ["push", "nightly"]}
 
@@ -298,6 +298,8 @@ def check(root, flake, waiting=WAITING):
             if len(where) != 1:
                 wrong.append(f"check {name} on {system}: built by {' and '.join(sorted(where)) or 'no job'} of checks.yml; one job has to")
     waits = {job: made for job, (made, _) in STARTS.items() if job in JOBS}
+    for job in [job for job, made in waits.items() if made not in JOBS]:
+        wrong.append(f"job {job}: it starts what {waits.pop(job)} uploads, and ci/levels.py has no such job")
     for job, made in waits.items():
         for level in ("push", "nightly"):
             missing = [s for s in JOBS[job][level] if s not in JOBS[made][level]]

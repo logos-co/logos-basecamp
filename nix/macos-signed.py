@@ -4,14 +4,14 @@
 The build signs the app for this Mac only. A release is signed again by that script, from lists of its own, and Apple refuses an app with one
 file that is not. Nothing else sees such a file before a release does.
 """
-import fnmatch
 import os
 import re
 import sys
 
 NOT_SIGNED = [
     # A built-in app's view library: core loads it by its digest, which a signature would change. Open until the first signed release.
-    "Resources/share/logos-basecamp/builtins/*/*.view.dylib",
+    "Resources/share/logos-basecamp/builtins/app_manager_ui/libapp_manager_ui_view.view.dylib",
+    "Resources/share/logos-basecamp/builtins/package_manager_ui/libpackage_manager_ui_view.view.dylib",
 ]
 
 
@@ -39,8 +39,8 @@ def main(contents, script):
 
     found = sorted(machine_code(contents))
     left = [path for path in found if not signed(path)]
-    wrong = [f"{path}: sign-and-notarize.sh does not sign it" for path in left if not any(fnmatch.fnmatch(path, e) for e in NOT_SIGNED)]
-    wrong += [f"{e}: the app has no such file" for e in NOT_SIGNED if not fnmatch.filter(left, e)]
+    wrong = [f"{path}: sign-and-notarize.sh does not sign it" for path in left if path not in NOT_SIGNED]
+    wrong += [f"{e}: the app has no such file" for e in NOT_SIGNED if e not in left]
     if not found:
         wrong.append("the app holds no program")
     print(*(f"macos-signed: {line}" for line in wrong or [f"{len(found) - len(left)} programs and libraries, {len(left)} left out by name"]), sep="\n")

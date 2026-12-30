@@ -18,9 +18,11 @@ Nix there, a program that looks for something in the Nix store finds it.
   8. The signature still holds, and none of its processes crashed.
 
 A process is this check's own when the kernel says that its program lies in this run's folder; `ps` shows only the name that it was started
-with. Whatever is left at the end is ended, each one said. <work folder>/logs keeps the logs of each start.
+with. Whatever is left at the end is ended, each one said, and also when the check itself is stopped. If one stays even so, that is a failed
+step. <work folder>/logs keeps the logs of each start.
 """
 import ctypes
+import fcntl
 import json
 import os
 import pathlib
@@ -50,6 +52,15 @@ def program(pid):
     return os.fsdecode(path.value) if KERNEL.proc_pidpath(pid, path, 4096) > 0 else ""
 
 
+def as_the_kernel_says(folder):
+    """The folder's name with the letters that the disk has, as in `program`. Python's realpath keeps them as they were typed."""
+    opened = os.open(folder, os.O_RDONLY)
+    try:
+        return pathlib.Path(os.fsdecode(fcntl.fcntl(opened, fcntl.F_GETPATH, bytes(1024)).split(b"\0")[0]))
+    finally:
+        os.close(opened)
+
+
 def said(command, seconds=60, **how):
     """What a command says, and its exit code; -1 when it did not end in time."""
     try:
@@ -64,7 +75,7 @@ class Check:
     def __init__(self, archive, work, person):
         self.archive, self.person, self.begin = archive, person, time.time()
         self.logs, self.failed, self.step, self.seen = work / "logs", False, "1", {}
-        self.root = pathlib.Path(os.path.realpath(tempfile.mkdtemp(prefix="", dir=work)))
+        self.root = as_the_kernel_says(tempfile.mkdtemp(prefix="", dir=work))
         if work not in self.root.parents:
             sys.exit(f"macos-app-check: {self.root} is not in {work}")
         self.home = pathlib.Path.home() if person else self.root
@@ -114,6 +125,7 @@ class Check:
                         pass
             if self.nothing_left(8):
                 return
+        self.say(False, "processes of this run cannot be ended", *self.names(self.ours()))
 
     def watch(self):
         """Notes each process of ours while a start or an end goes on: a crash report names no path, only the number."""
@@ -264,7 +276,8 @@ class Check:
                 body = json.loads(report.read_text("utf-8", "replace").split("\n", 1)[1])
             except (OSError, ValueError, IndexError):
                 continue
-            if body.get("pid") in self.seen or (self.person and body.get("procName") in mine):
+            # One that lived under half a second was never noted, but what started it was.
+            if {body.get("pid"), body.get("parentPid")} & set(self.seen) or (self.person and body.get("procName") in mine):
                 found.append(f"{report.name}: {body.get('exception', {}).get('type')} {body.get('termination', {}).get('indicator', '')}")
                 shutil.copy(report, self.logs)
         return self.say(not found, f"{len(found)} of its processes crashed", *found)
@@ -315,10 +328,12 @@ def main(arguments):
         print(__doc__)
         return 64
     archive, work = pathlib.Path(arguments[0]).resolve(strict=True), pathlib.Path(arguments[1])
-    if person and os.environ.get("GITHUB_ACTIONS") != "true":
+    if person and os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
         sys.exit("macos-app-check: --as-a-person uses this account's own folders and its screen; only on a machine that is thrown away")
     (work / "logs").mkdir(parents=True, exist_ok=True)
-    check = Check(archive, pathlib.Path(os.path.realpath(work)), person)
+    for how in (signal.SIGTERM, signal.SIGHUP):   # as with Ctrl+C, nothing stays behind
+        signal.signal(how, lambda number, _: sys.exit(128 + number))
+    check = Check(archive, as_the_kernel_says(work), person)
     try:
         there = [str(folder) for folder in check.folders if folder.exists()]
         socket = check.session / "run/ep/00000000/logos_.sock"   # the shortest that core makes there

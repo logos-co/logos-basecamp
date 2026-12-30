@@ -103,6 +103,7 @@ for what, path, old, new, *words in (
     ("a floor's test in a comment", CHECKS, "scripts/linux-floor-check.sh \"$app\"", "true # scripts/linux-floor-check.sh \"$app\"", "job linux-floor, its test"),
     ("a Mac's start that may fail", CHECKS, START, START + "        continue-on-error: true\n", "job macos-start, its test"),
     ("a Mac's start of nothing", CHECKS, "python3 scripts/macos-app-check.py", "echo", "job macos-start, its test"),
+    ("a Mac's start without windows and links", CHECKS, " --as-a-person", "", "job macos-start, its test"),
     ("a Mac's start that waits for no app", CHECKS, "    needs: [plan, macos-app]\n", "    needs: plan\n", "job macos-start"),
     ("a step without a name of the flake that may fail", CHECKS, "      - name: Stage the installer\n",
      "      - name: Stage the installer\n        continue-on-error: true\n", "step \"Stage the installer\"", "continue-on-error"),
@@ -145,6 +146,7 @@ def with_jobs(**changes):
 PUSH, BOTH = {"push": [levels.MAC], "nightly": []}, {"push": [levels.MAC], "nightly": [levels.MAC]}
 expect("a start at night without its app", with_jobs(**{"macos-app": PUSH}), "job macos-app", "level nightly", "macos-start waits")
 expect("a job in two levels that no start asks for", with_jobs(macos=BOTH), "job macos:", "in two levels", "no job asks")
+expect("a start of what no job makes", with_jobs(**{"macos-app": None}), "macos-start", "starts what macos-app uploads", "no such job")
 expect("an app in two levels when its start is gone", with_jobs(**{"macos-start": None}), "job macos-app", "in two levels")
 
 # What a push says about the last night, with a GitHub of the test's own.
