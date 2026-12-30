@@ -1411,12 +1411,17 @@ PY
           };
       };
       checked = partsWith checksInfo;
+      # The names under which `packages` has the checks' build: gates and tests. Any other stops the evaluation, or a new package for
+      # people could be a build that names no commit.
+      gateOrTest = name: builtins.match ".*-(gate|tests?)(-.*)?" name != null
+        || lib.elem name [ "direct-static-modules" "evil-app-same" "generated-current" ]
+        || throw "`${name}` is a package and a check. Call it `bin-*` or `app-*` if people get it, or list it at `gateOrTest` if it is a check only [G1481].";
     in
     {
       # [G1481] What people get (`app*`, `bin-*`, Windows) names its commit. The name of a check gives what `nix flake check` builds.
       packages = lib.mapAttrs (system: parts:
         parts
-        // lib.filterAttrs (name: _: self.checks ? ${system}.${name} && !lib.hasPrefix "app" name && !lib.hasPrefix "bin-" name) checked.${system}
+        // lib.filterAttrs (name: _: self.checks ? ${system}.${name} && !lib.hasPrefix "app" name && !lib.hasPrefix "bin-" name && gateOrTest name) checked.${system}
         // import ./nix/package-gates.nix {
           pkgs = perSystem.${if system == "x86_64-windows" then "x86_64-linux" else system}.pkgs;
           inherit parts buildInfo noCommit;

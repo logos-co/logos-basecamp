@@ -641,7 +641,8 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
   - `nix/sources.nix` lists what each part is built from. What is not listed is not there, so a file that is missed stops the build. The
     tests that build from the sources have a list too, without docs and CI. Those that run steps on a package take the steps' folder alone.
   - The checks run on a build that names no commit (`000...`, `pre-release-0000000`), and the packages that people get name theirs. In a
-    tree with a `VERSION` file, a release's, the checks run on the very packages.
+    tree with a `VERSION` file, a release's, the checks run on the very packages. The workflow refuses a release without the file, and
+    `ci-workflows` holds that it does.
   - The id stays compiled in. In a file that is added last it would be one more place that a package can be changed in after its
     build, and one that the shell's digest and the signature on macOS have to cover.
   - A bundle is one step after `nix-bundle-dir`: Form B's stripping, the glibc record of G1202 and the seal. `unrepointed` is

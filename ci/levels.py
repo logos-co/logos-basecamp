@@ -191,6 +191,9 @@ def misshapen(files):
          but=("runs-on", "permissions", "steps"))
     must("build.yml, the commit of the release's tag", [step["with"].get("target_commitish") for step in build.get("release", {}).get("steps", [])
                                                         if "tag_name" in step.get("with", {})], ["${{ github.sha }}"])
+    must("build.yml, the release's version", [step for step in build.get("release", {}).get("steps", []) if "VERSION" in step.get("run", "")],
+         [{"name": "The release has its version", "run": 'test -s VERSION || { echo "::error::A release/** branch needs the file VERSION '
+           'with the release\'s version, and it is missing or empty."; exit 1; }\n'}])   # the flake sees a tree without it as a development one
 
     machine = ("runs-on", "timeout-minutes", "environment", "steps")
     must("checks.yml, job plan", checks.get("plan", {}), {"permissions": {"contents": "read", "actions": "read"},

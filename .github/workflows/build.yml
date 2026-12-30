@@ -44,6 +44,11 @@ jobs:
         run: grep -qx 'MOVES_AGAIN_UNRUN = True' tests/b1/launcher_end/launcher_renew.py
       - name: The catalogue's key is not the test key
         run: bash nix/catalogue/release-key.sh nix/catalogue/key.pub
+      # The flake knows a release by this file. Without it the checks above ran on a build that names no commit, and the packages call
+      # themselves pre-releases [G1481].
+      - name: The release has its version
+        run: |
+          test -s VERSION || { echo "::error::A release/** branch needs the file VERSION with the release's version, and it is missing or empty."; exit 1; }
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093   # v4.3.0
         with:
