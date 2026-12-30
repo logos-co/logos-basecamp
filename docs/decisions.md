@@ -716,6 +716,11 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
   - **An app that waits is on the icon:** a dot, a line in its menu, and one message for each time that the window is hidden, with no app's
     name in it. That the person was told is kept in `window-hidden` too, so that an app cannot have it said again by ending the window's
     process. The shell's own notices wait without a word, equal ones as one, and 16 at the most.
+  - **On Windows the message comes from "Logos Basecamp".** Windows names the sender by the description in the program's file, and the
+    window's program had none: a person read "lcn-qt-host.exe". Basecamp's own programs have the name and the icon now
+    (`launcher/BasecampProgram.rc.in`), the window's by Basecamp's build and not in logos-qt-host, which others may use. So a view's
+    program, which is the same file, is "Logos Basecamp" in the Task Manager too. The programs of the core and of `logosd` keep their file
+    names, which the firewall's question can show. Basecamp writes nothing to the registry for it.
   - **With no icon an app is refused at once:** `unavailable`, "Logos Basecamp's window is closed. Open it and try again." A plain GNOME has no
     place for icons. The gate looks for the icon when a question comes, and every five seconds while one waits.
   - **What waits is bounded:** one question of each app and 16 in all, as the secrets (CONSENT-PROMPT.md §2.5); the next is told `busy`. It ends

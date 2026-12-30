@@ -35,6 +35,16 @@ let
   common = import ./default.nix { pkgs = hostPkgsWin; };
   buildInfoHeader = import ./build-info.nix { pkgs = hostPkgs; inherit buildInfo; };
 
+  # The name and the icon of Basecamp's own programs, as Windows shows them [G1483].
+  programRc = hostPkgs.runCommand "basecamp-program-rc" { nativeBuildInputs = [ hostPkgs.imagemagick ]; } ''
+    mkdir "$out"
+    magick ${../app/icons/logos.png} -define icon:auto-resize=256,128,64,48,32,16 "$out/basecamp.ico"
+    # Windows takes four numbers, and the version can be 0.0.0-dev.
+    numbers=$(printf '%s' "${common.version}" | sed 's/[^0-9.].*$//' | awk -F. '{printf "%d,%d,%d,%d", $1+0, $2+0, $3+0, $4+0}')
+    substitute ${../launcher/BasecampProgram.rc.in} "$out/BasecampProgram.rc" \
+      --subst-var-by icon "$out/basecamp.ico" --subst-var-by numbers "$numbers" --subst-var-by version "${common.version}"
+  '';
+
   # Native Linux host tools needed during cross-build (code generators, config-decl emitter).
   lcnViewKitHost = logos-qt-host.packages.x86_64-linux.lcn-view-kit;
   # Header-only C++20 packages (pure headers + CMake INTERFACE targets).
@@ -50,7 +60,7 @@ let
   # `lcn_trusted_qt_host_v1` in `lcn-qt-host.exe`'s PE export table + install `liblcn-qt-host.dll.a`
   # so `main_ui.dll` (`BASECAMP_LINK_DESIGN_SYSTEM=OFF`) resolves the single in-process `ThemeStore`
   # directly from `lcn-qt-host.exe` on Windows PE (matching Linux/macOS `ENABLE_EXPORTS ON`) [B2-C2].
-  # And its code page is UTF-8, as the launcher's [G1464].
+  # And its code page is UTF-8, as the launcher's [G1464], and it has Basecamp's name and icon.
   qtHostWin = logos-qt-host.packages.x86_64-linux.qt-host-windows.overrideAttrs (old: {
     postPatch = (old.postPatch or "") + ''
       cp ${../launcher/Utf8Program.rc} Utf8Program.rc
@@ -59,7 +69,7 @@ let
           'install(TARGETS lcn-qt-host RUNTIME DESTINATION ''${CMAKE_INSTALL_BINDIR})' \
           'target_link_options(lcn-qt-host PRIVATE -Wl,--export-all-symbols)
     enable_language(RC)
-    target_sources(lcn-qt-host PRIVATE Utf8Program.rc)
+    target_sources(lcn-qt-host PRIVATE Utf8Program.rc ${programRc}/BasecampProgram.rc)
     install(TARGETS lcn-qt-host RUNTIME DESTINATION ''${CMAKE_INSTALL_BINDIR} ARCHIVE DESTINATION ''${CMAKE_INSTALL_LIBDIR})'
     '';
   });
@@ -219,6 +229,7 @@ PY
         -DCMAKE_BUILD_TYPE=Release \
         -DCMAKE_PREFIX_PATH="${logosSdkCpp}" \
         -DBASECAMP_VERSION="${buildInfo.version}" \
+        -DBASECAMP_PROGRAM_RC="${programRc}/BasecampProgram.rc" \
         -DLCN_CORE_IO_DIR="${coreIoDir}" \
         -DLCN_BLAKE3_DIR="${stubcheckWin}"
       runHook postConfigure
@@ -759,6 +770,27 @@ PY
         other.write_bytes((bin_dir / "LogosBasecamp.exe").read_bytes().replace(b">UTF-8<", b">UTF-7<"))
         if utf8_program(other):
             fail("the check of the code page takes a program that asks for another one")
+
+        # 5b. [G1483] Windows names a program to a person by its description, and by its file without one. The programs of the core
+        #     and of logosd have none: they have no window, but the firewall's question can be about one of them.
+        def utf16(text: str):
+            return text.encode("utf-16-le") + b"\0\0"
+
+        def has_the_name(pe: Path):
+            kinds = subprocess.check_output(["llvm-readobj", "--coff-resources", str(pe)], text=True)
+            return "GROUP_ICON (ID 14)" in kinds and re.search(
+                re.escape(utf16("FileDescription")) + rb"(\0\0)?" + re.escape(utf16("Logos Basecamp")), pe.read_bytes()) is not None
+
+        theirs = {f"bin/{n}.exe" for n in ("logosd", "logosctl", "own-rules-reader")} | {
+            f"libexec/logos-core/{n}.exe" for n in ("logos_keyholder", "logos-module-host", "logos_remote")}
+        for pe in (p for p in pe_files if p.suffix.lower() == ".exe"):
+            rel = pe.relative_to(bundle).as_posix()
+            if not has_the_name(pe) and rel not in theirs:
+                fail(f"{rel} has not the description \"Logos Basecamp\" and an icon (launcher/BasecampProgram.rc.in)")
+        other = Path("another-name.exe")   # the same program with another description
+        other.write_bytes((bin_dir / "lcn-qt-host.exe").read_bytes().replace(utf16("Logos Basecamp"), utf16("Logos Basecamq")))
+        if has_the_name(other):
+            fail("the check of the name takes a program with another one")
 
         # 6. `lcn-qt-host.exe` PE Export Table retention (`P6-C3`).
         qt_host_exps = read_exports(bin_dir / "lcn-qt-host.exe")
