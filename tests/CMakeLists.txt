@@ -147,6 +147,17 @@ foreach(test_src IN LISTS TEST_SOURCES)
         endforeach()
     endif()
 
+    # Directories under tests/ searched before the app's own, same convention:
+    # `// incdeps: fakes` puts a fake header ahead of the real one.
+    set(_extra_incs "")
+    if(_head MATCHES "//[ \t]*incdeps:[ \t]*([^\n]*)")
+        string(STRIP "${CMAKE_MATCH_1}" _incs_line)
+        string(REGEX REPLACE "[ \t]+" ";" _inc_list "${_incs_line}")
+        foreach(inc IN LISTS _inc_list)
+            list(APPEND _extra_incs "${CMAKE_CURRENT_SOURCE_DIR}/${inc}")
+        endforeach()
+    endif()
+
     # AUTOMOC pairs a header with a .cpp of the same basename in the SAME
     # directory, and InstallEnums.cpp (shell-common/) and its header (app/interfaces/)
     # are in different ones -- so the header rides along on every target to get
@@ -154,6 +165,7 @@ foreach(test_src IN LISTS TEST_SOURCES)
     add_executable(${test_name} ${test_src} ${_extra_srcs}
         ${BASECAMP_SRC}/interfaces/InstallEnums.h)
     target_include_directories(${test_name} PRIVATE
+        ${_extra_incs}
         ${BASECAMP_SRC}
         ${BASECAMP_SRC}/interfaces
         ${BASECAMP_SHELL}
