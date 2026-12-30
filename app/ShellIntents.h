@@ -15,14 +15,13 @@ inline const QStringList kPackageConfirmIntents = {
 };
 
 // Host-mediated interactive consent capabilities (native OS/C++ dialogs — NEVER
-// web-reachable): Powerbox file picking for chunked streaming upload, plus
-// legacy Stage-2 passphrase entry ([BC-C10], removed from B1 `basecamp_shell`
-// under [G1285] in favour of `consent_prompt`).
+// web-reachable): legacy Stage-2 passphrase entry ([BC-C10], removed from B1
+// `basecamp_shell` under [G1285] in favour of `consent_prompt`). The shell has
+// none: an app picks a file by `Host.pickFile`, the view host's [G1483].
 inline const QStringList kHostConsentIntents = {
 #ifndef LOGOS_BASECAMP_SHELL_MODULE
     QStringLiteral("basecamp.sensitive.prompt"),
 #endif
-    QStringLiteral("basecamp.files.pick"),
 };
 
 // PURE NAVIGATION, and hand-offs to a one. `ok` means "you are there", not "we

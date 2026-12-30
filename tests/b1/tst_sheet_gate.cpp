@@ -373,7 +373,6 @@ private slots:
             {QStringLiteral("app/dialogs/SheetGate.cpp: if (holdsTheWindow(sheet)) sheet->open();"), QStringLiteral("the gate")},
             {QStringLiteral("app/dialogs/SheetGate.cpp: else sheet->show();"), QStringLiteral("the gate")},
             {QStringLiteral("app/macos/trafficLightsTitleBar.cpp: connect(m_minBtn, &QPushButton::clicked, this, [this]() { window()->showMinimized(); });"), QStringLiteral("the person's click")},
-            {QStringLiteral("app/views/FilePick.cpp: const QString chosen = QFileDialog::getOpenFileName("), QStringLiteral("MainUIBackend asks the gate first")},
             {QStringLiteral("app/window.cpp: m_trafficLightsTitleBar->show();"), QStringLiteral("a part of the window")},
             {QStringLiteral("app/window.cpp: m_trayIcon->show();"), QStringLiteral("the icon")},
             {QStringLiteral("shell/BasecampShellModule.cpp: w->show();"), QStringLiteral("an app's page in its tab")},

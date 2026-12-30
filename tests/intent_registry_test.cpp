@@ -7,6 +7,8 @@
 
 #include "IntentRegistry.h"
 
+#include <QCborArray>
+#include <QCborMap>
 #include <QDir>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -45,6 +47,7 @@ private slots:
     void testAmbiguousIsSortedByModuleName();
     void testNoProviderIsNone();
     void testDeclaresUseAndProvide();
+    void testAnAppOfAPackageHasOnlyTheUsesThatItNames();
     void testReservedNamespaceRefusedFromApps();
     void testPlatformNamespaceRefusedFromApps();
     void testShellMayProvideReservedNamespace();
@@ -136,6 +139,27 @@ void TestIntentRegistry::testDeclaresUseAndProvide()
 
     QVERIFY(registry.declaresProvide(QStringLiteral("chat_ui"), QStringLiteral("chat.open")));
     QVERIFY(!registry.declaresProvide(QStringLiteral("chat_ui"), QStringLiteral("packages.show")));
+}
+
+// An app of a package is described by ui/basecamp-app.cbor. The shell's older way to pick a file, basecamp.files.pick, was every such
+// app's without a word of its own; it is gone, and an app picks a file by Host.pickFile.
+void TestIntentRegistry::testAnAppOfAPackageHasOnlyTheUsesThatItNames()
+{
+    QTemporaryDir root;
+    const QString ui = root.filePath(QStringLiteral("probe/ui"));
+    QVERIFY(QDir().mkpath(ui));
+    QFile file(ui + QStringLiteral("/basecamp-app.cbor"));
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.write(QCborValue(QCborMap{
+        { QStringLiteral("schema"), QStringLiteral("lcn.basecamp_app_meta.v1") },
+        { QStringLiteral("intent_uses"), QCborArray{ QStringLiteral("packages.show") } },
+    }).toCbor());
+    file.close();
+
+    IntentRegistry registry;
+    registry.rebuild({ { QStringLiteral("probe_ui"), plugin(root.filePath(QStringLiteral("probe"))) } }, nullptr, nullptr);
+    QVERIFY(registry.declaresUse(QStringLiteral("probe_ui"), QStringLiteral("packages.show")));
+    QVERIFY(!registry.declaresUse(QStringLiteral("probe_ui"), QStringLiteral("basecamp.files.pick")));
 }
 
 void TestIntentRegistry::testReservedNamespaceRefusedFromApps()

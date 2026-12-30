@@ -108,13 +108,9 @@ void IntentBridgeAdapter::routeIntent(LogosQmlBridge* from, const QString& reque
     }
     QString canonicalIntent = intent;
 #ifndef LOGOS_BASECAMP_SHELL_MODULE
-    if (canonicalIntent == QLatin1String("promptSensitive")) {
+    if (canonicalIntent == QLatin1String("promptSensitive"))
         canonicalIntent = QStringLiteral("basecamp.sensitive.prompt");
-    } else
 #endif
-    if (canonicalIntent == QLatin1String("pickFile")) {
-        canonicalIntent = QStringLiteral("basecamp.files.pick");
-    }
     m_broker->submit(endpoint, requestId, canonicalIntent, params);
 }
 

@@ -178,8 +178,6 @@ add_library(basecamp_shell SHARED
     ../app/dialogs/TrustedDialogsController.cpp
 
     ../app/views/IViewSurfaceHost.h
-    ../app/views/FilePick.h
-    ../app/views/FilePick.cpp
     ../app/views/ViewHostConfinement.h
     ../app/views/ViewHostConfinement.cpp
 

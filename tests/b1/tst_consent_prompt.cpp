@@ -347,8 +347,8 @@ void testForegroundRuleQueueCooldownAndZeroSensitiveLogs() {
 
 void testNoSensitivePromptIntentInB1Shell() {
     // [G1285, B2 Wave 3] B1 `basecamp_shell` MUST NOT expose `basecamp.sensitive.prompt`.
-    assert(!ShellIntents::kHostConsentIntents.contains(QStringLiteral("basecamp.sensitive.prompt")));
-    assert(ShellIntents::kHostConsentIntents.contains(QStringLiteral("basecamp.files.pick")));
+    // Nor any other intent that opens a dialog for an app: a file is picked by the view host's Host.pickFile.
+    assert(ShellIntents::kHostConsentIntents.isEmpty());
     std::cout << "[PASS] testNoSensitivePromptIntentInB1Shell\n";
 }
 

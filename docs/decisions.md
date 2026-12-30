@@ -716,8 +716,9 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
   - **The first X says what it does,** once for each user folder, and where the icon is: a sheet of the shell's with "Close the window" (the
     default, Esc) and "Quit Basecamp". Not on macOS, where it is the custom.
   - **In the sidebar an app has a mark while it waits for a secret** and is not in front (CONSENT-PROMPT.md §2.4), open or not.
-  - An app's file dialog is the view host's. No view is the active one while the window is hidden, so none may open, and one that is
-    open or just coming goes.
+  - An app's file dialog is the view host's (`Host.pickFile`). No view is the active one while the window is hidden, so none may open, and one
+    that is open or just coming goes. The older intent `basecamp.files.pick`, which every app had without naming it, is gone: it went past
+    the gate, and no app asked for it. `app/views/FilePick.*` stays for the program without a shell.
 - **Limits:** on Windows `logosd` is ended without notice when somebody logs off, with the window open or hidden (its `DAEMON.md`). Under
   Wayland no program is told that its window is minimised. Qt looks once for a panel on the session's D-Bus: one that comes later than
   Basecamp gets no icon of it. A minimised window's view may still open a file dialog. The file `window-hidden` is for the X alone: a window

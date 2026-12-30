@@ -60,14 +60,12 @@ QVariantMap readBasecampAppCbor(const QString& installDir, QString* errorOut)
         }
     }
 
-    // Verified LGX v1 UI apps may request host-mediated interactive consent dialogs
-    // (native C++ passphrase entry and Powerbox file picker — both require explicit
-    // user confirmation on every invocation).
+    // Verified LGX v1 UI apps may ask for the host's own passphrase dialog, which needs the
+    // person's answer each time. Only in the program without a shell.
     QVariantList uses;
 #ifndef LOGOS_BASECAMP_SHELL_MODULE
     uses.append(QVariantMap{{QStringLiteral("intent"), QStringLiteral("basecamp.sensitive.prompt")}});
 #endif
-    uses.append(QVariantMap{{QStringLiteral("intent"), QStringLiteral("basecamp.files.pick")}});
     const QCborValue extraUses = map.value(QStringLiteral("intent_uses"));
     if (extraUses.isArray()) {
         for (const QCborValue& item : extraUses.toArray()) {

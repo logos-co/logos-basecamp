@@ -498,6 +498,8 @@ void PluginLoader::mountSurface(const PluginLoadRequest& request)
             spec.routeSession = std::move(session);
         }
 
+#ifndef LOGOS_BASECAMP_SHELL_MODULE
+        // For the older view host alone (WaylandProcessQmlSurface). In the shell a view picks a file by its host's own dialogs.
         const std::weak_ptr<logos::lcn::ViewConnection> weakView = view;
         QPointer<PluginLoader> self(this);
         spec.pickFile = [self, weakView](const QString& title, const QString& filter,
@@ -508,6 +510,7 @@ void PluginLoader::mountSurface(const PluginLoadRequest& request)
             }
             logos::views::pickFileForView(weakView, title, filter, self.data(), std::move(done));
         };
+#endif
     }
 
     QPointer<IntentBridgeAdapter> adapter(m_intentAdapter);

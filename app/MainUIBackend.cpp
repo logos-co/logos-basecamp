@@ -8,7 +8,6 @@
 #include "lcn/SensitivePrompt.h"
 #endif
 #include "lcn/StoreOrderRunner.h"
-#include "views/FilePick.h"
 #include "views/IViewSurfaceHost.h"
 
 
@@ -860,36 +859,6 @@ int MainUIBackend::deliverShellIntent(const QString& dispatchId, const QString& 
         return 1;
     }
 #endif
-
-    // Powerbox native file picker (`basecamp.files.pick` / `pickFile`) [G967 on]: the shell opens
-    // the chosen file and passes its descriptor to the requesting app's own view instance, which
-    // answers a `file_id` the view reads through its view connection. No path or token reaches
-    // QML, and the id ends with the app's view connection.
-    if (intent == QLatin1String("basecamp.files.pick")
-        || intent == QLatin1String("pickFile")) {
-        const QString title = params.value(QStringLiteral("title"), QStringLiteral("Select File")).toString();
-        const QString filter = params.value(QStringLiteral("filter"), QString()).toString();
-        auto* lcn = m_coreModuleManager ? m_coreModuleManager->lcnRuntime() : nullptr;
-        const auto view = lcn ? lcn->appView(requesterName) : nullptr;
-        if (!view || !m_sheets || !m_sheets->isFree()) {
-            // An app with no backend has no view instance, so nothing could read the file. And no dialog of the system's comes up
-            // where the person does not see the window.
-            respondToShellIntent(dispatchId, false, QVariant(), QStringLiteral("unavailable"));
-            return 1;
-        }
-        QPointer<MainUIBackend> self(this);
-        logos::views::pickFileForView(
-            view, title, filter, this,
-            [self, dispatchId](const QVariantMap& result, const QString& errorCode) {
-                if (!self) return;
-                if (!errorCode.isEmpty()) {
-                    self->respondToShellIntent(dispatchId, false, QVariant(), errorCode);
-                    return;
-                }
-                self->respondToShellIntent(dispatchId, true, result, QString());
-            });
-        return 1;
-    }
 
     // One approved change at a time, whichever app asks (ConfirmationQueue).
     if (kPackageConfirmIntents.contains(intent)) {
