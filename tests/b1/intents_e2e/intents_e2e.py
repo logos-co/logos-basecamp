@@ -14,6 +14,7 @@ import gzip
 import itertools
 import json
 import os
+import queue
 import re
 import shutil
 import signal
@@ -283,6 +284,11 @@ class OnWindows:
                                     ("GetForegroundWindow", w.HWND), ("EnumWindows", w.BOOL, self.each, w.LPARAM),
                                     ("PostMessageW", w.BOOL, w.HWND, w.UINT, w.WPARAM, w.LPARAM),
                                     ("GetWindowThreadProcessId", w.DWORD, w.HWND, w.LPDWORD),
+                                    ("CreateWindowExW", w.HWND, w.DWORD, w.LPCWSTR, w.LPCWSTR, w.DWORD, *[ctypes.c_int] * 4,
+                                     w.HWND, w.HMENU, w.HINSTANCE, w.LPVOID),
+                                    ("GetMessageW", ctypes.c_int, ctypes.POINTER(w.MSG), w.HWND, w.UINT, w.UINT),
+                                    ("DispatchMessageW", ctypes.c_ssize_t, ctypes.POINTER(w.MSG)),
+                                    ("ShowWindow", w.BOOL, w.HWND, ctypes.c_int), ("IsIconic", w.BOOL, w.HWND),
                                     ("SendInput", w.UINT, w.UINT, ctypes.c_void_p, ctypes.c_int)):
             f = getattr(self.u, name)
             f.restype, f.argtypes = result, list(args)
@@ -337,7 +343,7 @@ class OnWindows:
     def is_in_front(self, window):
         return self.u.GetForegroundWindow() == window
 
-    def press(self, window, keys):
+    def to_front(self, window):
         for _ in range(20):
             if self.is_in_front(window):
                 break
@@ -345,6 +351,30 @@ class OnWindows:
             self.u.SetForegroundWindow(window)
             self.key("alt", True)
             time.sleep(0.1)
+
+    @contextlib.contextmanager
+    def another_window(self):
+        """A window of this program's own, which works on while the test goes on: what the person has in front."""
+        made, w = queue.SimpleQueue(), self.c.wintypes
+
+        def lives():
+            made.put(self.u.CreateWindowExW(0, "STATIC", "another program", 0x10CF0000, 80, 80, 700, 400, None, None, None, None))
+            message = w.MSG()
+            while self.u.GetMessageW(self.c.byref(message), None, 0, 0) > 0:
+                self.u.DispatchMessageW(self.c.byref(message))
+        threading.Thread(target=lives, daemon=True).start()
+        window = made.get()
+        assert window, "Windows makes no window"
+        try:
+            yield window
+        finally:
+            self.u.ShowWindow(window, 0)   # it goes with the program
+
+    def minimise(self, window):
+        self.u.ShowWindow(window, 6)
+
+    def press(self, window, keys):
+        self.to_front(window)
         for key in keys:
             # Before each one: a key must never go to another window.
             assert self.u.GetForegroundWindow() == window, f"{self.title(window)!r} is not in front"
@@ -840,6 +870,34 @@ def basecamp():
         "--timeout-ms", "60000", check=True, timeout=120)
 
 
+def comes_in_front():
+    """Basecamp starts from another program's window, as from the Explorer's, and its own has to be in front of that one then [G1482]."""
+    behind = []
+
+    def started(how, title=MAIN_WINDOW):
+        person.to_front(other)
+        assert person.is_in_front(other), "the test's own window does not come in front"
+        basecamp()
+        window = until(10, "the window", lambda: person.find(title + "$"))[0]
+        for _ in range(30):
+            if person.is_in_front(window) and not person.u.IsIconic(window):
+                return window
+            time.sleep(0.1)
+        behind.append(how)
+        return window
+
+    with person.another_window() as other:
+        window = started("a start")
+        started("it runs already")
+        person.minimise(window)
+        started("it runs, and is in the taskbar alone")
+        open_managers()
+        ask(APPS, "request_uninstall", SHIPPED, "Uninstall")
+        started("it runs, and asks something", "Basecamp .* Uninstall Package.*")
+        answer("Uninstall", "no")
+    assert not behind, "not in front: " + "; ".join(behind)
+
+
 def keep_the_rules():
     """The rules of prepare() for the next starts, which take over only what is in the person's own file."""
     with open(SESS + "/own-changes", "w", opener=lambda path, flags: os.open(path, flags, 0o600)) as f:
@@ -1191,6 +1249,12 @@ def test():
         print("   asked of the server:", web.asked)
         assert [code for _, code in web.asked if code in (200, 206)], web.asked
         # It goes on answering: after the next start App Manager looks into the packages again.
+
+    if WINDOWS:
+        @step("Basecamp comes in front of the window that it is started from: at a start, when it runs already, and out of the taskbar")
+        def _():
+            stop()
+            comes_in_front()
 
     @step("Basecamp again: the app is still there, and opens")
     def _():

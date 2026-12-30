@@ -100,7 +100,7 @@ target_link_libraries(LogosBasecamp PRIVATE
 )
 
 if(WIN32)
-    target_sources(LogosBasecamp PRIVATE OwnPlace.h OwnPlace.cpp)
+    target_sources(LogosBasecamp PRIVATE InFront.h InFront.cpp OwnPlace.h OwnPlace.cpp)
     target_link_libraries(LogosBasecamp PRIVATE lcn_core_win)
     # The setup program unpacks it alone, so it takes no library along.
     add_executable(install-folder InstallFolder.cpp OwnPlace.cpp OwnFolder.cpp SystemText.cpp Utf8Program.rc)

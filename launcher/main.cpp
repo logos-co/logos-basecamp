@@ -20,7 +20,9 @@
 #include "OwnDaemon.h"
 #include "OwnFolder.h"
 #if defined(_WIN32)
+#include "InFront.h"
 #include "OwnPlace.h"
+#include "lcn/DaemonCtlClient.h"
 #endif
 #include "Progress.h"
 #include "RenewSession.h"
@@ -1808,6 +1810,17 @@ static int startBasecamp(const std::vector<std::string>& args) {
         }
     }
     if (stopped()) return endStopped();
+#if defined(_WIN32)
+    // Before the notice below goes, which may be what the person has in front.
+    if (const auto groups = noWaitWindow ? std::nullopt : logos::lcn::DaemonCtlClient(sessPath.string() + "/run/logosctl.sock").hostGroups()) {
+        for (const auto& group : groups->groups) {
+            const bool shells = std::any_of(group.live_members.begin(), group.live_members.end(),
+                                            [&](const auto& m) { return m.instance == shell.instance; });
+            if (shells && group.host_pid && !logos::launcher::putInFront(*group.host_pid))
+                logLines(logsDir, {"Windows leaves another window in front of Basecamp's"});
+        }
+    }
+#endif
     isUp = true;
     stillStarting.end();
     progress.again();   // for what is asked from here on

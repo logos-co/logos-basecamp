@@ -655,3 +655,21 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
   the right commit and version in each, and refuse the checks' id. They are no checks, or each commit would build the app again; the
   workflow builds the first.
 - **Status:** built.
+
+### G1482: Basecamp's window comes in front on Windows, by the launcher
+- **Kind:** IMPL · **Specs:** none.
+- **Why:** in the test by hand on Windows 11 the window came up behind the one that Basecamp had been started from, at both starts. Windows
+  lets a program put a window in front when the person's last click or key led to that program: when it was started by the one in front,
+  or is in front itself (Microsoft's `SetForegroundWindow`). The launcher is such a program. The window belongs to `lcn-qt-host`, which
+  `logosd` starts, and `logosd` may have been running for days.
+- **Decision.** The launcher waits until the window is there anyhow. Then it asks `logosd` which process has the shell (`host-groups`), looks
+  for that process's window and puts it in front itself, out of the taskbar too. It does so at a fresh start and when Basecamp runs already.
+  - So the right goes to no other program. Next would be `AllowSetForegroundWindow` for the window's process, which could then use
+    the right at any time until the person's next click or key; and last, the same for every program (`ASFW_ANY`).
+  - `logosd` has no part in it.
+  - Whoever goes on in another window while Basecamp starts keeps that one in front. Windows refuses the launcher then, Basecamp's button in
+    the taskbar flashes, and `launcher.log` says so.
+- **Limit:** a window that is hidden, and not only in the taskbar, is not looked for.
+- **Verification:** the step "Basecamp comes in front of the window that it is started from" of `intents_e2e.py` on Windows, which needs somebody
+  logged in.
+- **Status:** built.
