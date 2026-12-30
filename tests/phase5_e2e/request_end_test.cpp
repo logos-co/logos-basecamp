@@ -5,6 +5,7 @@
 #include "PackageCoordinator.h"
 #include "dialogs/TrustedDialogsController.h"
 #include "dialogs/TrustedInstallDialog.h"
+#include "dialogs/TrustedIntentChooserDialog.h"
 #include "dialogs/TrustedNoticeDialog.h"
 #include "dialogs/TrustedUninstallDialog.h"
 #include "interfaces/ICoreRuntime.h"
@@ -216,10 +217,23 @@ private slots:
         m_module->ask(QStringLiteral("h1"), kind, QStringLiteral("chat_ui"));
         look();
         QTRY_COMPARE(sheets().size(), 1);
+        const QPointer<QDialog> sheet = sheets().first();
         m_module->restart();
         m_host->restarted();   // as the new route says it
         QTRY_COMPARE(sheets().size(), 0);
+        QTRY_VERIFY(!sheet);   // and is no longer counted as open, which would keep an app from coming back to the front
         QVERIFY(m_module->answers.isEmpty());
+    }
+
+    void theChooserGoesWithItsRequest()
+    {
+        emit m_window->intentChooserRequested(QStringLiteral("c1"), QStringLiteral("wallet.send"), QStringLiteral("notes_ui"),
+                                              {QVariantMap{{QStringLiteral("moduleName"), QStringLiteral("wallet_ui")}}});
+        QCOMPARE(shown<logos::dialogs::TrustedIntentChooserDialog>().size(), 1);
+        const QPointer<QDialog> chooser = shown<logos::dialogs::TrustedIntentChooserDialog>().first();
+        emit m_window->intentChooserDismissed(QStringLiteral("c1"));
+        QVERIFY(!chooser->isVisible());
+        QTRY_VERIFY(!chooser);
     }
 
     // The app took it back a moment before, and the shell has not looked since.

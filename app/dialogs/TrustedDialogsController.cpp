@@ -125,14 +125,15 @@ TrustedDialogsController::TrustedDialogsController(MainUIBackend* backend,
                 }
             });
 
+    // Closed for its app, not by the person: that is no answer. `finished` stays connected, for trackAndOpen().
     connect(m_backend, &MainUIBackend::confirmationWithdrawn, this, [this](const QString& requestId) {
         if (requestId.isEmpty()) return;
         if (m_activeInstall && m_activeInstall->requestId() == requestId) {
-            m_activeInstall->disconnect(this);
+            disconnect(m_activeInstall, &TrustedInstallDialog::cancelled, this, nullptr);
             m_activeInstall->close();
         }
         if (m_activeUninstall && m_activeUninstall->requestId() == requestId) {
-            m_activeUninstall->disconnect(this);
+            disconnect(m_activeUninstall, &TrustedUninstallDialog::cancelled, this, nullptr);
             m_activeUninstall->close();
         }
     });
@@ -231,7 +232,7 @@ TrustedDialogsController::TrustedDialogsController(MainUIBackend* backend,
 
     connect(m_backend, &MainUIBackend::intentChooserDismissed, this, [this](const QString& dispatchId) {
         if (m_activeIntentChooser && m_activeIntentChooser->dispatchId() == dispatchId) {
-            m_activeIntentChooser->disconnect(this);
+            disconnect(m_activeIntentChooser, &TrustedIntentChooserDialog::cancelled, this, nullptr);
             m_activeIntentChooser->close();
         }
     });
