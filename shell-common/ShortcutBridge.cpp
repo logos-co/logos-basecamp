@@ -144,8 +144,9 @@ void ShortcutBridge::mirrorOneShortcut(QObject* obj)
                 this,   SLOT(onWiredShortcut()));
         connect(mirror, SIGNAL(activatedAmbiguously()),
                 this,   SLOT(onWiredShortcut()));
+        // UniqueConnection again: it runs once however often it was rescanned.
         connect(obj,    SIGNAL(activatedAmbiguously()),
-                this,   SLOT(onWiredShortcut()));
+                this,   SLOT(onWiredShortcut()), Qt::UniqueConnection);
         m_mirrors.append(mirror);
     }
 }

@@ -13,6 +13,7 @@
 
 #include <QDockWidget>
 #include <QPointer>
+#include <QQuickWidget>
 #include <QSignalSpy>
 #include <QStackedWidget>
 #include <QTabBar>
@@ -112,6 +113,26 @@ private slots:
         QCOMPARE(stack->currentIndex(), kPackagesPage);
         legacy.service().goTo(ShellSection::Workspace);
         QCOMPARE(stack->currentWidget(), legacy.workspace());
+    }
+
+    // Pressing the sidebar leaves the keyboard where it was: home's icon, on
+    // home, or typing there would stop until a click. Tab still reaches it.
+    void theSidebarTakesNoKeyboardFromAPress()
+    {
+        Legacy legacy;
+        QWidget* app = legacy.open("chat");
+        app->setFocusPolicy(Qt::StrongFocus);
+        legacy.frame->resize(1000, 700);
+        legacy.frame->show();
+        QVERIFY(QTest::qWaitForWindowExposed(legacy.frame.get()));
+        app->setFocus();
+        QCOMPARE(legacy.frame->focusWidget(), app);
+
+        auto* sidebar = legacy.frame->findChild<QQuickWidget*>(Qt::FindDirectChildrenOnly);
+        QVERIFY(sidebar);
+        QTest::mouseClick(sidebar, Qt::LeftButton);
+        QCOMPARE(legacy.frame->focusWidget(), app);
+        QVERIFY(sidebar->focusPolicy() & Qt::TabFocus);
     }
 
     // A frame made while Basecamp is elsewhere starts there.

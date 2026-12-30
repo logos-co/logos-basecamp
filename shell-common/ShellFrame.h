@@ -41,7 +41,9 @@ public:
     explicit ShellFrame(const ShellFrameParts& parts);
     ~ShellFrame() override;
 
-    // The QML view in front, whose shortcuts work; null if none.
+    // The QML view in front, whose shortcuts work unless a dialog or the first
+    // run's setup is over it, and which has the keyboard after those if what
+    // had it is gone; null if none.
     virtual QQuickWidget* viewInFront() const = 0;
     // Where notices float: over the apps, not the navigation.
     virtual QWidget* contentArea() const = 0;

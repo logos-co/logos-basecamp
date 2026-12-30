@@ -834,8 +834,10 @@ void WorkspaceArea::syncWelcomeVisibility()
         break;
     }
 
-    if (m_welcomeWidget->isVisible() != welcomeIsCurrent)
+    if (m_welcomeWidget->isVisible() != welcomeIsCurrent) {
         m_welcomeWidget->setVisible(welcomeIsCurrent);
+        if (welcomeIsCurrent) focusWelcome();
+    }
     if (!welcomeIsCurrent) clearWelcomeSearch();
 }
 
@@ -1007,9 +1009,25 @@ void WorkspaceArea::clearWelcomeSearch()
     }
 }
 
+// Home in front has the keyboard, so typing searches without a click first.
+// Not with anything over it (a dialog, the first run's setup): only where a
+// click would land on it. Once shown, as the click that led here has its own
+// focus to give first.
+void WorkspaceArea::focusWelcome()
+{
+    QTimer::singleShot(0, this, [this]() {
+        if (!m_welcomeWidget || !m_welcomeWidget->isVisible()) return;
+        const QPoint middle = m_welcomeWidget->mapTo(window(), m_welcomeWidget->rect().center());
+        if (window()->childAt(middle) == m_welcomeWidget)
+            m_welcomeWidget->setFocus(Qt::OtherFocusReason);
+    });
+}
+
 void WorkspaceArea::showEvent(QShowEvent* event)
 {
     QMainWindow::showEvent(event);
     updateQmlPluginActiveStates();
+    // Not when the window is back from being minimised, which moved nothing.
+    if (!event->spontaneous()) focusWelcome();
     QTimer::singleShot(0, this, [this]() { styleAllTabBars(); });
 }

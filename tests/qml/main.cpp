@@ -2,7 +2,9 @@
 #include <QtQml/qqml.h>
 #include <QAccessible>
 #include <QCoreApplication>
+#include <QKeyEvent>
 #include <QQuickItem>
+#include <QQuickWindow>
 #include <QQmlContext>
 #include <QQmlEngine>
 #include <QTemporaryDir>
@@ -67,6 +69,17 @@ private:
     };
 };
 
+// A key held down, as the system repeats it: QtTest has no repeats.
+class HeldKey : public QObject {
+    Q_OBJECT
+public:
+    Q_INVOKABLE void repeat(QQuickItem* item, int key)
+    {
+        QKeyEvent press(QEvent::KeyPress, key, Qt::NoModifier, QString(), true);
+        QCoreApplication::sendEvent(item->window(), &press);
+    }
+};
+
 class Setup : public QObject {
     Q_OBJECT
 public:
@@ -96,6 +109,7 @@ public slots:
         Logos::ThemeManager::addPictureProvider(engine);
 #endif
         engine->rootContext()->setContextProperty("screenReader", &m_screenReader);
+        engine->rootContext()->setContextProperty("heldKey", &m_heldKey);
         // A user directory for tst_SettingsPage's fake service: Settings
         // writes there.
         engine->rootContext()->setContextProperty("testUserDirectory", m_userDir.path());
@@ -114,6 +128,7 @@ public slots:
 
 private:
     ScreenReader m_screenReader;
+    HeldKey m_heldKey;
     QTemporaryDir m_userDir;
 #ifdef HAVE_LOGOS_DESIGN_SYSTEM
     QTemporaryDir m_installDir;

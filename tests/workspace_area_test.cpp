@@ -929,6 +929,65 @@ private slots:
             "Welcome page must be visible when no docks are open");
     }
 
+    // Home in front has the keyboard, so typing searches without a click: at
+    // the start, and again when its tab or its section comes back.
+    void homeInFrontHasTheKeyboard()
+    {
+        QObject stubBackend;
+        QWidget window;
+        window.resize(1200, 700);
+        auto* elsewhere = new QWidget(&window);
+        auto* ws = new WorkspaceArea(&stubBackend, &window);
+        ws->resize(window.size());
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        QTRY_COMPARE(window.focusWidget(), ws->welcomePageWidget());
+
+        ws->addPluginDock(makePluginWidget("A"), "A");
+        processDeferred();
+        QTabBar* bar = tabBarOf(*ws);
+        QVERIFY(bar != nullptr);
+        elsewhere->setFocus();
+        bar->setCurrentIndex(tabIndexFor(bar, "A"));
+        processDeferred();
+        QCOMPARE(window.focusWidget(), elsewhere);   // an app's tab: as it was
+        bar->setCurrentIndex(tabIndexFor(bar, "Welcome"));
+        QTRY_COMPARE(window.focusWidget(), ws->welcomePageWidget());
+
+        ws->hide();
+        elsewhere->setFocus();
+        ws->show();
+        QTRY_COMPARE(window.focusWidget(), ws->welcomePageWidget());
+
+        // The window back from being minimised isn't home coming back.
+        elsewhere->setFocus();
+        window.showMinimized();
+        processDeferred();
+        window.showNormal();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        processDeferred();
+        QCOMPARE(window.focusWidget(), elsewhere);
+    }
+
+    // Under a dialog or the first run's setup, it leaves the keyboard alone:
+    // what is typed there isn't a search.
+    void homeCoveredLeavesTheKeyboardAlone()
+    {
+        QObject stubBackend;
+        QWidget window;
+        window.resize(1200, 700);
+        auto* ws = new WorkspaceArea(&stubBackend, &window);
+        ws->resize(window.size());
+        auto* cover = new QWidget(&window);
+        cover->resize(window.size());
+        cover->setFocus();
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        processDeferred();
+        QVERIFY(ws->welcomePageWidget()->isVisible());
+        QCOMPARE(window.focusWidget(), cover);
+    }
+
     // The welcome page is a permanent tab, not the central widget, so opening
     // an app no longer destroys or detaches it — it stops being the CURRENT
     // tab while staying available to click back to. Asserting on its dock

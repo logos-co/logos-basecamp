@@ -11,6 +11,8 @@
 #include <ThemeManager.h>
 
 #include <QAbstractItemModel>
+#include <QApplication>
+#include <QKeyEvent>
 #include <QQuickWidget>
 #include <QQmlContext>
 #include <QVBoxLayout>
@@ -78,13 +80,18 @@ ShellCore::ShellCore(IShellHost* host, const FrameFactory& makeFrame, QWidget* p
 
     setupOverlays();
 
-    // The frame's view in front, whichever it is.
+    // The frame's view in front, whichever it is; none under a cover.
     m_shortcutBridge = new ShortcutBridge(this, [this] {
-        return m_frame ? m_frame->viewInFront() : nullptr;
+        return m_frame && !cover() ? m_frame->viewInFront() : nullptr;
     });
     connect(m_frame, &ShellFrame::viewInFrontChanged,
             m_shortcutBridge, &ShortcutBridge::rebindDeferred);
     connect(m_frame, &ShellFrame::tooltipRequested, this, &ShellCore::onTooltipRequested);
+    // Tab past a cover's last control, or a new window's first focus, would
+    // take the keyboard under it.
+    connect(qApp, &QApplication::focusChanged, this, [this](QWidget*, QWidget* now) {
+        if (m_covering && now != m_covering && isAncestorOf(now)) m_covering->setFocus(Qt::OtherFocusReason);
+    });
 
     // Subscribe to the host. These arrive as IShellObserver virtual calls
     // rather than signals: a signal/slot connection would make both sides agree
@@ -150,6 +157,7 @@ void ShellCore::setupOverlays()
     m_offlineToast->setAttribute(Qt::WA_AlwaysStackOnTop);
     m_offlineToast->setAttribute(Qt::WA_TranslucentBackground);
     m_offlineToast->setClearColor(Qt::transparent);
+    m_offlineToast->setFocusPolicy(Qt::TabFocus);   // a press leaves the keyboard where it was
     m_offlineToast->setVisible(false);
     ShellDevQml::load(m_offlineToast,
         QUrl(QStringLiteral("qrc:/qt/qml/Basecamp/Shell/Basecamp/Shell/OfflineToast.qml")),
@@ -187,6 +195,7 @@ void ShellCore::setupOverlays()
     // normal UI; flipped off in onOverlayActiveChanged while a dialog
     // is visible so the dialog itself can receive clicks.
     m_overlayWidget->setAttribute(Qt::WA_TransparentForMouseEvents, true);
+    m_overlayWidget->setFocusPolicy(Qt::TabFocus);   // as the offline toast
     m_overlayWidget->rootContext()->setContextProperty("backend", m_host->backendObject());
     ShellDevQml::load(m_overlayWidget,
         QUrl(QStringLiteral("qrc:/qt/qml/Basecamp/Shell/Basecamp/Shell/OverlayDialogs.qml")),
@@ -220,6 +229,7 @@ void ShellCore::setupOverlays()
                 connect(root, SIGNAL(finished()), this, SLOT(onOnboardingFinished()));
             });
         m_onboardingWidget->raise();
+        syncKeyboard();
     }
 }
 
@@ -327,6 +337,53 @@ void ShellCore::onOnboardingFinished()
     if (!m_onboardingWidget) return;
     m_onboardingWidget->hide();
     m_onboardingWidget->deleteLater();
+    syncKeyboard();
+}
+
+QQuickWidget* ShellCore::cover() const
+{
+    const QObject* overlay = m_overlayWidget ? m_overlayWidget->rootObject() : nullptr;
+    if (overlay && overlay->property("anyDialogOpen").toBool()) return m_overlayWidget;
+    return m_onboardingWidget && !m_onboardingWidget->isHidden() ? m_onboardingWidget : nullptr;
+}
+
+// A cover has the keyboard and leaves the frame no shortcuts, or both would
+// act on what can't be seen. After it, the keyboard goes back to what had it,
+// or to the view in front if that is gone or another view came in front.
+void ShellCore::syncKeyboard()
+{
+    QWidget* now = cover();
+    if (now == m_covering) return;
+    QQuickWidget* view = m_frame ? m_frame->viewInFront() : nullptr;
+    if (!m_covering) {
+        m_covered = focusWidget();
+        m_coveredView = view;
+    }
+    m_covering = now;
+    if (now) qApp->installEventFilter(this);
+    else qApp->removeEventFilter(this);
+
+    QWidget* next = now;
+    if (!next) {
+        const bool stillThere = m_covered && m_covered->isVisible();
+        next = stillThere && (!view || view == m_coveredView) ? m_covered.data() : view;
+    }
+    if (next) next->setFocus(Qt::OtherFocusReason);
+    if (m_shortcutBridge) m_shortcutBridge->rebindDeferred();
+}
+
+// Under a cover, Qt still matches the shortcuts of the views in this window:
+// they do nothing, and take no plain key (Esc, Space) from the cover. The
+// window's own, such as Ctrl+Q, work.
+bool ShellCore::keepsFromTheCovered(QObject* watched, QEvent* event) const
+{
+    if (!m_covering || !window()->isActiveWindow()) return false;
+    if (event->type() == QEvent::Shortcut) return watched->inherits("QQuickShortcut");
+    if (event->type() != QEvent::ShortcutOverride) return false;
+    if (static_cast<QKeyEvent*>(event)->modifiers() & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier))
+        return false;
+    event->accept();
+    return true;
 }
 
 void ShellCore::onOverlayActiveChanged(bool)
@@ -335,10 +392,10 @@ void ShellCore::onOverlayActiveChanged(bool)
 }
 
 // The overlay draws over the frame only while it has something to show.
-// A dialog takes the whole window and its clicks; a frame's tooltip shows the
-// whole overlay, and every click passes through to what is under it; a toast
-// alone shows only itself (masked, as the offline toast is) and takes the
-// clicks on it, for its close button and link, and every other click passes.
+// A dialog takes the whole window, its clicks and its keys; a frame's tooltip
+// shows the whole overlay, and every click passes through to what is under it;
+// a toast alone shows only itself (masked, as the offline toast is) and takes
+// the clicks on it, for its close button and link, and every other click passes.
 void ShellCore::syncOverlay()
 {
     if (!m_overlayWidget) return;
@@ -355,6 +412,7 @@ void ShellCore::syncOverlay()
     const bool show = dialogUp || tipUp || !toast.isEmpty();
     m_overlayWidget->setVisible(show);
     if (show) m_overlayWidget->raise();
+    syncKeyboard();
 }
 
 void ShellCore::onTooltipRequested(const QString& text, const QPointF& at)
@@ -376,6 +434,7 @@ void ShellCore::onTooltipRequested(const QString& text, const QPointF& at)
 
 bool ShellCore::eventFilter(QObject* watched, QEvent* event)
 {
+    if (keepsFromTheCovered(watched, event)) return true;
     // A frame may move its content without resizing it (a narrower bar).
     const bool moved = event->type() == QEvent::Resize || event->type() == QEvent::Move;
     if (moved && m_frame && watched == m_frame->contentArea()) {

@@ -82,6 +82,10 @@ private:
     // A panel for each stopped app among the rows, once.
     void showStoppedApps(int first, int last);
     void setupOverlays();
+    // What is over the frame and takes the whole window; null for nothing.
+    QQuickWidget* cover() const;
+    void syncKeyboard();
+    bool keepsFromTheCovered(QObject* watched, QEvent* event) const;
 
     // Not owned — Window owns it and it outlives this widget.
     IShellHost* m_host;
@@ -97,6 +101,11 @@ private:
     // Full-window overlay for the dependency-aware dialogs and tooltips,
     // over the frame whatever it shows.
     QQuickWidget* m_overlayWidget = nullptr;
+    // The cover that has the keyboard, what had it before, and the view that
+    // was in front then.
+    QPointer<QWidget> m_covering;
+    QPointer<QWidget> m_covered;
+    QPointer<QQuickWidget> m_coveredView;
 
     // First-run onboarding, over the whole window until it finishes; null
     // otherwise.

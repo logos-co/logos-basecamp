@@ -79,6 +79,8 @@ LegacyFrame::LegacyFrame(const ShellFrameParts& parts)
     if (ShellPicture* picture = ShellPicture::current()) picture->show(m_sidebarWidget);
     // Its tooltips go when the mouse leaves it.
     m_sidebarWidget->installEventFilter(this);
+    // Pressing it leaves the keyboard where it was; Tab still reaches it.
+    m_sidebarWidget->setFocusPolicy(Qt::TabFocus);
 
     // === CONTENT AREA ===
     QWidget* contentArea = new QWidget(this);
