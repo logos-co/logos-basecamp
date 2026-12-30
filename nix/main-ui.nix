@@ -6,7 +6,7 @@
 # headers with no archive of their own [G1162]. If this ever needs a logos input
 # that carries CODE, something has leaked across the boundary -- check
 # nix/symbol-gate.nix before adding it.
-{ pkgs, common, src, logosDesignSystem, logosViewModuleRuntime, distributed ? false
+{ pkgs, common, sources, logosDesignSystem, logosViewModuleRuntime, distributed ? false
 , linkDesignSystem ? true
 , lcnQtGuard  # [G1162] LcnQt::guard_headers only: the six-module refusal on the shell's engines
 }:
@@ -15,7 +15,7 @@ common.stdenv.mkDerivation {
   pname = "${common.pname}-main-ui-plugin";
   version = common.version;
 
-  inherit src;
+  src = sources.mainUI;
   inherit (common) meta;
 
   nativeBuildInputs = common.nativeBuildInputs;

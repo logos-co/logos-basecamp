@@ -6,7 +6,8 @@
 # (crossOverlays pattern — NEVER `.extend` on `pkgsCross`!).
 { hostPkgs
 , hostPkgsWin
-, src
+, src   # the tests'
+, sources
 , buildInfo
 , logos-sdk-common
 , logos-sdk-cpp
@@ -205,7 +206,7 @@ PY
   launcherWin = hostPkgsWin.stdenv.mkDerivation {
     pname = "logos-basecamp-launcher-windows";
     version = common.version;
-    inherit src;
+    src = sources.launcher;
     nativeBuildInputs = [ hostPkgs.cmake hostPkgs.ninja ];
     buildInputs = [ logosSdkCpp stubcheckWin ];
     dontStrip = true;
@@ -238,7 +239,7 @@ PY
   mkShellModuleWin = { portable }: hostPkgsWin.stdenv.mkDerivation {
     pname = "logos-basecamp-shell-module-windows${lib.optionalString portable "-portable"}";
     version = common.version;
-    inherit src;
+    src = sources.shell;
     nativeBuildInputs = [ hostPkgs.cmake hostPkgs.ninja hostPkgs.pkg-config lcnViewKitHost ];
     buildInputs = [
       qt6Win.qtbase
@@ -297,7 +298,7 @@ PY
   mainUIPluginShellWin = hostPkgsWin.stdenv.mkDerivation {
     pname = "logos-basecamp-main-ui-plugin-windows";
     version = common.version;
-    inherit src;
+    src = sources.mainUI;
     nativeBuildInputs = [ hostPkgs.cmake hostPkgs.ninja hostPkgs.pkg-config ];
     buildInputs = [ qt6Win.qtbase qt6Win.qtdeclarative designSystemWin guardWin ];
     dontStrip = true;
@@ -598,7 +599,7 @@ PY
 
       # 6. [P6-C2, G1270] Single-source BLAKE3-256 shell digest written POST-staging beside `bin/lcn-qt-host.exe`!
       printf 'Logos Basecamp\n' > "$out/bin/embedder-name.txt"
-      python3 "${src}/scripts/write-shell-digest.py" \
+      python3 ${../scripts/write-shell-digest.py} \
         --shell-lib "$out/lib/logos-core/libbasecamp_shell.dll" \
         --trusted-native-out "$out/bin/trusted-native.list" \
         --embedder-module-out "$out/bin/embedder-module" \
@@ -776,7 +777,7 @@ PY
 
         # 8. `libbasecamp_shell.dll` exports every symbol of the generated export list, from which its `.def` is made.
         shell_exps = read_exports(shell_dll)
-        shell_map = Path("${src}/contracts/generated/basecamp_shell.map").read_text()
+        shell_map = Path("${../contracts/generated/basecamp_shell.map}").read_text()
         shell_syms = [ln.strip()[:-1] for ln in shell_map.splitlines() if ln.strip().startswith("logos_basecamp_shell_")]
         if len(shell_syms) < 8:
             fail(f"basecamp_shell.map names {len(shell_syms)} symbols")
@@ -975,7 +976,7 @@ PY
     bundle = binBundleDir;
     version = common.version;
     gate = lib.optional common.isRelease ucrtGateRelease;
-    icon = "${src}/app/icons/logos.png";
+    icon = ../app/icons/logos.png;
     folderHelper = "${launcherWin}/setup/install-folder.exe";
   } // more);
   binInstaller = mkInstaller { };

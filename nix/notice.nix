@@ -1,11 +1,11 @@
 # `basecamp-notice`: the small window that the Linux launcher starts with a message, since it has no Qt itself.
-{ pkgs, common, src }:
+{ pkgs, common, sources }:
 
 common.stdenv.mkDerivation {
   pname = "logos-basecamp-notice";
   version = common.version;
 
-  inherit src;
+  src = sources.notice;
   inherit (common) meta;
   cmakeDir = "../launcher/notice";
 

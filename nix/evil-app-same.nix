@@ -2,7 +2,7 @@
 # its own. Every file both have is the same, byte for byte, and a file in one folder only fails the check unless
 # its folder's list names it, so a probe added to the library cannot be missing here (Fable's review of the Q1
 # leftovers plan, section 2). An own-list entry that is missing fails it too.
-{ pkgs, src, library }:
+{ pkgs, library }:
 let
   # The port's own views (tst_logos_reach, wayland subtest I) and its README.
   portOwn = [ "LogosReach.qml" "README.md" ];
@@ -10,7 +10,7 @@ let
   libraryOwn = [ "Main.qml" "evil_import.qml" "EvilModule/qmldir" "metadata.json" "README.md" "reach/worker_surface.txt" ];
 in
 pkgs.runCommand "evil-app-same" { } ''
-  port=${src}/tests/sandbox/evil_app
+  port=${../tests/sandbox/evil_app}
   lib=${library}/guard/tests/sandbox/evil_app
   (cd "$port" && find . -type f | sed 's|^\./||' | sort) > port.txt
   (cd "$lib" && find . -type f | sed 's|^\./||' | sort) > lib.txt

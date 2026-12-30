@@ -7,7 +7,7 @@
 #   - Stages `qt_view_config.configuration-declaration.cbor` generated from `lcn-view-kit`'s schema.
 { pkgs
 , common
-, src
+, sources
 , buildInfo
 , logosSdkCpp
 , logosViewModule
@@ -35,7 +35,7 @@ stdenv.mkDerivation {
   pname = "logos-basecamp-shell-module" + pkgs.lib.optionalString isLinuxFormB "-form-b";
   version = common.version;
 
-  inherit src;
+  src = sources.shell;
   inherit (common) meta;
 
   nativeBuildInputs = common.nativeBuildInputs ++ [ lcnViewKit ];

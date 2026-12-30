@@ -1,7 +1,7 @@
 # Builds the lightweight, zero-Qt `LogosBasecamp` launcher (`G1260`, `G1263`, `B1-C1`, `B1-C3`).
 { pkgs
 , common
-, src
+, sources
 , buildInfo
 , logosSdkCpp
 , lcnQtHost
@@ -16,7 +16,7 @@ stdenv.mkDerivation {
   pname = "logos-basecamp-launcher" + pkgs.lib.optionalString isLinuxFormB "-form-b";
   version = common.version;
 
-  inherit src;
+  src = sources.launcher;
   inherit (common) meta;
 
   nativeBuildInputs = [

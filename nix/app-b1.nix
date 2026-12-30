@@ -9,7 +9,7 @@
 #   - Single-source shell digest (`bin/trusted-native.list` + `share/logos-basecamp/shell-digest.json`, `[G1270]`).
 { pkgs
 , common
-, src
+, sources
 , qtHostPkg
 , shellModule
 , launcherPkg
@@ -31,7 +31,7 @@ let
   isLinux = stdenv.hostPlatform.isLinux;
   isLinuxFormB = isLinux && useFormB;
   ext = if stdenv.hostPlatform.isDarwin then "dylib" else "so";
-  notice = import ./notice.nix { inherit pkgs common src; };
+  notice = import ./notice.nix { inherit pkgs common sources; };
 in
 stdenv.mkDerivation {
   pname = "logos-basecamp" + pkgs.lib.optionalString isLinuxFormB "-form-b";
@@ -147,7 +147,7 @@ stdenv.mkDerivation {
 
     # 6. Embedder name, desktop metadata, and single-source BLAKE3-256 shell digest (`G1270`, `G1222`).
     printf 'Logos Basecamp\n' > "$out/bin/embedder-name.txt"
-    python3 "${src}/scripts/write-shell-digest.py" \
+    python3 ${../scripts/write-shell-digest.py} \
       --shell-lib "$out/lib/logos-core/libbasecamp_shell.${ext}" \
       --trusted-native-out "$out/bin/trusted-native.list" \
       --embedder-module-out "$out/bin/embedder-module" \
@@ -165,12 +165,8 @@ stdenv.mkDerivation {
 
     ${pkgs.lib.optionalString isLinux ''
       mkdir -p "$out/share/applications" "$out/share/icons/hicolor/256x256/apps"
-      if [ -f "${src}/assets/logos-basecamp.desktop" ]; then
-        cp "${src}/assets/logos-basecamp.desktop" "$out/share/applications/"
-      fi
-      if [ -f "${src}/app/icons/logos.png" ]; then
-        cp "${src}/app/icons/logos.png" "$out/share/icons/hicolor/256x256/apps/logos-basecamp.png"
-      fi
+      cp ${../assets/logos-basecamp.desktop} "$out/share/applications/logos-basecamp.desktop"
+      cp ${../app/icons/logos.png} "$out/share/icons/hicolor/256x256/apps/logos-basecamp.png"
     ''}
     ${pkgs.lib.optionalString (isLinux && !useFormB) ''
       # [G1159, B1-A] Enforce zero Qt Widgets in `lcn-qt-view-host`!

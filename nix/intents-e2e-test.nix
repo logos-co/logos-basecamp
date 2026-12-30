@@ -5,7 +5,6 @@
 # the app into the window and that it opens in the running one, and the notice for an app that the window
 # cannot take, its "Not now" and its "Restart window".
 { pkgs
-, src
 , catalog
 , appPkg
 , name ? "intents-e2e-test"
@@ -16,5 +15,5 @@ pkgs.runCommand "logos-basecamp-${name}" {
   passthru = { inherit catalog; };
 } ''
   set -o pipefail
-  python3 -I ${src}/tests/b1/intents_e2e/intents_e2e.py ${appPkg} ${catalog} "$TMPDIR/e2e" | tee "$out"
+  python3 -I ${../tests/b1/intents_e2e/intents_e2e.py} ${appPkg} ${catalog} "$TMPDIR/e2e" | tee "$out"
 ''

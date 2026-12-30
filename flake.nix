@@ -270,12 +270,13 @@
       systems = [ "aarch64-darwin" "x86_64-linux" "aarch64-linux" ];
       revOf = input: input.rev or input.dirtyRev or "dirty";
 
-      buildInfo = {
+      # `basecamp`: the commit that a build names as its own.
+      buildInfoOf = basecamp: {
         version = if builtins.pathExists ./VERSION
           then lib.removeSuffix "\n" (builtins.readFile ./VERSION)
-          else if (self ? rev) then "pre-release-${builtins.substring 0 7 self.rev}" else "";
+          else if (basecamp ? rev) then "pre-release-${builtins.substring 0 7 basecamp.rev}" else "";
         commits = [
-          { name = "logos-basecamp"; commit = revOf self; }
+          { name = "logos-basecamp"; commit = revOf basecamp; }
           { name = "logos-sdk-common"; commit = revOf logos-sdk-common; }
           { name = "logos-sdk-cpp"; commit = revOf logos-sdk-cpp; }
           { name = "logos-core-nim"; commit = revOf logos-core-nim; }
@@ -288,17 +289,22 @@
           { name = "logos-design-system"; commit = revOf logos-design-system; }
         ];
       };
+      buildInfo = buildInfoOf self;
+      # [G1481] What the checks build names no commit, or each commit would build it again, one that only touches a test too.
+      # A release's checks run on what is released.
+      noCommit = "0000000000000000000000000000000000000000";
+      checksInfo = if builtins.pathExists ./VERSION then buildInfo else buildInfoOf { rev = noCommit; };
 
       # The catalogue of the test of what the apps ask, also for Windows.
       intentsE2ECatalogOf = { system, ... }@args: import ./nix/intents-e2e-catalog.nix ({
-        src = ./.;
         mkLogosAppLgxPackage = logos-module-builder.lib.mkLogosAppLgxPackageFor system;
         intentsClientHeaders = basecamp-installer-common.packages.${system}.clientHeaders;
         uiContracts = logos-ui-contracts;
         intentsRoot = lib.trim (builtins.readFile "${logos-app-manager-ui}/contracts/generated/intents_module.root");
       } // removeAttrs args [ "system" ]);
 
-      forAllSystems = f: lib.genAttrs systems (system:
+      forAllSystems = f: lib.mapAttrs (_: f) perSystem;
+      perSystem = lib.genAttrs systems (system:
         let
           # [G1142] hostPkgs: root nixpkgs follows logos-qt-host's, and this asserts its Qt.
           pkgs = logos-qt-host.lib.hostPkgsFor system;
@@ -307,38 +313,34 @@
           # `shell-digest.json` AFTER all `patchelf` / `glibc-repoint` mutations on `libbasecamp_shell.so`!
           # For Linux Form B (`stripWayland = true`), also strip the Wayland client plugins & libs that
           # `nix-bundle-dir`'s generic `qtApp` bundler copies unconditionally on Linux.
+          # [G1481] All of it in one derivation, since each one keeps a whole copy of the bundle. It is a runCommand: a normal
+          # derivation's fixup phase would strip the files and shrink their rpaths.
           dirBundlerWith = { stripWayland ? false }: drv:
             let
               rawBundle = nix-bundle-dir.bundlers.${system}.qtApp drv;
-              bundle = if pkgs.stdenv.isLinux && stripWayland
-                then pkgs.runCommand "${rawBundle.name}-no-wayland" { } ''
-                  set -euo pipefail
-                  cp -a ${rawBundle} "$out"
-                  chmod -R u+w "$out"
-                  rm -rf \
-                    "$out"/lib/qt/plugins/platforms/libqwayland*.so \
-                    "$out"/lib/qt/plugins/wayland-* \
-                    "$out"/lib/qt/plugins/platformthemes/libqgtk3.so \
-                    "$out"/lib/libQt6Wayland*.so* \
-                    "$out"/lib/libQt6WlShellIntegration*.so* \
-                    "$out"/lib/libwayland-*.so* \
-                    "$out"/lib/libgtk-3.so* \
-                    "$out"/lib/libgdk-3.so*
-                ''
-                else rawBundle;
-              repointed = if pkgs.stdenv.isLinux
-                then import ./nix/glibc-repoint.nix { inherit pkgs bundle; }
-                else bundle;
+              repoint = import ./nix/glibc-repoint.nix { inherit pkgs; };
               ext = if pkgs.stdenv.isDarwin then "dylib" else "so";
             in
-            pkgs.runCommand "${repointed.name}-sealed" {
-              nativeBuildInputs = [ pkgs.b3sum pkgs.python3 ];
-              passthru = (repointed.passthru or {})
-                // pkgs.lib.optionalAttrs (repointed ? unrepointed) { unrepointed = repointed.unrepointed; };
+            pkgs.runCommand "${rawBundle.name}-sealed" {
+              nativeBuildInputs = [ pkgs.b3sum pkgs.python3 ] ++ pkgs.lib.optionals pkgs.stdenv.isLinux repoint.nativeBuildInputs;
+              passthru.unrepointed = rawBundle;
+              meta.mainProgram = "LogosBasecamp";
             } ''
               set -euo pipefail
-              cp -a ${repointed} "$out"
+              cp -a ${rawBundle} "$out"
               chmod -R u+w "$out"
+              ${pkgs.lib.optionalString (pkgs.stdenv.isLinux && stripWayland) ''
+                rm -rf \
+                  "$out"/lib/qt/plugins/platforms/libqwayland*.so \
+                  "$out"/lib/qt/plugins/wayland-* \
+                  "$out"/lib/qt/plugins/platformthemes/libqgtk3.so \
+                  "$out"/lib/libQt6Wayland*.so* \
+                  "$out"/lib/libQt6WlShellIntegration*.so* \
+                  "$out"/lib/libwayland-*.so* \
+                  "$out"/lib/libgtk-3.so* \
+                  "$out"/lib/libgdk-3.so*
+              ''}
+              ${pkgs.lib.optionalString pkgs.stdenv.isLinux repoint.script}
               if [ -f "$out/lib/logos-core/libbasecamp_shell.${ext}" ]; then
                 ${pkgs.lib.optionalString pkgs.stdenv.isLinux ''
                   # Unwrap B1-A executables so `logosd` execs native ELFs directly (`lcn-qt-view-host`
@@ -383,7 +385,7 @@
               fi
             '';
         in
-        f {
+        {
           inherit system pkgs;
           logosSdkCpp = logos-sdk-cpp.packages.${system}.logos-sdk-cpp;
           logosViewModule = logos-view-module.packages.${system}.logos-view-module;
@@ -431,9 +433,9 @@
           dirBundlerFormB = dirBundlerWith { stripWayland = true; };
         }
       );
-    in
-    {
-      packages = forAllSystems (
+
+      # All that the flake builds, with `buildInfo` in the app.
+      partsWith = buildInfo: forAllSystems (
         { pkgs
         , system
         , logosSdkCpp
@@ -479,45 +481,46 @@
         }:
         let
           common = import ./nix/default.nix { inherit pkgs; };
-          src = ./.;
+          sources = import ./nix/sources.nix { inherit lib; };
+          src = sources.tests;
 
           mainUIPlugin = import ./nix/main-ui.nix {
-            inherit pkgs common src logosDesignSystem logosViewModuleRuntime lcnQtGuard;
+            inherit pkgs common sources logosDesignSystem logosViewModuleRuntime lcnQtGuard;
           };
 
           mainUIPluginShell = import ./nix/main-ui.nix {
-            inherit pkgs common src logosDesignSystem logosViewModuleRuntime lcnQtGuard;
+            inherit pkgs common sources logosDesignSystem logosViewModuleRuntime lcnQtGuard;
             linkDesignSystem = false;
           };
 
           shellModule = import ./nix/shell-module.nix {
-            inherit pkgs common src buildInfo logosSdkCpp logosViewModule logosViewModuleRuntime
+            inherit pkgs common sources buildInfo logosSdkCpp logosViewModule logosViewModuleRuntime
                     basecampInstallerCommon lcnQtGuard lcnRouteKeeper lcnQtHost lcnViewKit lcnQtEmbed qtHostPkg;
             portable = false;
           };
 
           shellModulePortable = import ./nix/shell-module.nix {
-            inherit pkgs common src buildInfo logosSdkCpp logosViewModule logosViewModuleRuntime
+            inherit pkgs common sources buildInfo logosSdkCpp logosViewModule logosViewModuleRuntime
                     basecampInstallerCommon lcnQtGuard lcnRouteKeeper lcnQtHost lcnViewKit lcnQtEmbed qtHostPkg;
             portable = true;
           };
 
           # [WS6-5, P6-C8, G1320] Static archive (`libbasecamp_shell_static.a`) for direct_static co-link.
           shellModuleStatic = import ./nix/shell-module.nix {
-            inherit pkgs common src buildInfo logosSdkCpp logosViewModule logosViewModuleRuntime
+            inherit pkgs common sources buildInfo logosSdkCpp logosViewModule logosViewModuleRuntime
                     basecampInstallerCommon lcnQtGuard lcnRouteKeeper lcnQtHost lcnViewKit lcnQtEmbed qtHostPkg;
             portable = false;
             buildStatic = true;
           };
 
           launcherPkg = import ./nix/launcher.nix {
-            inherit pkgs common src buildInfo logosSdkCpp lcnQtHost;
+            inherit pkgs common sources buildInfo logosSdkCpp lcnQtHost;
           };
 
           # [LFB-C1..C4] Linux Form B (non-Wayland, shared `"ui"` host group matching macOS):
           # zero Qt6::WaylandCompositor, zero qtwayland, zero lcn-qt-view-host!
           shellModuleFormB = import ./nix/shell-module.nix {
-            inherit pkgs common src buildInfo logosSdkCpp logosViewModule logosViewModuleRuntime
+            inherit pkgs common sources buildInfo logosSdkCpp logosViewModule logosViewModuleRuntime
                     basecampInstallerCommon lcnQtGuard lcnRouteKeeper lcnQtHost lcnViewKit qtHostPkg;
             lcnQtEmbed = lcnQtEmbedFormB;
             portable = false;
@@ -525,7 +528,7 @@
           };
 
           shellModuleFormBPortable = import ./nix/shell-module.nix {
-            inherit pkgs common src buildInfo logosSdkCpp logosViewModule logosViewModuleRuntime
+            inherit pkgs common sources buildInfo logosSdkCpp logosViewModule logosViewModuleRuntime
                     basecampInstallerCommon lcnQtGuard lcnRouteKeeper lcnQtHost lcnViewKit qtHostPkg;
             lcnQtEmbed = lcnQtEmbedFormB;
             portable = true;
@@ -533,7 +536,7 @@
           };
 
           launcherPkgFormB = import ./nix/launcher.nix {
-            inherit pkgs common src buildInfo logosSdkCpp lcnQtHost;
+            inherit pkgs common sources buildInfo logosSdkCpp lcnQtHost;
             useFormB = true;
           };
 
@@ -657,7 +660,7 @@ PY
           };
 
           appStage2 = import ./nix/app.nix {
-            inherit pkgs common src logosSdkCpp logosViewModule logosViewModuleRuntime
+            inherit pkgs common sources logosSdkCpp logosViewModule logosViewModuleRuntime
                     basecampInstallerCommon lcnQtGuard lcnQtHost lcnViewKit qtHostPkg shellModule launcherPkg
                     logosDesignSystem logosdPkg logosctlPkg
                     httpsFetchModule intentsModule buildInfo logosQtMcp mainUIPlugin;
@@ -670,13 +673,13 @@ PY
           # `"ui"`) `app` / `appDistributed` to the module-shell with the two built-in Q5 apps,
           # while keeping Stage-2 as `app-stage2` (`D32` / `P6-C7`) until Stage R-B.
           app = import ./nix/app-b1.nix {
-            inherit pkgs common src qtHostPkg shellModule launcherPkg mainUIPluginShell
+            inherit pkgs common sources qtHostPkg shellModule launcherPkg mainUIPluginShell
                     logosdPkg logosctlPkg lcnPkg ownRulesReader httpsFetchModule intentsModule
                     installerClientHeaders lcnViewKit builtInQ5Apps;
           };
 
           appInspector = import ./nix/app.nix {
-            inherit pkgs common src logosSdkCpp logosViewModule logosViewModuleRuntime
+            inherit pkgs common sources logosSdkCpp logosViewModule logosViewModuleRuntime
                     basecampInstallerCommon lcnQtGuard lcnQtHost lcnViewKit qtHostPkg shellModule launcherPkg
                     logosDesignSystem logosdPkg logosctlPkg
                     httpsFetchModule intentsModule buildInfo logosQtMcp mainUIPlugin;
@@ -686,7 +689,7 @@ PY
           };
 
           appMock = import ./nix/app.nix {
-            inherit pkgs common src logosSdkCpp logosViewModule logosViewModuleRuntime
+            inherit pkgs common sources logosSdkCpp logosViewModule logosViewModuleRuntime
                     basecampInstallerCommon lcnQtGuard lcnQtHost lcnViewKit qtHostPkg
                     logosDesignSystem buildInfo mainUIPlugin;
             enableInspector = false;
@@ -694,14 +697,14 @@ PY
           };
 
           appDistributed = import ./nix/app-b1.nix {
-            inherit pkgs common src qtHostPkg launcherPkg mainUIPluginShell
+            inherit pkgs common sources qtHostPkg launcherPkg mainUIPluginShell
                     logosdPkg logosctlPkg lcnPkg ownRulesReader httpsFetchModule intentsModule
                     installerClientHeaders lcnViewKit builtInQ5Apps;
             shellModule = shellModulePortable;
           };
 
           appFormB = import ./nix/app-b1.nix {
-            inherit pkgs common src qtHostPkg mainUIPluginShell
+            inherit pkgs common sources qtHostPkg mainUIPluginShell
                     logosdPkg logosctlPkg lcnPkg ownRulesReader httpsFetchModule intentsModule
                     installerClientHeaders lcnViewKit builtInQ5Apps;
             shellModule = shellModuleFormB;
@@ -710,7 +713,7 @@ PY
           };
 
           appDistributedFormB = import ./nix/app-b1.nix {
-            inherit pkgs common src qtHostPkg mainUIPluginShell
+            inherit pkgs common sources qtHostPkg mainUIPluginShell
                     logosdPkg logosctlPkg lcnPkg ownRulesReader httpsFetchModule intentsModule
                     installerClientHeaders lcnViewKit builtInQ5Apps;
             shellModule = shellModuleFormBPortable;
@@ -719,7 +722,7 @@ PY
           };
 
           appMockPortable = import ./nix/app.nix {
-            inherit pkgs common src logosSdkCpp logosViewModule logosViewModuleRuntime
+            inherit pkgs common sources logosSdkCpp logosViewModule logosViewModuleRuntime
                     basecampInstallerCommon lcnQtGuard lcnQtHost lcnViewKit qtHostPkg
                     logosDesignSystem buildInfo mainUIPlugin;
             portable = true;
@@ -727,13 +730,9 @@ PY
             useMockBackend = true;
           };
 
-          withMainProgram = drv: drv.overrideAttrs (old: {
-            meta = (old.meta or { }) // { mainProgram = "LogosBasecamp"; };
-          });
-
-          binBundleDir = withMainProgram (dirBundler appDistributed);
-          binBundleDirFormB = withMainProgram (dirBundlerFormB appDistributedFormB);
-          binBundleDirMock = withMainProgram (dirBundler appMockPortable);
+          binBundleDir = dirBundler appDistributed;
+          binBundleDirFormB = dirBundlerFormB appDistributedFormB;
+          binBundleDirMock = dirBundler appMockPortable;
 
           symbolGate = import ./nix/symbol-gate.nix { inherit pkgs; appPkg = app; };
           symbolGateFormB = import ./nix/symbol-gate.nix { inherit pkgs; appPkg = appFormB; };
@@ -772,7 +771,8 @@ PY
           };
 
           generatedCurrent = import ./nix/generated-current.nix {
-            inherit pkgs src;
+            inherit pkgs;
+            src = sources.contracts;
             lcnCommon = logos-sdk-common.packages.${system}.lcn-common;
             logosCppGen = logos-sdk-cpp.packages.${system}.cppGen;
             logosUiContracts = logos-ui-contracts.packages.${system}.default;
@@ -819,36 +819,36 @@ PY
           };
 
           intentsE2ETestOf = args: import ./nix/intents-e2e-test.nix ({
-            inherit pkgs src;
+            inherit pkgs;
             catalog = intentsE2ECatalogOf { inherit system pkgs lcnPkg appOpenmetricsUiQ5; };
           } // args);
           intentsE2ETest = intentsE2ETestOf { appPkg = app; };
           intentsFormBE2ETest = intentsE2ETestOf { appPkg = appFormB; name = "intents-form-b-e2e-test"; };
 
-          launcherEndTest = import ./nix/launcher-end-test.nix { inherit pkgs src; appPkg = app; };
+          launcherEndTest = import ./nix/launcher-end-test.nix { inherit pkgs; appPkg = app; };
           launcherEndFormBTest = import ./nix/launcher-end-test.nix {
-            inherit pkgs src; appPkg = appFormB; name = "launcher-end-form-b-test"; };
+            inherit pkgs; appPkg = appFormB; name = "launcher-end-form-b-test"; };
           launcherWaitsTest = import ./nix/launcher-end-test.nix {
-            inherit pkgs src; appPkg = app; name = "launcher-waits-test"; script = "launcher_waits"; };
+            inherit pkgs; appPkg = app; name = "launcher-waits-test"; script = "launcher_waits"; };
           launcherRenewTest = import ./nix/launcher-end-test.nix {
-            inherit pkgs src; appPkg = app; name = "launcher-renew-test"; script = "launcher_renew"; };
+            inherit pkgs; appPkg = app; name = "launcher-renew-test"; script = "launcher_renew"; };
           launcherOwnRulesTest = import ./nix/launcher-end-test.nix {
-            inherit pkgs src; appPkg = app; name = "launcher-own-rules-test"; script = "launcher_own_rules"; };
+            inherit pkgs; appPkg = app; name = "launcher-own-rules-test"; script = "launcher_own_rules"; };
           ownRulesApps = import ./nix/own-rules-apps.nix {
-            inherit pkgs src lcnPkg;
+            inherit pkgs lcnPkg;
             mkLogosAppLgxPackage = logos-module-builder.lib.mkLogosAppLgxPackageFor system;
             intentsClientHeaders = installerClientHeaders;
             uiContracts = logos-ui-contracts;
             intentsRoot = pkgs.lib.trim (builtins.readFile "${logos-app-manager-ui}/contracts/generated/intents_module.root");
           };
           launcherOwnRulesAppsTest = import ./nix/launcher-end-test.nix {
-            inherit pkgs src; appPkg = app; name = "launcher-own-rules-apps-test"; script = "launcher_own_rules_apps";
+            inherit pkgs; appPkg = app; name = "launcher-own-rules-apps-test"; script = "launcher_own_rules_apps";
             args = [ "${ownRulesApps}" "${b1E2ETest.storeDriver}/bin/b1_store_driver" ]; };
           launcherWebInstallTest = import ./nix/launcher-end-test.nix {
-            inherit pkgs src; appPkg = app; name = "launcher-web-install-test"; script = "launcher_web_install";
+            inherit pkgs; appPkg = app; name = "launcher-web-install-test"; script = "launcher_web_install";
             args = [ "${ownRulesApps}" "${b1E2ETest.storeDriver}/bin/b1_store_driver" ]; };
           launcherRenewFormBTest = import ./nix/launcher-end-test.nix {
-            inherit pkgs src; appPkg = appFormB; name = "launcher-renew-form-b-test"; script = "launcher_renew"; };
+            inherit pkgs; appPkg = appFormB; name = "launcher-renew-form-b-test"; script = "launcher_renew"; };
 
           b2E2ETest = import ./nix/b2-e2e-test.nix {
             inherit pkgs common src logosSdkCpp logosViewModule logosViewModuleRuntime
@@ -942,7 +942,7 @@ PY
           mock-tests = mockTests;
           sandbox-test = sandboxTest;
           # [G1165] The port's evil_app is the library's, apart from each one's own files.
-          evil-app-same = import ./nix/evil-app-same.nix { inherit pkgs src; library = logos-qt-host; };
+          evil-app-same = import ./nix/evil-app-same.nix { inherit pkgs; library = logos-qt-host; };
           live-daemon-test = liveDaemonTest;
           phase5-e2e-test = phase5E2ETest;
         }
@@ -1094,7 +1094,7 @@ PY
           bin-appimage = nix-bundle-appimage.lib.${system}.mkAppImage {
             drv = appDistributed;
             name = "logos-basecamp";
-            bundle = dirBundler appDistributed;
+            bundle = binBundleDir;
             desktopFile = ./assets/logos-basecamp.desktop;
             icon = ./app/icons/logos.png;
           };
@@ -1105,7 +1105,7 @@ PY
           bin-appimage-form-b = nix-bundle-appimage.lib.${system}.mkAppImage {
             drv = appDistributedFormB;
             name = "logos-basecamp-form-b";
-            bundle = dirBundlerFormB appDistributedFormB;
+            bundle = binBundleDirFormB;
             desktopFile = ./assets/logos-basecamp.desktop;
             icon = ./app/icons/logos.png;
           };
@@ -1151,7 +1151,7 @@ PY
           bin-macos-app = (nix-bundle-macos-app.lib.${system}.mkMacOSApp {
             drv = appDistributed;
             name = "LogosBasecamp";
-            bundle = dirBundler appDistributed;
+            bundle = binBundleDir;
             icon = ./app/macos/logos.icns;
             infoPlist = ./app/macos/Info.plist.in;
             entitlements = ./app/macos/LogosBasecamp.entitlements;
@@ -1379,6 +1379,7 @@ PY
           import ./nix/app-windows.nix {
             inherit hostPkgs hostPkgsWin;
             src = ./.;
+            sources = import ./nix/sources.nix { inherit lib; };
             inherit buildInfo
                     logos-sdk-common
                     logos-sdk-cpp
@@ -1409,6 +1410,17 @@ PY
             };
           };
       };
+      checked = partsWith checksInfo;
+    in
+    {
+      # [G1481] What people get (`app*`, `bin-*`, Windows) names its commit. The name of a check gives what `nix flake check` builds.
+      packages = lib.mapAttrs (system: parts:
+        parts
+        // lib.filterAttrs (name: _: self.checks ? ${system}.${name} && !lib.hasPrefix "app" name && !lib.hasPrefix "bin-" name) checked.${system}
+        // import ./nix/package-gates.nix {
+          pkgs = perSystem.${if system == "x86_64-windows" then "x86_64-linux" else system}.pkgs;
+          inherit parts buildInfo noCommit;
+        }) (partsWith buildInfo);
 
       apps = forAllSystems ({ pkgs, system, ... }: {
         default = {
@@ -1452,8 +1464,22 @@ PY
         live-daemon-test = self.packages.${system}.live-daemon-test;
         catalogue-test = self.packages.${system}.catalogue-test;
         phase5-e2e-test = self.packages.${system}.phase5-e2e-test;
-        # [q1 item 5 plan §6] What is released is built and audited by the checks too.
-        bin-bundle-dir = self.packages.${system}.bin-bundle-dir;
+        # [q1 item 5 plan §6] What is released is built and audited by the checks too, but for the commit that it names.
+        bin-bundle-dir = checked.${system}.bin-bundle-dir;
+        app-inputs = let
+          # Between them they read every build of the app that the checks have.
+          builds = parts: lib.attrVals (lib.filter (name: parts ? ${name}) [
+            "app" "app-form-b" "app-inspector" "bin-appimage" "bin-appimage-form-b" "bin-macos-app"
+          ]) parts;
+        in import ./nix/app-inputs.nix {
+          inherit pkgs;
+          subjects = builds checked.${system};
+          packages = builds self.packages.${system};
+          release = builtins.pathExists ./VERSION;
+          sources = lib.attrVals [ "mainUI" "launcher" "shell" "app" ] (import ./nix/sources.nix { inherit lib; });
+          withRepository = pkgs.writeText "whole-repository" "${./.}";
+          withCommit = self.packages.${system}.app;
+        };
         ci-workflows = import ./nix/ci-workflows.nix {
           inherit pkgs;
           src = ./.;
@@ -1532,7 +1558,7 @@ PY
         launcher-own-rules-apps-test = self.packages.${system}.launcher-own-rules-apps-test;
         launcher-web-install-test = self.packages.${system}.launcher-web-install-test;
         direct-static-modules = self.packages.${system}.direct-static-modules;
-        bin-appimage = self.packages.${system}.bin-appimage;
+        bin-appimage = checked.${system}.bin-appimage;
         # [LFB-C1..C4] Linux non-Wayland Form B gates, bundles, and live E2E check
         symbol-gate-form-b = self.packages.${system}.symbol-gate-form-b;
         link-gate-form-b = self.packages.${system}.link-gate-form-b;
@@ -1542,10 +1568,10 @@ PY
         host-sonames-gate-form-b = self.packages.${system}.host-sonames-gate-form-b;
         no-wayland-gate-form-b = self.packages.${system}.no-wayland-gate-form-b;
         b2-form-b-e2e-test = self.packages.${system}.b2-form-b-e2e-test;
-        bin-bundle-dir-form-b = self.packages.${system}.bin-bundle-dir-form-b;
-        bin-appimage-form-b = self.packages.${system}.bin-appimage-form-b;
+        bin-bundle-dir-form-b = checked.${system}.bin-bundle-dir-form-b;
+        bin-appimage-form-b = checked.${system}.bin-appimage-form-b;
       } // lib.optionalAttrs pkgs.stdenv.isDarwin {
-        bin-macos-app = self.packages.${system}.bin-macos-app;
+        bin-macos-app = checked.${system}.bin-macos-app;
       });
 
       devShells = forAllSystems (

@@ -86,7 +86,14 @@ nix build .#host-sonames-gate -L      # Host closure matches nix/host-libraries.
 nix build .#host-sonames-gate-form-b -L # Host closure matches nix/host-libraries-form-b.txt (Form B)
 nix build .#no-wayland-gate-form-b -L # Zero Wayland libraries or lcn-qt-view-host in Form B bundle
 nix build .#direct-static-modules -L  # Desktop multi-module C++20 direct_static co-link check
+
+# What people get [G1481]
+nix build .#package-gates .#package-gates-form-b -L  # The gates over the packages, and the commit and version that they name
+nix build .#checks.x86_64-linux.app-inputs -L  # A commit that touches only tests, docs or CI builds no app again (nix/sources.nix)
 ```
+
+The checks run on a build that names no commit (`pre-release-0000000`); the packages (`app*`, `bin-*`, Windows) name the real one. A
+new source folder of a part goes into `nix/sources.nix`.
 
 ## Architecture Quick Reference
 

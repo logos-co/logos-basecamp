@@ -82,7 +82,8 @@ jobs:
           nix build --no-link -L --keep-going
           .#checks.${{ matrix.arch }}.ci-workflows .#checks.${{ matrix.arch }}.state-words .#checks.${{ matrix.arch }}.crash-words
           .#checks.${{ matrix.arch }}.opening-words .#checks.${{ matrix.arch }}.shared-installer-words
-          .#checks.${{ matrix.arch }}.installer-revisions .#checks.${{ matrix.arch }}.theme-literals .#generated-current
+          .#checks.${{ matrix.arch }}.installer-revisions .#checks.${{ matrix.arch }}.theme-literals
+          .#checks.${{ matrix.arch }}.app-inputs .#generated-current
           .#evil-app-same
 
       - name: Unit tests
@@ -97,7 +98,8 @@ jobs:
         run: >-
           nix build --no-link -L --keep-going
           .#symbol-gate .#symbol-gate-negative .#shell-single-image-gate .#shell-single-image-gate-bundle
-          .#shell-single-image-gate-negative .#link-gate .#link-gate-negative .#direct-static-modules .#bin-bundle-dir
+          .#shell-single-image-gate-negative .#link-gate .#link-gate-negative .#direct-static-modules
+          .#checks.${{ matrix.arch }}.bin-bundle-dir
 
       - name: What the bundle asks of the host
         if: ${{ !cancelled() }}
@@ -165,8 +167,8 @@ jobs:
         run: >-
           nix build --no-link -L --keep-going
           .#symbol-gate-form-b .#link-gate-form-b .#shell-single-image-gate-form-b .#shell-single-image-gate-bundle-form-b
-          .#glibc-gate-form-b .#host-sonames-gate-form-b .#no-wayland-gate-form-b .#bin-bundle-dir-form-b .#bin-appimage-form-b
-          .#qml-debugger-test
+          .#glibc-gate-form-b .#host-sonames-gate-form-b .#no-wayland-gate-form-b .#qml-debugger-test
+          .#checks.${{ matrix.arch }}.bin-bundle-dir-form-b .#checks.${{ matrix.arch }}.bin-appimage-form-b
 
   appimage:
     needs: plan
@@ -188,6 +190,10 @@ jobs:
 
       - name: The AppImage
         run: nix build .#bin-appimage --out-link result-appimage -L
+
+      # The jobs above test a build that names no commit [G1481]. This one names it, and is what people get.
+      - name: The gates over this very build, and the commit and version that it names
+        run: nix build .#package-gates --no-link -L
 
       - name: Rename it with its architecture
         env:
@@ -271,7 +277,8 @@ jobs:
           nix build --no-link -L --keep-going
           .#checks.${{ matrix.arch }}.ci-workflows .#checks.${{ matrix.arch }}.state-words .#checks.${{ matrix.arch }}.crash-words
           .#checks.${{ matrix.arch }}.opening-words .#checks.${{ matrix.arch }}.shared-installer-words
-          .#checks.${{ matrix.arch }}.installer-revisions .#checks.${{ matrix.arch }}.theme-literals .#generated-current
+          .#checks.${{ matrix.arch }}.installer-revisions .#checks.${{ matrix.arch }}.theme-literals
+          .#checks.${{ matrix.arch }}.app-inputs .#generated-current
           .#evil-app-same
 
       - name: Unit tests
@@ -308,7 +315,7 @@ jobs:
         run: >-
           nix build --no-link -L --keep-going
           .#shell-single-image-gate .#shell-single-image-gate-bundle .#shell-single-image-gate-negative .#qml-debugger-test
-          .#bin-bundle-dir
+          .#symbol-gate .#symbol-gate-negative .#link-gate .#link-gate-negative .#checks.${{ matrix.arch }}.bin-bundle-dir
 
   macos-app:
     needs: plan
@@ -331,11 +338,10 @@ jobs:
       - name: The app
         run: nix build .#bin-macos-app --out-link result -L
 
-      - name: One runtime, one build of each library; and each gate's control
+      # The gates and their controls over this very build [G1481]: macos-long has them for the checks' one, which names no commit.
+      - name: One runtime, one build of each library, and the commit and version that it names
         if: ${{ !cancelled() }}
-        run: >-
-          nix build --no-link -L --keep-going
-          .#symbol-gate .#symbol-gate-negative .#link-gate .#link-gate-negative
+        run: nix build .#package-gates --no-link -L
 
       - name: Package app bundle as tarball
         run: |
@@ -388,6 +394,9 @@ jobs:
       # The installer is the only Windows artifact. nix/windows-installer.nix builds bin-bundle-dir and looks at what it packs.
       - name: The installer
         run: nix build .#packages.x86_64-windows.bin-installer -L -o result-installer
+
+      - name: The commit and version that the installer names
+        run: nix build .#packages.x86_64-windows.package-gates --no-link -L
 
       - name: Stage the installer
         run: |

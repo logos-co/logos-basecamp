@@ -632,3 +632,25 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
   the package, a session and data in a folder that Windows' Cloud Files API keeps, as OneDrive's. A usual account and the folder page of the
   setup program come with the live test on the desktop. Linux and macOS: the launcher's tests, for what it shares with them.
 - **Status:** built.
+
+### G1481: A commit that touches only tests, docs or CI builds no app
+- **Kind:** decision (the owner, 2026-12-29: "Yes, change it"; planning's review of the design) · **Specs:** none.
+- **Why:** each commit built the app and all its bundles again, since the whole repository was their source and the commit's id is compiled in.
+  And each step of a bundle kept a whole copy of it in the Nix store.
+- **Decision.**
+  - `nix/sources.nix` lists what each part is built from. What is not listed is not there, so a file that is missed stops the build. The
+    tests that build from the sources have a list too, without docs and CI. Those that run steps on a package take the steps' folder alone.
+  - The checks run on a build that names no commit (`000...`, `pre-release-0000000`), and the packages that people get name theirs. In a
+    tree with a `VERSION` file, a release's, the checks run on the very packages.
+  - The id stays compiled in. In a file that is added last it would be one more place that a package can be changed in after its
+    build, and one that the shell's digest and the signature on macOS have to cover.
+  - A bundle is one step after `nix-bundle-dir`: Form B's stripping, the glibc record of G1202 and the seal. `unrepointed` is
+    `nix-bundle-dir`'s own output.
+- **Limits.** The checks' builds of all commits call themselves the same version. The launcher takes a package for another one
+  (`anotherPackages`) if its version is another or any built-in module is, by its digest or its declaration. So with the checks' id, a
+  development build in which only the launcher or `logosd` is another counts as the same version.
+- **Verification:** `app-inputs` reads the derivations of the checks' builds and of all that they need: neither the whole repository nor a
+  commit of Basecamp is in them, and each part's sources are. `package-gates` and `package-gates-form-b` run the gates over the packages, look for
+  the right commit and version in each, and refuse the checks' id. They are no checks, or each commit would build the app again; the
+  workflow builds the first.
+- **Status:** built.

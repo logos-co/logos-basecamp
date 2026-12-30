@@ -10,7 +10,7 @@
 #   - Stages `plugins/main_ui/main_ui.{so,dylib}` (100% Logos-symbol-free, enforced by `symbol-gate`).
 { pkgs
 , common
-, src
+, sources
 , logosSdkCpp
 , logosViewModule
 , logosViewModuleRuntime
@@ -45,7 +45,7 @@ stdenv.mkDerivation rec {
   pname = "logos-basecamp";
   version = common.version;
 
-  inherit src;
+  src = sources.app;
   inherit (common) meta;
 
   nativeBuildInputs = common.nativeBuildInputs
@@ -293,12 +293,8 @@ WRAPPER_EOF
     # Desktop metadata on Linux
     ${pkgs.lib.optionalString stdenv.isLinux ''
       mkdir -p $out/share/applications $out/share/icons/hicolor/256x256/apps
-      if [ -f ${src}/assets/logos-basecamp.desktop ]; then
-        cp ${src}/assets/logos-basecamp.desktop $out/share/applications/
-      fi
-      if [ -f ${src}/app/icons/logos.png ]; then
-        cp ${src}/app/icons/logos.png $out/share/icons/hicolor/256x256/apps/logos-basecamp.png
-      fi
+      cp ${../assets/logos-basecamp.desktop} $out/share/applications/logos-basecamp.desktop
+      cp ${../app/icons/logos.png} $out/share/icons/hicolor/256x256/apps/logos-basecamp.png
     ''}
 
     # [B1-A] Stage module-shell runtime binaries (`lcn-qt-host`, `lcn-qt-view-host`,
@@ -316,7 +312,7 @@ WRAPPER_EOF
       chmod u+w "$out/lib/logos-core/libbasecamp_shell.${ext}"
       cp -L "${shellModule}/share/logos-basecamp/contracts/"* "$out/share/logos-basecamp/contracts/"
       printf 'Logos Basecamp\n' > "$out/bin/embedder-name.txt"
-      python3 "${src}/scripts/write-shell-digest.py" \
+      python3 ${../scripts/write-shell-digest.py} \
         --shell-lib "$out/lib/logos-core/libbasecamp_shell.${ext}" \
         --trusted-native-out "$out/bin/trusted-native.list" \
         --digest-json-out "$out/share/logos-basecamp/shell-digest.json" \

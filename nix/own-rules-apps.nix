@@ -3,7 +3,6 @@
 # name for its module and its contract; 1.4.0 with that name for its module, and the first contract.
 # `web.cbor` is a catalog whose one entry, 1.0.0, comes from a web server of this computer: the test puts its port in place of 99999.
 { pkgs
-, src
 , mkLogosAppLgxPackage
 , lcnPkg
 , intentsClientHeaders
@@ -13,7 +12,7 @@
 
 let
   probeWith = names: import ./probe-app.nix ({
-    inherit pkgs src mkLogosAppLgxPackage intentsClientHeaders uiContracts intentsRoot;
+    inherit pkgs mkLogosAppLgxPackage intentsClientHeaders uiContracts intentsRoot;
     packageName = "own-rules-probe";
     title = "Own Rules Probe";
   } // names);

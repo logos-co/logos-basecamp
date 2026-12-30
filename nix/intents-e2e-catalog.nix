@@ -2,7 +2,6 @@
 # test's own that asks for what it may not, the second with another contract. With `windowsPkgs` both are for x86_64 Windows, and
 # there is one more that is for Linux alone.
 { pkgs
-, src
 , mkLogosAppLgxPackage
 , lcnPkg
 , intentsClientHeaders
@@ -15,12 +14,12 @@
 let
   inherit (pkgs) lib;
   linuxOnly = import ./probe-app.nix {
-    inherit pkgs src mkLogosAppLgxPackage intentsClientHeaders uiContracts intentsRoot;
+    inherit pkgs mkLogosAppLgxPackage intentsClientHeaders uiContracts intentsRoot;
     packageName = "linux-only-app";
     title = "Linux Only";
   };
   probe = import ./probe-app.nix {
-    inherit pkgs src mkLogosAppLgxPackage intentsClientHeaders uiContracts intentsRoot windowsPkgs;
+    inherit pkgs mkLogosAppLgxPackage intentsClientHeaders uiContracts intentsRoot windowsPkgs;
     packageName = "intents-probe-app";
     title = "Intents Probe";
   };

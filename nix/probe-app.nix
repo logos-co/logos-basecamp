@@ -2,7 +2,6 @@
 # method more, so the contract is another one. With `renamed` its module and its contract have the name intents_probe_worker, with
 # `keepsContract` too its module alone: the contract then has the first one's root. With `windowsPkgs` it is for x86_64 Windows.
 { pkgs
-, src
 , mkLogosAppLgxPackage
 , intentsClientHeaders
 , uiContracts
@@ -18,11 +17,12 @@ let
   inherit (pkgs) lib;
   first = "intents_probe_backend";
   moduleName = if renamed then "intents_probe_worker" else first;
-  probe = "${src}/tests/b1/intents_e2e/probe";
+  probe = ../tests/b1/intents_e2e/probe;
   clients = pkgs.runCommand "probe-clients" { } ''
     mkdir "$out"
-    cp -L ${intentsClientHeaders}/*.{h,hpp} ${uiContracts}/contracts/generated/consent_prompt_types.h \
-      ${src}/contracts/generated/consent_prompt{,_client}.hpp "$out/"
+    cp -L ${intentsClientHeaders}/*.{h,hpp} ${uiContracts}/contracts/generated/consent_prompt_types.h "$out/"
+    cp ${../contracts/generated/consent_prompt.hpp} "$out/consent_prompt.hpp"
+    cp ${../contracts/generated/consent_prompt_client.hpp} "$out/consent_prompt_client.hpp"
   '';
 in
 version: more: mkLogosAppLgxPackage ({
@@ -39,8 +39,8 @@ version: more: mkLogosAppLgxPackage ({
   contractFile = pkgs.writeTextDir "${moduleName}.cddl" (builtins.replaceStrings
     (if keepsContract then [ "_module = \"${first}\"" ] else [ first ])
     (if keepsContract then [ "_module = \"${moduleName}\"" ] else [ moduleName ]) (
-    # The path itself: "${src}" would have to be in the store before `nix flake check --no-build` can read it.
-    builtins.readFile (src + "/tests/b1/intents_e2e/probe/${first}.cddl")
+    # The path itself: "${probe}" would have to be in the store before `nix flake check --no-build` can read it.
+    builtins.readFile (probe + "/${first}.cddl")
     + lib.optionalString more ''
 
       ${first}.more_request = {}
@@ -51,10 +51,10 @@ version: more: mkLogosAppLgxPackage ({
     '')) + "/${moduleName}.cddl";
   backendRequires = [
     { schemaRootHex = intentsRoot; cardinality = "single"; }
-    { schemaRootHex = lib.trim (builtins.readFile (src + "/contracts/generated/consent_prompt.root")); cardinality = "single"; }
+    { schemaRootHex = lib.trim (builtins.readFile ../contracts/generated/consent_prompt.root); cardinality = "single"; }
   ];
   viewModuleName = "intents_probe_view";
-  qmlDir = "${src}/tests/b1/intents_e2e/probe/qml";
+  qmlDir = probe + "/qml";
   cmakeFlags = [ "-DLOGOS_CLIENTS_DIR=${clients}" ]
     ++ lib.optional more "-DCMAKE_CXX_FLAGS=-DINTENTS_PROBE_MORE";
   # It opens its routes only when it is asked to: conformance has nothing to see.
