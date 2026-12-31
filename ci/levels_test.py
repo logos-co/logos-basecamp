@@ -70,6 +70,9 @@ ONLY = "the gates that only a release has"
 KEY = "      - name: The catalogue's key is not the test key\n        run: bash nix/catalogue/release-key.sh nix/catalogue/key.pub\n"
 FLOOR = "      - name: The AppImage on Ubuntu 26.04\n"
 START = "      - name: The app on a Mac without Nix\n"
+FLOOR_TEST = 'scripts/linux-floor-check.sh "$app" "$RUNNER_TEMP/floor"'
+START_TEST = 'python3 scripts/macos-app-check.py --as-a-person "$app" "$RUNNER_TEMP/start"'
+FLOOR_RUNS, START_RUNS = "job linux-floor, what it runs", "job macos-start, what it runs"
 for what, path, old, new, *words in (
     ("a last job that may be left out", CHECKS, "    if: ${{ always() }}\n", "", "job complete"),
     ("a last job that misses one", CHECKS, "appimage, linux-floor, macos,", "appimage, macos,", "job complete"),
@@ -98,13 +101,22 @@ for what, path, old, new, *words in (
     ("a plan whose failure the pipe hides", CHECKS, "        shell: bash   # with pipefail, which GitHub's own shell has not\n", "", "step `plan`"),
     ("a step that may fail", CHECKS, "      - name: The app\n", "      - name: The app\n        continue-on-error: true\n", "step \"The app\""),
     ("a step with a shell of its own", CHECKS, "      - name: The app\n", "      - name: The app\n        shell: bash {0}\n", "step \"The app\""),
-    ("a floor's test that may fail", CHECKS, FLOOR, FLOOR + "        continue-on-error: true\n", "job linux-floor, its test"),
-    ("a floor's test that runs only sometimes", CHECKS, FLOOR, FLOOR + "        if: false\n", "job linux-floor, its test"),
-    ("a floor's test in a comment", CHECKS, "scripts/linux-floor-check.sh \"$app\"", "true # scripts/linux-floor-check.sh \"$app\"", "job linux-floor, its test"),
-    ("a floor's test that only names the packages", CHECKS, "scripts/linux-floor-check.sh \"$app\"", "scripts/linux-floor-check.sh --packages", "job linux-floor, its test"),
-    ("a Mac's start that may fail", CHECKS, START, START + "        continue-on-error: true\n", "job macos-start, its test"),
-    ("a Mac's start of nothing", CHECKS, "python3 scripts/macos-app-check.py", "echo", "job macos-start, its test"),
-    ("a Mac's start without windows and links", CHECKS, " --as-a-person", "", "job macos-start, its test"),
+    ("a floor's test that may fail", CHECKS, FLOOR, FLOOR + "        continue-on-error: true\n", FLOOR_RUNS),
+    ("a floor's test that runs only sometimes", CHECKS, FLOOR, FLOOR + "        if: false\n", FLOOR_RUNS),
+    ("a floor's test in a comment", CHECKS, FLOOR_TEST, "true # " + FLOOR_TEST, FLOOR_RUNS),
+    ("a floor's test whose verdict nobody hears", CHECKS, FLOOR_TEST, FLOOR_TEST + " || true", FLOOR_RUNS),
+    ("a floor's test in a branch that is never taken", CHECKS, FLOOR_TEST, "if false; then " + FLOOR_TEST + "; fi", FLOOR_RUNS),
+    ("a floor's test that is only said", CHECKS, FLOOR_TEST, "echo " + FLOOR_TEST, FLOOR_RUNS),
+    ("a floor's test after the shell was told to go on", CHECKS, "app=$(find \"$RUNNER_TEMP/appimage\"", "set +e; app=$(find \"$RUNNER_TEMP/appimage\"", FLOOR_RUNS),
+    ("a floor's test that only names the packages", CHECKS, FLOOR_TEST, "scripts/linux-floor-check.sh --packages", FLOOR_RUNS),
+    ("a floor without its test", CHECKS, FLOOR_TEST + "\n", "true\n", FLOOR_RUNS),
+    ("a package that the list does not name", CHECKS, '"${packages[@]}"', '"${packages[@]}" libxkbcommon-x11-0', FLOOR_RUNS),
+    ("a package in a step of its own", CHECKS, FLOOR, "      - run: sudo apt-get install -y libxkbcommon-x11-0\n" + FLOOR, FLOOR_RUNS),
+    ("a Mac's start that may fail", CHECKS, START, START + "        continue-on-error: true\n", START_RUNS),
+    ("a Mac's start of nothing", CHECKS, "python3 scripts/macos-app-check.py", "echo", START_RUNS),
+    ("a Mac's start whose verdict nobody hears", CHECKS, START_TEST, START_TEST + " || true", START_RUNS),
+    ("a Mac's start in a branch that is never taken", CHECKS, START_TEST, "if false; then " + START_TEST + "; fi", START_RUNS),
+    ("a Mac's start without windows and links", CHECKS, " --as-a-person", "", START_RUNS),
     ("a Mac's start that waits for no app", CHECKS, "    needs: [plan, macos-app]\n", "    needs: plan\n", "job macos-start"),
     ("a step without a name of the flake that may fail", CHECKS, "      - name: Stage the installer\n",
      "      - name: Stage the installer\n        continue-on-error: true\n", "step \"Stage the installer\"", "continue-on-error"),

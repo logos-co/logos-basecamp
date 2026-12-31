@@ -38,10 +38,22 @@ JOBS = {
     "windows-long": {"push": [], "nightly": [X86]},
 }
 # The jobs that start what another one uploads, on a machine without Nix: the other one, which therefore runs at each level where they
-# do, and the script, with what it needs there. The floor's script also names the packages to install (`--packages`); that is not the test.
+# do, and each step of theirs that runs something, whole. A test with one word more can be green whatever it finds, and the floor's
+# script takes the packages from the list, so a step that brings another one would hide that the list misses it.
 STARTS = {
-    "linux-floor": ("appimage", 'scripts/linux-floor-check.sh "$app"'),
-    "macos-start": ("macos-app", "scripts/macos-app-check.py --as-a-person"),
+    "linux-floor": ("appimage", [
+        {"name": "What the start check needs from the runner, and the list's packages",
+         "run": "mapfile -t packages < <(scripts/linux-floor-check.sh --packages)\n"
+                "sudo apt-get update\n"
+                'sudo apt-get install -y --no-install-recommends "${packages[@]}"\n'},
+        {"name": "The AppImage on Ubuntu 26.04",
+         "run": "app=$(find \"$RUNNER_TEMP/appimage\" -name '*.AppImage' -type f -print -quit)\n"
+                'HOST_FILES="$RUNNER_TEMP/floor/host-files.txt" scripts/linux-floor-check.sh "$app" "$RUNNER_TEMP/floor"\n'
+                'cat "$RUNNER_TEMP/floor/host-files.txt"\n'}]),
+    "macos-start": ("macos-app", [
+        {"name": "The app on a Mac without Nix",
+         "run": "app=$(find \"$RUNNER_TEMP/app\" -name '*.app.tar.gz' -type f -print -quit)\n"
+                'python3 scripts/macos-app-check.py --as-a-person "$app" "$RUNNER_TEMP/start"\n'}]),
 }
 LEVELS = {"push": ["push"], "nightly": ["nightly"], "full": ["push", "nightly"]}
 
@@ -229,9 +241,8 @@ def misshapen(files):
     must("checks.yml, job complete, its step", [step for step in checks.get("complete", {}).get("steps", []) if "uses" not in step],
          [{"name": "Every job of this level is green", "env": {"LEVEL": "${{ inputs.level }}", "RESULTS": "${{ toJSON(needs) }}"},
            "run": 'python3 ci/levels.py complete "$LEVEL" "$RESULTS"'}])
-    for name, (_, script) in STARTS.items():
-        must(f"checks.yml, job {name}, its test", [sorted(step) for step in checks.get(name, {}).get("steps", [])
-                                                   if script in commands(step.get("run") or "")], [["name", "run"]])
+    for name, (_, steps) in STARTS.items():
+        must(f"checks.yml, job {name}, what it runs", [step for step in checks.get(name, {}).get("steps", []) if "uses" not in step], steps)
     for name in JOBS:
         job, where = checks.get(name, {}), f"checks.yml, job {name}"
         its_own = name.startswith("windows")   # the repository names the machine
