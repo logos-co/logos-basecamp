@@ -885,14 +885,16 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
     start and is left alone, and so is a module that nobody wants any more. When the wish of the run that ended is not known, a module in
     `error` is stopped, and one that runs is looked at again.
   - **The stop names the revision that was just read,** so the Runtime itself refuses it when something has changed since. Then the module is
-    looked at again a second later, six looks in all. After that there is a line in the log, and never a stop without a revision.
+    looked at again a second later, and so it is after a stop that failed or got no answer: only another look tells whether that one was
+    carried out. Six looks in all. After that there is a line in the log, and never a stop without a revision.
   - **A view that is there again before Basecamp has come to stop the old one is not looked at,** and neither is one whose app was closed:
     closing has a stop of its own. It is sent once. Until now a closed app's view was stopped a second time a moment later, when its surface was
     deleted.
   - **A recovery that is refused as too old is decided again, once.** An app whose view stands in `error` is opened with `recover_module`, which
     names a revision. A stop of the closed app can change it on the way. The list is read again: `error` with a wish gets a recovery, and
-    everything else a start.
-  - **Each late stop of a view, sent or left out, has a line in the log** with the state and the numbers.
+    everything else a start. When it cannot be read, the app does not open, and the person hears that `logosd` did not answer.
+  - **Each late stop of a view, sent, left out or given up, has a line in the log** with the state and the numbers of the last look. That of a
+    backend has one when it is given up.
 - **The stops that stay as they are** name no revision, since no run of the module is wanted then:
   - what the person does now: closing or restarting an app, uninstalling it, Quit;
   - the view of an app whose opening failed or took too long;
@@ -903,11 +905,20 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
   - Once a recovery of the old wish was accepted, by `logosd` or by Basecamp, a start by command is answered from that run or joins it, and the
     wish stays the old one. The late stop then ends that run too. Nothing in the record tells the two apart; the line in the log has the state.
   - On Linux a view can end and be started again before the shell has read the first list for it. The shell then takes the new wish for the old
-    one.
+    one. A window that is busy reads that list late, so there is more time for it.
+  - For a backend the wish is read right after its start has failed, not from the start's own answer. A start by command in that moment is taken
+    for the one that failed. A start that the Runtime refused has no wish of its own, and what is ended then is the wish that stood in its way:
+    mostly Basecamp's own earlier try, sometimes somebody else's.
+  - The notice that an app did not start comes after the stop of its backend, so in the rare ways above it comes some seconds later. When
+    `logosd` takes a question and does not answer it, it can take minutes.
+  - When a view's late stop is left out, its channel to the window is not closed by the shell. The channel's host closes it as soon as the
+    view's process ends, with its file operations. It stays only for a view that runs on, until that ends or the app is closed.
 - **Verification:** `tst_late_stop` (in `b1-unit-tests`) with a played Runtime, `surface_ownership_test` and `failed_start_test` (in
   `phase5-e2e-test`), the last with a played `logosd`. Each is red with what it replaces: the late stop, the second stop of a closed app's view,
-  the recovery, and the stop after a failed start.
-- **Status:** built.
+  the recovery, the stop after a failed start, and the stop without an answer. In the program itself, on Linux: the step of `intents-e2e-test`
+  that holds the window's process while an app's view is stopped and started again. With the shell of before the new run is stopped with the
+  old one.
+- **Status:** built. Not run on Windows yet.
 
 ### G1507: A package that the shell does not show as an app can be uninstalled
 - **Kind:** IMPL-DECISION · **Specs:** `PACKAGE MANAGER` §15 (`list_installed_packages`: `identity`, the highest version of a name first),

@@ -445,7 +445,7 @@ private:
         bool anotherBuild = false;
         std::string node;   // which one it was, exactly
         QString module, instance;
-        std::optional<std::uint64_t> wish;   // that its try was made for, when logosd has said it (LateStop.h)
+        std::optional<std::uint64_t> wish;   // that stood when it had failed, when logosd has said it (LateStop.h)
     };
     std::map<QString, StartError> m_startErrors;
     StartGuard m_startGuard;

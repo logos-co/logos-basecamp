@@ -229,27 +229,41 @@ std::optional<std::uint64_t> executionNumber(const QVariantMap& said, const char
     return isThere ? std::optional<std::uint64_t>(n) : std::nullopt;
 }
 
-// The stop of a module whose start for `wish` has failed: that wish ends, and nobody else's [G1501]. It waits between its looks.
+// The stop of a module whose start for `wish` has failed: that wish ends, and no later one [G1501]. It waits between its looks.
 void stopFailed(const DaemonCtlClient& ctl, const QString& module, const QString& instance, std::optional<std::uint64_t> wish) {
+    QString why, saw = QStringLiteral("(it could not be looked at)");
     for (int looks = 0; looks < kMostLooks; ++looks) {
         if (looks > 0) QThread::msleep(kLookAgainMs);
         const QVariantMap now = readinessOf(ctl, module, instance);
-        if (now.isEmpty()) continue;
-        const LateStop step = lateStop(executionNumber(now, "intent_revision"), now.value(QStringLiteral("state")) == QLatin1String("error"), wish);
+        if (now.isEmpty()) {
+            why = QStringLiteral("logosd did not say how it stands");
+            continue;
+        }
+        const QString state = now.value(QStringLiteral("state")).toString();
+        const auto wished = executionNumber(now, "intent_revision"), revision = executionNumber(now, "revision");
+        saw = QString::fromStdString(lateStopSaw(state.toStdString(), wished, wish, revision));
+        const LateStop step = lateStop(wished, state == QLatin1String("error"), wish);
         if (step == LateStop::Leave) return;
-        if (step == LateStop::LookAgain) continue;
-        const CtlReply rep = askForStop(ctl, module, instance, executionNumber(now, "revision").value_or(0));
+        if (step == LateStop::LookAgain) {
+            why = QStringLiteral("it runs, and by whose wish its start had failed is not known");
+            continue;
+        }
+        const CtlReply rep = askForStop(ctl, module, instance, revision.value_or(0));
         const QVariantMap refused = rep.ok ? decodeCborMapToVariant(rep.result_cbor).value(QStringLiteral("error")).toMap() : QVariantMap();
-        if (refused.value(QStringLiteral("code")) != QLatin1String(kStaleRevision)) return;
+        const QString refusal = refused.value(QStringLiteral("code")).toString();
+        if (rep.ok && refusal.isEmpty()) return;
+        why = !rep.ok                                        ? QStringLiteral("its stop failed: ") + QString::fromStdString(rep.error_message)
+              : refusal == QLatin1String(kStaleRevision) ? QStringLiteral("it has changed meanwhile")
+                                                         : refusal;
     }
-    qWarning().noquote() << "LcnCoreRuntime:" << instance << "did not start and is not stopped: it kept changing, or logosd did not answer";
+    qWarning().noquote() << "LcnCoreRuntime:" << instance << "did not start and is not stopped:" << why << saw;
 }
 
 struct StartEnd {
     bool runs = false;
     QString why;   // it does not
     bool failed = false;   // its last try did, and logosd makes another one for as long as somebody wants the module to run
-    std::optional<std::uint64_t> wish;   // that this try was made for
+    std::optional<std::uint64_t> wish;   // that stood when it had failed; a start that was refused has none of its own
     bool madeForAnotherCore = false;
 };
 

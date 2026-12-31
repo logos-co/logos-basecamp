@@ -182,6 +182,12 @@ public:
             return true;
         };
     }
+    // The next question of this kind gets no answer: its connection just ends. The Runtime can have done what it asks for all the same.
+    void noAnswerTo(const std::string& what, bool isDone) {
+        std::lock_guard<std::mutex> lock(m_mu);
+        m_silent = what;
+        m_silentIsDone = isDone;
+    }
     std::vector<std::string> retired() {
         std::lock_guard<std::mutex> lock(m_mu);
         return m_retired;
@@ -310,9 +316,13 @@ private:
         const bool refused = refusals > 0 && refusals-- > 0;
         const bool notNow = what == "start_module" && isRefused(*command->find("params"));
         std::vector<Value> modules;
+        bool silent = false;
         {
             std::unique_lock<std::mutex> lock(m_mu);
             m_asked.push_back(what);
+            silent = m_silent == what;
+            if (silent) m_silent.clear();
+            if (silent && !m_silentIsDone) return;
             const Value* deadline = command->find("deadline_ms");
             m_deadlines[what] = deadline ? std::int64_t(deadline->arg()) : 0;
             for (const std::string& m : m_modules)
@@ -334,6 +344,7 @@ private:
         } else if (!refused && (what == "get_execution_summary" || what == "retire_module")) {
             result = aboutInstance(what, command->find("params"));
         }
+        if (silent) return;
         const Value outcome = refused  ? Value::map({field("message", Value::text("every worker is busy")), field("reason", Value::text("busy")),
                                                     field("status", Value::text("refused"))})
                               : notNow ? Value::map({field("code", Value::uint(8u)), field("message", Value::text("not now")),
@@ -364,6 +375,8 @@ private:
     std::string m_state = "ready";   // of each of them
     std::vector<std::pair<std::string, std::string>> m_made;
     std::string m_refused;
+    std::string m_silent;
+    bool m_silentIsDone = false;
     std::vector<std::string> m_asked;
     std::map<std::string, std::int64_t> m_deadlines;
     std::map<std::string, Start> m_starts;

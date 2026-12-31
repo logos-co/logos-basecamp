@@ -207,6 +207,23 @@ private slots:
         QCOMPARE(m_logosd->stopped(), stopped ? std::vector{kInstance} : std::vector<std::string>{});
     }
 
+    // Nobody knows then whether it was carried out, so the module is looked at again.
+    void aStopWithoutAnAnswerIsLookedAtAgain_data() {
+        QTest::addColumn<bool>("isDone");
+        QTest::newRow("it was not carried out") << false;
+        QTest::newRow("it was carried out") << true;
+    }
+    void aStopWithoutAnAnswerIsLookedAtAgain() {
+        QFETCH(bool, isDone);
+        m_logosd->startsAs(kBackend.toStdString(), kFails);
+        m_logosd->noAnswerTo("stop_module", isDone);
+        QSignalSpy notice(m_manager.get(), &UIPluginManager::pluginLoadFailedNotice);
+        m_manager->loadUiModule(kApp);
+        QTRY_COMPARE_WITH_TIMEOUT(notice.count(), 1, 60000);
+        QCOMPARE(m_logosd->stopped(), std::vector{kInstance});
+        QCOMPARE(m_logosd->asked("stop_module"), isDone ? 1 : 2);
+    }
+
     // An app that came with no package says itself what its backend is. That one stays as it is, whatever else the app says.
     void aBackendOfAnotherPackageIsNotStopped_data() {
         QTest::addColumn<QString>("folder");   // with a file of the app's own

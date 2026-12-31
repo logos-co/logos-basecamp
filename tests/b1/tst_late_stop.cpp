@@ -16,6 +16,7 @@
 #include <cassert>
 #include <iostream>
 #include <memory>
+#include <optional>
 
 using logos::lcn::lateStop;
 using logos::lcn::LateStop;
@@ -119,7 +120,7 @@ void aViewThatFailedIsStopped() {
     s.ends();
     CHECK(s.runtime.stops() == 1 && !s.runtime.now().wish);
     CHECK(s.channelsClosed == 1);
-    CHECK(g_log.filter(QStringLiteral("it is stopped (state error wish 2 ended 2 revision 4 )")).size() == 1);
+    CHECK(g_log.filter(QStringLiteral("it is stopped (state error, wish 2, ended 2, revision 4)")).size() == 1);
 }
 
 void logosdsOwnTryIsStoppedToo() {
@@ -132,6 +133,41 @@ void logosdsOwnTryIsStoppedToo() {
     s.ends();
     CHECK(s.runtime.asked("stop_module") == 3 && s.runtime.stops() == 1 && !s.runtime.now().wish && s.channelsClosed == 1);
     CHECK(g_log.filter(QStringLiteral("it is stopped (state loaded")).size() == 1);
+}
+
+// Nobody knows then whether it was carried out. The next look tells.
+void aStopWithoutAnAnswerIsLookedAtAgain() {
+    struct Row { const char* name; std::function<void(Module&)> meanwhile; int asked, stops; bool runs; };
+    const Row rows[] = {
+        {"no answer, and not carried out", [](Module&) {}, 2, 1, false},
+        {"no answer, and carried out", [](Module& m) { m.stopped(); }, 1, 0, false},
+        {"no answer, and started again", [](Module& m) { m.stopped(); m.started(); }, 1, 0, true},
+    };
+    for (const Row& row : rows) {
+        Shell s(row.name, running());
+        s.shown();
+        s.runtime.before("list_modules", [](Module& m) { m.comesTo("error"); });
+        s.runtime.before("stop_module", row.meanwhile);
+        s.runtime.failNext("stop_module");
+        s.view->gone();
+        s.ends();
+        CHECK(s.runtime.asked("stop_module") == row.asked && s.runtime.stops() == row.stops);
+        CHECK(s.runtime.asked("list_modules") == 3);
+        CHECK(s.runtime.now().wish.has_value() == row.runs && s.channelsClosed == row.stops);
+    }
+}
+
+// The module changes before each stop comes. Basecamp gives up then, and says how it stood; it never sends a stop that names no revision.
+void sixRefusalsAreTheEnd() {
+    Shell s("always too late", running());
+    s.shown();
+    s.runtime.before("list_modules", [](Module& m) { m.comesTo("error"); });
+    for (int i = 0; i < logos::lcn::kMostLooks; ++i) s.runtime.before("stop_module", [](Module& m) { m.comesTo("error"); });
+    s.view->gone();
+    s.ends();
+    CHECK(s.runtime.asked("stop_module") == logos::lcn::kMostLooks && s.runtime.stops() == 0 && s.runtime.now().wish);
+    CHECK(s.channelsClosed == 0);
+    CHECK(g_log.filter(QStringLiteral("is not stopped: it has changed meanwhile (state error, wish 2, ended 2, revision 9)")).size() == 1);
 }
 
 void somebodysStartStays(const char* name, const char* rightBefore) {
@@ -165,7 +201,7 @@ void anUnknownWishGoesByTheState() {
         s.ends();
         CHECK(s.runtime.stops() == (failed ? 1 : 0));
         CHECK(s.runtime.asked("list_modules") == 1 + (failed ? 1 : logos::lcn::kMostLooks));
-        CHECK(g_log.filter(QStringLiteral("is not stopped: it runs, and by whose wish")).size() == (failed ? 0 : 1));
+        CHECK(g_log.filter(QStringLiteral("is not stopped: it runs, and by whose wish the ended view ran is not known (state ready, wish 2, ended unknown, revision 3)")).size() == (failed ? 0 : 1));
     }
     // It fails a moment later, and logosd makes no try before Basecamp looks again.
     Shell s("unknown, fails later", running());
@@ -263,6 +299,19 @@ void aRecoveryThatComesTooLateIsAStart() {
         CHECK(s.runtime.now().state == "ready");
         CHECK(s.runtime.asked("recover_module") == row.recoveries && s.runtime.asked("start_module") == row.starts);
     }
+    // How it stands now cannot be read. The old row says nothing about that, so it decides nothing.
+    Module failed = running();
+    failed.comesTo("error");
+    Shell s("no list after it came too late", failed);
+    bool listed = false, runs = false;
+    std::optional<QString> why;
+    s.adapter->refreshModulesAsync([&](bool) { listed = true; });
+    assert(comes([&] { return listed; }));
+    s.runtime.before("recover_module", [](Module& m) { m.stopped(); });
+    s.runtime.failNext("list_modules");
+    s.adapter->recoverModuleAsync(s.instance, [&](bool ok, const QString& error) { runs = ok; why = error; });
+    CHECK(comes([&] { return why.has_value(); }, 2000) && !runs && *why == QLatin1String("logosd did not answer"));
+    CHECK(s.runtime.asked("recover_module") == 1 && s.runtime.asked("start_module") == 0);
 }
 
 }  // namespace
@@ -273,6 +322,8 @@ int main(int argc, char** argv) {
     theRule();
     aViewThatFailedIsStopped();
     logosdsOwnTryIsStoppedToo();
+    aStopWithoutAnAnswerIsLookedAtAgain();
+    sixRefusalsAreTheEnd();
     somebodysStartStays("started again before the look", "list_modules");
     somebodysStartStays("started again before the stop", "stop_module");
     aStoppedViewIsLeft();

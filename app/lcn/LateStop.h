@@ -1,9 +1,11 @@
 #pragma once
 // A stop that comes late: a run of a module has ended, and Basecamp stops the module so that logosd does not try on behind an app that
-// nobody sees. Somebody may have started the module again meanwhile, and that run is not the one that is meant [G1501]. No Qt, no calls.
+// nobody sees. Somebody may have started the module again meanwhile, and that run is not the one that is meant [G1501]. A stop that was
+// refused, or not answered, is followed by another look: only that tells whether it is still needed. No Qt, no calls.
 
 #include <cstdint>
 #include <optional>
+#include <string>
 #include <string_view>
 
 namespace logos::lcn {
@@ -24,6 +26,14 @@ constexpr LateStop lateStop(std::optional<std::uint64_t> wish, bool failed, std:
     if (!wish) return LateStop::Leave;
     if (ended) return *wish == *ended ? LateStop::Send : LateStop::Leave;
     return failed ? LateStop::Send : LateStop::LookAgain;
+}
+
+// What a look has shown, for the log.
+inline std::string lateStopSaw(std::string_view state, std::optional<std::uint64_t> wish, std::optional<std::uint64_t> ended,
+                               std::optional<std::uint64_t> revision) {
+    const auto number = [](std::optional<std::uint64_t> n, const char* without) { return n ? std::to_string(*n) : std::string(without); };
+    return "(state " + std::string(state) + ", wish " + number(wish, "none") + ", ended " + number(ended, "unknown") + ", revision " +
+           number(revision, "none") + ")";
 }
 
 // After an end the revision moves several times within a moment, so tries without a pause would all be stale.

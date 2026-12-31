@@ -398,7 +398,11 @@ void ShellRuntimeAdapter::recoverModuleAsync(const QString& instanceId,
                                               << modName << "(" << instId << "):"
                                               << QString::fromStdString(err);
                      } else if (againIfStale && readStartAnswer(answer).refusal == QLatin1String(logos::lcn::kStaleRevision)) {
-                         refreshModulesAsync([this, instId, onDone](bool) {
+                         refreshModulesAsync([this, instId, onDone](bool listed) {
+                             if (!listed) {
+                                 if (onDone) onDone(false, QStringLiteral("logosd did not answer"));
+                                 return;
+                             }
                              const auto now = findByInstance(instId);
                              const bool failed = now && now->state == QLatin1String("error") && now->intentRevision;
                              qInfo().noquote() << "basecamp_shell:" << instId << "has changed meanwhile:"

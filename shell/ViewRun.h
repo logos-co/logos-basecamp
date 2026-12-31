@@ -35,12 +35,13 @@ public:
 
 private:
     void look(int looks, const std::function<void()>& onceStopped);
-    void lookAgain(int looks, const std::function<void()>& onceStopped, const char* why);
+    void lookAgain(int looks, const std::function<void()>& onceStopped, const QString& why);
 
     QPointer<ShellRuntimeAdapter> m_runtime;
     const int m_lookAgainMs;
     QString m_instance;
     std::optional<std::uint64_t> m_wish;
+    QString m_saw;   // what the last look has shown, for the log
     bool m_shown = false;
     quint64 m_turn = 0;   // a new one with each view and with the end of the surface: what was asked before counts no more
 };
