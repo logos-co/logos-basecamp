@@ -183,6 +183,30 @@ private slots:
         QCOMPARE(m_logosd->stopped(), instances);
     }
 
+    // The app's backend has failed, and before Basecamp stops it, it is started again. Somebody's start stays; a try of logosd's own is
+    // what the stop is for [G1501].
+    void aBackendThatWasStartedMeanwhileStays_data() {
+        QTest::addColumn<bool>("byCommand");
+        QTest::addColumn<played::Start>("start");
+        QTest::addColumn<bool>("stopped");
+        QTest::newRow("somebody starts it") << true << played::Start{} << false;
+        QTest::newRow("somebody starts it, and it fails too") << true << kFails << false;
+        QTest::newRow("logosd tries again") << false << played::Start{} << true;
+        QTest::newRow("logosd tries again, and it fails") << false << kFails << true;
+    }
+    void aBackendThatWasStartedMeanwhileStays() {
+        QFETCH(bool, byCommand);
+        QFETCH(played::Start, start);
+        QFETCH(bool, stopped);
+        m_logosd->startsAs(kBackend.toStdString(), kFails);
+        m_logosd->beforeNext("stop_module", kBackend.toStdString(), byCommand, start);
+        QSignalSpy notice(m_manager.get(), &UIPluginManager::pluginLoadFailedNotice);
+        m_manager->loadUiModule(kApp);
+        QTRY_COMPARE_WITH_TIMEOUT(notice.count(), 1, 60000);
+        QTest::qWait(200);
+        QCOMPARE(m_logosd->stopped(), stopped ? std::vector{kInstance} : std::vector<std::string>{});
+    }
+
     // An app that came with no package says itself what its backend is. That one stays as it is, whatever else the app says.
     void aBackendOfAnotherPackageIsNotStopped_data() {
         QTest::addColumn<QString>("folder");   // with a file of the app's own

@@ -1,4 +1,5 @@
 #include "LcnCoreRuntime.h"
+#include "LateStop.h"
 
 #include "ModuleList.h"
 #include "PackagePages.h"
@@ -204,11 +205,12 @@ CtlReply askForStart(const DaemonCtlClient& ctl, const char* method, const QStri
     return ctl.rcCallValue(method, params, cli ? std::nullopt : std::optional<std::uint32_t>(kStartWaitMs), int(kStartWaitMs));
 }
 
-// `stop_module_request` requires `module` + optional `instance` ([P2-C1]).
-CtlReply askForStop(const DaemonCtlClient& ctl, const QString& module, const QString& instance) {
+// `stop_module_request` requires `module` + optional `instance` ([P2-C1]). With `onlyAt` it stops nothing that has changed since that revision.
+CtlReply askForStop(const DaemonCtlClient& ctl, const QString& module, const QString& instance, std::optional<std::uint64_t> onlyAt = std::nullopt) {
     std::vector<Entry> entries;
     entries.push_back(Entry{Value::text("module"), Value::text(module.toStdString())});
     if (!instance.isEmpty()) entries.push_back(Entry{Value::text("instance"), Value::text(instance.toStdString())});
+    if (onlyAt) entries.push_back(Entry{Value::text("expected_execution_revision"), Value::uint(*onlyAt)});
     return ctl.rcCallValue("stop_module", Value::map(std::move(entries)), std::nullopt, 30000);
 }
 
@@ -220,10 +222,34 @@ QVariantMap readinessOf(const DaemonCtlClient& ctl, const QString& module, const
     return now.ok ? decodeCborMapToVariant(now.result_cbor) : QVariantMap();
 }
 
+// A number of the `execution` in a `get_readiness`.
+std::optional<std::uint64_t> executionNumber(const QVariantMap& said, const char* name) {
+    bool isThere = false;
+    const quint64 n = said.value(QStringLiteral("execution")).toMap().value(QLatin1String(name)).toULongLong(&isThere);
+    return isThere ? std::optional<std::uint64_t>(n) : std::nullopt;
+}
+
+// The stop of a module whose start for `wish` has failed: that wish ends, and nobody else's [G1501]. It waits between its looks.
+void stopFailed(const DaemonCtlClient& ctl, const QString& module, const QString& instance, std::optional<std::uint64_t> wish) {
+    for (int looks = 0; looks < kMostLooks; ++looks) {
+        if (looks > 0) QThread::msleep(kLookAgainMs);
+        const QVariantMap now = readinessOf(ctl, module, instance);
+        if (now.isEmpty()) continue;
+        const LateStop step = lateStop(executionNumber(now, "intent_revision"), now.value(QStringLiteral("state")) == QLatin1String("error"), wish);
+        if (step == LateStop::Leave) return;
+        if (step == LateStop::LookAgain) continue;
+        const CtlReply rep = askForStop(ctl, module, instance, executionNumber(now, "revision").value_or(0));
+        const QVariantMap refused = rep.ok ? decodeCborMapToVariant(rep.result_cbor).value(QStringLiteral("error")).toMap() : QVariantMap();
+        if (refused.value(QStringLiteral("code")) != QLatin1String(kStaleRevision)) return;
+    }
+    qWarning().noquote() << "LcnCoreRuntime:" << instance << "did not start and is not stopped: it kept changing, or logosd did not answer";
+}
+
 struct StartEnd {
     bool runs = false;
     QString why;   // it does not
     bool failed = false;   // its last try did, and logosd makes another one for as long as somebody wants the module to run
+    std::optional<std::uint64_t> wish;   // that this try was made for
     bool madeForAnotherCore = false;
 };
 
@@ -233,6 +259,7 @@ StartEnd whyNot(const QVariantMap& said) {
     const QString failure = said.value(QStringLiteral("failure")).toString(), reason = said.value(QStringLiteral("reason")).toString();
     StartEnd end;
     end.failed = state == QLatin1String("error");
+    end.wish = executionNumber(said, "intent_revision");
     end.why = !failure.isEmpty() && !reason.isEmpty() ? QStringLiteral("%1 (%2)").arg(failure, reason)
             : !failure.isEmpty() || !reason.isEmpty() ? failure + reason
             : state == QLatin1String("unloaded") || state == QLatin1String("stopping") ? QStringLiteral("it was stopped")
@@ -271,6 +298,7 @@ StartEnd refusedStart(const DaemonCtlClient& ctl, const CtlReply& start, const Q
     if (last.madeForAnotherCore) return last;
     StartEnd end;
     end.failed = last.failed;
+    end.wish = last.wish;
     end.why = QString::fromStdString(start.error_message);
     if (end.why.isEmpty()) end.why = QString::fromStdString(start.error_reason);
     if (end.why.isEmpty()) end.why = QStringLiteral("logosd gave no reason");
@@ -1422,7 +1450,7 @@ bool LcnCoreRuntime::loadModule(const QString& name, LoadPolicy /*policy*/) {
     const CtlReply rep = askForStart(ctl, "start_module", modName, Value::map(std::move(entries)));
     const StartEnd end = rep.ok ? endOfStart(ctl, rep, modName, instId, kStartWaitMs - waited.elapsed()) : refusedStart(ctl, rep, modName, instId);
     keep({.why = end.why, .failed = end.failed, .madeForAnotherCore = end.madeForAnotherCore,
-          .node = node, .module = modName, .instance = instId});
+          .node = node, .module = modName, .instance = instId, .wish = end.wish});
     refreshCacheInternal();
     return end.runs;
 }
@@ -1491,7 +1519,7 @@ void LcnCoreRuntime::giveUp(const QString& name, const QString& package) {
         last = it->second;
         if (last.node != m_ctl->socketPath()) return;
     }
-    (void)askForStop(DaemonCtlClient(last.node), last.module, last.instance);
+    stopFailed(DaemonCtlClient(last.node), last.module, last.instance, last.wish);
     if (last.madeForAnotherCore && wouldBringAnotherBuild(package)) {
         std::lock_guard<std::mutex> lock(m_startErrorsMu);
         if (const auto it = m_startErrors.find(name); it != m_startErrors.end() && it->second.node == last.node) it->second.anotherBuild = true;

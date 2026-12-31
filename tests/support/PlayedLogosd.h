@@ -34,9 +34,11 @@
 #include <csignal>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <iostream>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <utility>
@@ -167,7 +169,20 @@ public:
         std::lock_guard<std::mutex> lock(m_mu);
         m_refused = module;
     }
-    std::vector<std::string> stopped() {   // the instances
+    // What somebody else does right before the next question of this kind is answered: a start of this module by command, with a wish of its
+    // own, or a try of logosd's, which keeps the wish.
+    void beforeNext(const std::string& what, const std::string& module, bool byCommand, Start start = {}) {
+        std::lock_guard<std::mutex> lock(m_mu);
+        m_between = [this, what, module, byCommand, start](const std::string& asked) {
+            if (asked != what) return false;
+            m_starts[module] = start;
+            Run& run = m_runs[module];
+            if (byCommand) run.wish = run.revision + 1u;
+            run.revision += 2u;
+            return true;
+        };
+    }
+    std::vector<std::string> stopped() {   // the instances, without the stops that named an old revision
         std::lock_guard<std::mutex> lock(m_mu);
         return m_stopped;
     }
@@ -217,9 +232,24 @@ private:
         const Value* named = asked->find("instance");
         const std::string instance = named ? std::string(named->text_view()) : module;
         std::vector<Entry> says{field("instance", Value::text(instance)), field("module", Value::text(module))};
+        if (m_between && m_between(what)) m_between = {};
         const auto stop = std::find(m_stopped.rbegin(), m_stopped.rend(), instance);
         Start& start = m_starts[module];
+        // [SPEC RUNTIME §9.3] A start gives the module a new wish to run, and each change a new revision. A module that fails or is being
+        // started has been started by somebody.
+        Run& run = m_runs[module];
+        const bool isNew = !run.wish && stop == m_stopped.rend() && (start.state == "error" || start.underWay > 0);
+        if (isNew || (what == "start_module" && start.underWay == 0)) {
+            run.wish = ++run.revision;
+            ++run.revision;
+        }
         if (what == "stop_module") {
+            const Value* expected = asked->find("expected_execution_revision");
+            if (expected && expected->arg() != run.revision)
+                return Value::map({field("error", Value::map({field("code", Value::text("stale-revision")),
+                                                               field("current_revision", Value::uint(run.revision))}))});
+            run.wish.reset();
+            ++run.revision;
             m_stopped.push_back(instance);
             says.push_back(field("state", Value::text("stopping")));
         } else if (what == "get_readiness" && stop != m_stopped.rend()) {
@@ -233,6 +263,11 @@ private:
             if (!start.reason.empty()) says.push_back(field("reason", Value::text(start.reason)));
         } else {
             says.push_back(field("state", Value::text(start.underWay > 0 ? "loaded" : start.state)));
+        }
+        if (what == "get_readiness") {
+            std::vector<Entry> execution{field("intent", Value::text(run.wish ? "requested" : "stopped")), field("revision", Value::uint(run.revision))};
+            if (run.wish) execution.push_back(field("intent_revision", Value::uint(*run.wish)));
+            says.push_back(field("execution", Value::map(std::move(execution))));
         }
         return Value::map(std::move(says));
     }
@@ -308,6 +343,12 @@ private:
     std::vector<std::string> m_asked;
     std::map<std::string, std::int64_t> m_deadlines;
     std::map<std::string, Start> m_starts;
+    struct Run {
+        std::uint64_t revision = 1;
+        std::optional<std::uint64_t> wish;
+    };
+    std::map<std::string, Run> m_runs;   // by module
+    std::function<bool(const std::string& asked)> m_between;
     std::vector<std::string> m_stopped;
     std::thread m_accepts;
     std::vector<std::thread> m_each;

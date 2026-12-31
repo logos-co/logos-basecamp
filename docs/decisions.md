@@ -851,9 +851,10 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
     app's view waits for its backend. Everything else is a failure, with the class and the text of `get_readiness`. The button in the page of
     the modules (`recover_module`) goes by the same rule.
   - **A failure ends in the dialog that each app has which cannot open, and the app's own backend is stopped.** So its wish to run is gone, and
-    `logosd` does not try again. That is the module which the installed package's own record has, whatever its name: the Runtime's list does
-    not say which package a module came with. A module of another package is left as it is, since other apps may use it: also one that only
-    the app's own files call its backend, whatever else they say. And so is a start that has not ended yet.
+    `logosd` does not try again. A start that somebody else has made since then is not ended by it (G1501). That is the module which the
+    installed package's own record has, whatever its name: the Runtime's list does not say which package a module came with. A module of
+    another package is left as it is, since other apps may use it: also one that only the app's own files call its backend, whatever else they
+    say. And so is a start that has not ended yet.
   - **A start that the Runtime refuses** while it cleans up after a try that failed ends in the same way, with what that try has said.
   - **A module that was built for another version of Logos Core** is known by the text `VERSION_MISMATCH` beside `initialization-failed`. There
     is no class for it, and the text means nothing to a program. So it chooses the words that a person reads, and nothing is done because of it.
@@ -869,4 +870,37 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
   has the installed build's digest and not the offered one's.
 - **Verification:** `failed_start_test` and `request_end_test` (in `phase5-e2e-test`), the first with a played `logosd`; the published Storage of
   the revision before, by hand.
+- **Status:** built.
+
+### G1501: A stop that comes late ends the run that it means, or nothing
+- **Kind:** IMPL-DECISION · **Specs:** `RUNTIME` §9.1 (an expected execution revision, `stale-revision`), §9.3 (`stop_module`, `recover_module`,
+  `intent_revision`; `91b1e4cd`)
+- **Before:** when an app's view ended, Basecamp showed the stopped panel and then stopped the view, so that `logosd` does not try on behind
+  it. That stop named no revision. A start by command that came in between was accepted and answered, and the stop ended it. The same held for
+  the stop of an app's own backend after a failed start (G1498).
+- **Decision.**
+  - **A run is known by its wish.** `intent_revision` names the wish to have a module run: a start gives a new one, and a try of `logosd`'s own
+    keeps it. The shell reads it once, when a view is there, and the start of a backend keeps it from the answer that says why it failed.
+  - **Before such a stop the module is looked at.** The same wish is stopped, whoever tries for it at that moment. Another wish is somebody's
+    start and is left alone, and so is a module that nobody wants any more. When the wish of the run that ended is not known, a module in
+    `error` is stopped, and one that runs is looked at again.
+  - **The stop names the revision that was just read,** so the Runtime itself refuses it when something has changed since. Then the module is
+    looked at again a second later, six looks in all. After that there is a line in the log, and never a stop without a revision.
+  - **A view that is there again before Basecamp has come to stop the old one is not looked at,** and neither is one whose app was closed:
+    closing has a stop of its own. It is sent once. Until now a closed app's view was stopped a second time a moment later, when its surface was
+    deleted.
+  - **A recovery that is refused as too old is decided again, once.** An app whose view stands in `error` is opened with `recover_module`, which
+    names a revision. A stop of the closed app can change it on the way. The list is read again: `error` with a wish gets a recovery, and
+    everything else a start.
+  - **Each late stop of a view, sent or left out, has a line in the log** with the state and the numbers.
+- **The stops that stay as they are** come from the person, now: closing or restarting an app, uninstalling it, Quit. So does the sweep when
+  Basecamp starts (`LcnCoreRuntime::connected`): it stops only instances of `basecamp_view`, the old way to show an app, and the view of an app
+  of today is a module of its own. The build without the shell's module keeps its stop; only the inspector's and the mock's packages have it.
+- **Limits:**
+  - Once a recovery of the old wish was accepted, by `logosd` or by Basecamp, a start by command is answered from that run or joins it, and the
+    wish stays the old one. The late stop then ends that run too. Nothing in the record tells the two apart; the line in the log has the state.
+  - On Linux a view can end and be started again before the shell has read the first list for it. The shell then takes the new wish for the old
+    one.
+- **Verification:** `tst_late_stop` (in `b1-unit-tests`) with a played Runtime, `surface_ownership_test` and `failed_start_test` (in
+  `phase5-e2e-test`), the last with a played `logosd`. Each is red with the stops and the recovery of before.
 - **Status:** built.
