@@ -157,6 +157,13 @@ def runs(module):
     return any(m["module"] == module and m["state"] == "ready" for m in modules().values())
 
 
+def starts_again(module):
+    """By command, after a stop. A start that is taken and ended by a later stop has the answer of a good one [G1501]."""
+    answer = must("module", "start", module)
+    until(30, lambda: f"{module} runs again; the start answered {answer}, and now: {[m for m in modules().values() if m['module'] == module]}",
+          lambda: runs(module), every=0.2)
+
+
 def program_of(pid):
     """The name of the program that a process runs, without .exe."""
     if WINDOWS:
@@ -1314,8 +1321,7 @@ def test():
 
     @step("a view that was stopped runs again by command")
     def _():
-        must("module", "start", SHIPPED_VIEW)
-        until(30, SHIPPED_VIEW + " runs again", lambda: runs(SHIPPED_VIEW), every=0.2)
+        starts_again(SHIPPED_VIEW)
 
     @step("Package Manager: install, and a sheet that is closed; then yes")
     def _():
@@ -1557,8 +1563,7 @@ def test():
     def _():
         link("basecamp://app/app_manager_ui")
         time.sleep(1)
-        must("module", "start", PROBE_VIEW)
-        until(30, PROBE_VIEW + " runs again", lambda: runs(PROBE_VIEW), every=0.2)
+        starts_again(PROBE_VIEW)
         time.sleep(2)   # and is in its tab
         no_file()
         show_probe()
@@ -1642,8 +1647,7 @@ def test():
         link("basecamp://app/app_manager_ui")
         must("module", "stop", PROBE_VIEW)
         until(10, "it is stopped", lambda: not runs(PROBE_VIEW), every=0.3)
-        must("module", "start", PROBE_VIEW)
-        until(30, PROBE_VIEW + " runs again", lambda: runs(PROBE_VIEW), every=0.2)
+        starts_again(PROBE_VIEW)
         time.sleep(1)
         assert WINDOWS or not person.has_a_mark(), "a mark, and nobody waits"
         asked = ask_as_probe("prompt_secret")
