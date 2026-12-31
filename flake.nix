@@ -11,7 +11,7 @@
     # `lcn-qt-host` share the exact post-C3 `carrier.cddl` digest (`b1a-shell-module-code-review.md`).
     # So do the SDK and the common package: its programs never keep a route with another SDK than the shell.
     logos-qt-host = {
-      url = "github:logos-co/logos-qt-host/cb2ff5153937767975299843be24939e6aa1bb3c";
+      url = "github:logos-co/logos-qt-host/bf02a2de247f3b866d3c01b8e0028fdd9d366a5e";
       inputs.logos-core-nim.follows = "logos-core-nim";
       inputs.logos-sdk-common.follows = "logos-sdk-common";
       inputs.logos-sdk-cpp.follows = "logos-sdk-cpp";
@@ -200,7 +200,7 @@
     };
 
     logos-design-system = {
-      url = "github:logos-co/logos-design-system/3154821d5eba598004b3e89208688183474e9c37";
+      url = "github:logos-co/logos-design-system/8ddc2ba453724ac48c589e990063fc3bd79925b9";
       inputs.logos-nix.follows = "logos-nix";
       inputs.nixpkgs.follows = "nixpkgs";
     };
