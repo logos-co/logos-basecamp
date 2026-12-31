@@ -22,6 +22,7 @@
 #include <QWidget>
 
 #include <fstream>
+#include <iostream>
 #include <memory>
 #include <vector>
 
@@ -509,7 +510,10 @@ private slots:
     // Every dialog of the shell goes through the gate. What shows itself otherwise is listed, with the reason.
     void noOtherDoor() {
         const QString root = qEnvironmentVariable("BASECAMP_SOURCE_DIR");
-        if (root.isEmpty()) QSKIP("no sources beside this program");
+        if (root.isEmpty()) {
+            std::cout << "[LEFT OUT] every dialog goes through the gate: there are no sources beside this program" << std::endl;
+            QSKIP("no sources beside this program");
+        }
         const QMap<QString, QString> known{
             {QStringLiteral("app/MainUIBackend.cpp: box->open();"), QStringLiteral("a box in the file dialog that is open")},
             {QStringLiteral("app/dialogs/SheetGate.cpp: if (holdsTheWindow(sheet)) sheet->open();"), QStringLiteral("the gate")},

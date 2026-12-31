@@ -341,7 +341,7 @@ void theLineForThePackageAsLogosdHasIt() {
     const auto given = [](const char* name) { const char* v = std::getenv(name); return std::string(v ? v : ""); };
     const std::string program = given("BASECAMP_TEST_OWN_RULES_READER"), logosctl = given("BASECAMP_TEST_LOGOSCTL"), described = given("BASECAMP_TEST_LCNBD");
     if (program.empty() || logosctl.empty() || described.empty()) {
-        std::cout << "SKIP: the line for the package through the real reader: no reader is given\n";
+        std::cout << "[LEFT OUT] the line for the package through the real reader: no reader is given\n";
         return;
     }
 #if !defined(_WIN32)

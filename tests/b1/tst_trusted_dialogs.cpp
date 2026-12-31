@@ -870,6 +870,8 @@ int main(int argc, char** argv) {
     testASheetsFirstMoment();
     if (!qEnvironmentVariableIsEmpty("BASECAMP_SOURCE_DIR")) {
         testOverlayDialogsQmlHasZeroDecisionDialogs();
+    } else {
+        std::cout << "[LEFT OUT] no question that decides is in the page's QML: there are no sources beside this program\n";
     }
     std::cout << "tst_trusted_dialogs: ALL PASSED\n";
     return 0;

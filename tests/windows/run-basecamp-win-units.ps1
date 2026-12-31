@@ -1,5 +1,6 @@
 # The unit test programs of Basecamp's Windows package (`win-tests`), one after the other. Each has to be there and to pass. A row that a
-# program leaves out, since this account or computer cannot have what it needs, fails nothing and is counted at the end as not run.
+# program leaves out, since this account, this computer or this script does not give it what it needs, fails nothing and is counted at
+# the end as not run. The program says so in a line that begins with "[LEFT OUT]"; no other line is counted.
 # They run in a copy of the package's `bin`, whose libraries they need, so the package stays as it is. One opens a window for a moment: tst_still_starting.
 param(
     [Parameter(Mandatory = $true)][string]$BundleDir,
