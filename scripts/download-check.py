@@ -10,7 +10,8 @@ linux-floor-check.sh call this. Needs `openssl` on PATH, and the network for poi
   2. A server on this machine, whose certificate nobody knows, is refused, and the reason is its certificate.
   3. Basecamp again, with SSL_CERT_FILE naming that certificate: the file of the same server arrives.
 
-It changes the session: `https_fetch_module` may reach servers on this machine from then on, over plain http too. So never a person's own.
+While it runs, `https_fetch_module` may reach servers on this machine, over plain http too. At its end that is taken back, and the next start
+of Basecamp removes the rules by which the command line may call the module. Killed, it takes nothing back: so never a person's own session.
 """
 import http.server
 import json
@@ -26,13 +27,14 @@ PUBLIC = os.environ.get("DOWNLOAD_FROM") or "https://github.com/robots.txt"
 MODULE = ("https_fetch_module", "--instance", "https_fetch")
 STARTS, STOPS = 180, 90   # seconds
 FILE = os.urandom(70001)
+LOOPBACK = "allow_insecure_loopback_for_tests"
 
 
 class Check:
     def __init__(self, logosctl, session, work, program):
         self.logosctl, self.session, self.work, self.program = logosctl, session, work, program
         self.env = {name: value for name, value in os.environ.items() if name not in ("SSL_CERT_FILE", "SSL_CERT_DIR")}
-        self.failed, self.asked = False, []
+        self.failed, self.opened, self.asked = False, False, []
 
     def say(self, good, what):
         print(("PASS " if good else "FAIL ") + "download " + what, flush=True)
@@ -85,6 +87,7 @@ class Check:
         server = Server(("127.0.0.1", 0), Answers)
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.load_cert_chain(certificate, key)
+        key.unlink()   # the work folder may be one that is uploaded
         server.socket = context.wrap_socket(server.socket, server_side=True, do_handshake_on_connect=False)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         return f"https://127.0.0.1:{server.server_port}/", certificate
@@ -115,7 +118,8 @@ class Check:
     # ── the points ──────────────────────────────────────────────────────────
 
     def run(self):
-        self.ctl("daemon", "config", "module-config", "https_fetch", "--patch-json", '{"allow_insecure_loopback_for_tests": true}')
+        self.opened = True
+        self.ctl("daemon", "config", "module-config", "https_fetch", "--patch-json", json.dumps({LOOPBACK: True}))
         address, certificate = self.serve()
 
         self.start("the-systems-list")
@@ -136,6 +140,11 @@ class Check:
     def stop(self, quiet=False):
         self.ctl("daemon", "stop", "--wait", seconds=STOPS, quiet=quiet)
 
+    def close(self):
+        """Servers on this machine are out of the module's reach again. The rules go by themselves: each start of Basecamp writes them anew."""
+        if self.opened:
+            self.ctl("daemon", "config", "module-config", "https_fetch", "--unset", LOOPBACK)
+
 
 def main(arguments):
     if len(arguments) < 4:
@@ -150,6 +159,10 @@ def main(arguments):
         check.say(False, str(why))
     finally:
         check.stop(quiet=True)
+        try:
+            check.close()
+        except RuntimeError as why:
+            check.say(False, f"the session still lets the module reach servers on this machine: {why}")
     return int(check.failed)
 
 

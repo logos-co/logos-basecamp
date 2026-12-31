@@ -254,6 +254,7 @@ jobs:
           path: |
             ${{ runner.temp }}/floor/*.log
             ${{ runner.temp }}/floor/*.txt
+            ${{ runner.temp }}/floor/download/*.txt
             ${{ runner.temp }}/floor/pictures/*
             ${{ runner.temp }}/floor/home/**/*.log
 

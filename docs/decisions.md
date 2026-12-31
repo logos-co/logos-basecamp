@@ -739,6 +739,7 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
     hands it over by an interface of ours that has events only (profile 2). The views' hosts get no settings, as before.
   - **The person's language reaches the shell's host as `LC_CTYPE`,** which the launcher works out of `LC_ALL`, `LC_CTYPE` and `LANG`. It says what a
     dead key makes of a letter: ´ and c are `ç` in Brazil and `ć` in Germany. It is for letters only, so numbers and dates are as they were.
+    The C library goes by it too: in Turkish its `toupper` leaves `i` as it is. So no code in that host may ask it about names.
   - **`XLOCALEDIR` is handed on, `XLOCALELIBDIR` never:** X loads code from the second.
   - **F6 takes the keyboard to the next part of the window, Shift+F6 to the one before,** on every system: from the app to its tab, to the
     sidebar and back, as browsers and desktops have it. On Linux an app keeps Tab for its own fields, so nobody could leave one without a
@@ -782,7 +783,8 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
     named and missing refuses the download and says so. Windows judges the certificate itself, as before. Basecamp brings no list of its own, and nothing is loaded without a check.
   - **Both start checks download** (`scripts/download-check.py`): from a public server, by the system's list; from one on the same machine that
     nobody knows, which has to be refused; and from that one again with its certificate named.
-  - **The shell's words for a list or an app's file that cannot be read are true for a server too.** Core does not say yet which it is (its G1455).
+  - **The shell's words for a list or an app's file that cannot be read are true for a server too,** and name the connection and the certificate.
+    Core does not say yet which it is (its G1455).
 - **Limits:** on macOS the list is Apple's file and not the keychain. A company's certificate in the keychain does not count, and one that was
   withdrawn there still does. `SSL_CERT_FILE` is the way out for who starts Basecamp from a terminal; the Dock does not hand it on.
 - **Verification:** the module's own rows; `linux-floor-check.sh` and `macos-app-check.py` as above. With the list moved to openSUSE's place the
