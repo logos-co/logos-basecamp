@@ -140,6 +140,10 @@ public:
         std::lock_guard<std::mutex> lock(m_mu);
         m_modules = std::move(modules);
     }
+    void setState(std::string state) {
+        std::lock_guard<std::mutex> lock(m_mu);
+        m_state = std::move(state);
+    }
     void letAnswer() {
         {
             std::lock_guard<std::mutex> lock(m_mu);
@@ -157,11 +161,15 @@ public:
         std::lock_guard<std::mutex> lock(m_mu);
         return static_cast<int>(std::count(m_asked.begin(), m_asked.end(), what));
     }
-    // How long this may take, as who asked last has said it; 0 when they have not.
-    std::uint64_t deadlineOf(const std::string& what) {
+    // How long this may take, as who asked last has said it: 0 when they have not, -1 when nobody has asked.
+    std::int64_t deadlineOf(const std::string& what) {
         std::lock_guard<std::mutex> lock(m_mu);
         const auto it = m_deadlines.find(what);
-        return it == m_deadlines.end() ? 0u : it->second;
+        return it == m_deadlines.end() ? -1 : it->second;
+    }
+    void forgetDeadlines() {
+        std::lock_guard<std::mutex> lock(m_mu);
+        m_deadlines.clear();
     }
 
 private:
@@ -189,9 +197,9 @@ private:
             std::unique_lock<std::mutex> lock(m_mu);
             m_asked.push_back(what);
             const Value* deadline = command->find("deadline_ms");
-            m_deadlines[what] = deadline ? deadline->arg() : 0u;
+            m_deadlines[what] = deadline ? std::int64_t(deadline->arg()) : 0;
             for (const std::string& m : m_modules)
-                modules.push_back(Value::map({field("instance", Value::text(m)), field("module", Value::text(m)), field("state", Value::text("ready"))}));
+                modules.push_back(Value::map({field("instance", Value::text(m)), field("module", Value::text(m)), field("state", Value::text(m_state))}));
             const bool next = std::exchange(m_next, false);
             m_let.wait(lock, [this, next, &what] { return !m_held && !(next && m_oneHeld) && m_heldOne != what; });
         }
@@ -227,8 +235,9 @@ private:
     bool m_held = false, m_next = false, m_oneHeld = false;
     std::string m_heldOne;
     std::vector<std::string> m_modules{"basecamp_view"};
+    std::string m_state = "ready";   // of each of them
     std::vector<std::string> m_asked;
-    std::map<std::string, std::uint64_t> m_deadlines;
+    std::map<std::string, std::int64_t> m_deadlines;
     std::thread m_accepts;
     std::vector<std::thread> m_each;
 };

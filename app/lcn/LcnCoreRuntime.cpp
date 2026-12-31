@@ -196,6 +196,14 @@ QVariantMap decodeCborMapToVariant(std::span<const std::uint8_t> bytes) {
     return v->toMap();
 }
 
+// `start_module` or `recover_module`. logosd serves few connections at a time, so it holds this one no longer than Basecamp waits;
+// the start itself goes on. Not so for lcn_call: when its start is answered, logosd hands it the nodes that were added meanwhile.
+CtlReply askForStart(const DaemonCtlClient& ctl, const char* method, const QString& module, const Value& params) {
+    constexpr std::uint32_t kWaitMs = 30000;
+    const bool cli = module == QLatin1String(kCliInstance);
+    return ctl.rcCallValue(method, params, cli ? std::nullopt : std::optional<std::uint32_t>(kWaitMs), int(kWaitMs));
+}
+
 // One `list_modules` page over logosctl.sock, for allModuleRecords (ModuleList.h).
 logos::lcn::ModulePageFetch modulePagesOf(const DaemonCtlClient* ctl, int timeoutMs) {
     return [ctl, timeoutMs](const Value& request, QString* err) -> std::optional<Value> {
@@ -1335,9 +1343,7 @@ bool LcnCoreRuntime::loadModule(const QString& name, LoadPolicy /*policy*/) {
     if (!instId.isEmpty()) {
         entries.push_back(Entry{Value::text("instance"), Value::text(instId.toStdString())});
     }
-    // logosd serves few connections at a time, so it holds this one no longer than Basecamp waits. The start itself goes on.
-    constexpr int kStartWaitMs = 30000;
-    const CtlReply rep = DaemonCtlClient(node).rcCallValue("start_module", Value::map(std::move(entries)), kStartWaitMs, kStartWaitMs);
+    const CtlReply rep = askForStart(DaemonCtlClient(node), "start_module", modName, Value::map(std::move(entries)));
     QString why;
     if (!rep.ok) {
         why = QString::fromStdString(rep.error_message);
@@ -1452,15 +1458,11 @@ bool LcnCoreRuntime::recoverModule(const QString& name, QString* errorOut) {
     }
     const std::uint64_t execRev = queryExecutionRevision(instance).value_or(0);
     // `recover_module_request` requires `module`, `instance`, and `expected_execution_revision` ([P2-C1]).
-    const CtlReply rep = m_ctl->rcCallValue(
-        "recover_module",
-        Value::map({
-            Entry{Value::text("expected_execution_revision"), Value::uint(execRev)},
-            Entry{Value::text("instance"), Value::text(instance.toStdString())},
-            Entry{Value::text("module"), Value::text(modName.toStdString())},
-        }),
-        std::nullopt,
-        30000);
+    const CtlReply rep = askForStart(*m_ctl, "recover_module", modName, Value::map({
+        Entry{Value::text("expected_execution_revision"), Value::uint(execRev)},
+        Entry{Value::text("instance"), Value::text(instance.toStdString())},
+        Entry{Value::text("module"), Value::text(modName.toStdString())},
+    }));
     if (!rep.ok && errorOut) *errorOut = QString::fromStdString(rep.error_message);
     refreshCacheInternal();
     return rep.ok;
@@ -1862,34 +1864,26 @@ bool LcnCoreRuntime::ensureInstanceRunning(const QString& module, const QString&
             if (errorOut) *errorOut = held->byName();
             return false;
         }
+        const Value start = Value::map({
+            Entry{Value::text("instance"), Value::text(instance.toStdString())},
+            Entry{Value::text("module"), Value::text(module.toStdString())},
+        });
         CtlReply rep;
         bool acted = false;
         if (failed) {
             // A requested intent recovers; any other start is refused as a recovery and starts.
             const std::uint64_t execRev = queryExecutionRevision(instance).value_or(0);
-            rep = m_ctl->rcCallValue("recover_module",
-                                     Value::map({
-                                         Entry{Value::text("expected_execution_revision"), Value::uint(execRev)},
-                                         Entry{Value::text("instance"), Value::text(instance.toStdString())},
-                                         Entry{Value::text("module"), Value::text(module.toStdString())},
-                                     }),
-                                     std::nullopt, 30000);
+            rep = askForStart(*m_ctl, "recover_module", module, Value::map({
+                Entry{Value::text("expected_execution_revision"), Value::uint(execRev)},
+                Entry{Value::text("instance"), Value::text(instance.toStdString())},
+                Entry{Value::text("module"), Value::text(module.toStdString())},
+            }));
             acted = true;
             if (!rep.ok && rep.error_reason != "stale-revision" && rep.rc_code != 8) {
-                rep = m_ctl->rcCallValue("start_module",
-                                         Value::map({
-                                             Entry{Value::text("instance"), Value::text(instance.toStdString())},
-                                             Entry{Value::text("module"), Value::text(module.toStdString())},
-                                         }),
-                                         std::nullopt, 30000);
+                rep = askForStart(*m_ctl, "start_module", module, start);
             }
         } else if (lastState == QLatin1String("unloaded") || lastState == QLatin1String("stopped")) {
-            rep = m_ctl->rcCallValue("start_module",
-                                     Value::map({
-                                         Entry{Value::text("instance"), Value::text(instance.toStdString())},
-                                         Entry{Value::text("module"), Value::text(module.toStdString())},
-                                     }),
-                                     std::nullopt, 30000);
+            rep = askForStart(*m_ctl, "start_module", module, start);
             acted = true;
         }
         // A start NOT_READY refused (a cleanup still running) may be asked again, even once only.

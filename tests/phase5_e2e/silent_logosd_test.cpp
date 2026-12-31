@@ -204,7 +204,6 @@ private slots:
         QTest::qWait(5000);
         QVERIFY2(heart.longest() < 1000, qPrintable(QStringLiteral("the window stood still for %1 ms").arg(heart.longest())));
         QCOMPARE(s.logosd->asked("start_module"), 1);
-        QCOMPARE(s.logosd->deadlineOf("start_module"), std::uint64_t(30000));   // as long as Basecamp waits
 
         // What it says in the end is on the page, and the window ends while the next start waits.
         s.logosd->setModules({"intents_module", "first_module", "second_module"});
@@ -220,6 +219,38 @@ private slots:
         QVERIFY(heart.longest() < 1000);
         s.logosd->letAnswer();
         QVERIFY(logos::lcn::workers::waitAll(20000));
+    }
+
+    // logosd holds a start's connection as long as Basecamp waits for the answer. With lcn_call's it has something to do afterwards.
+    void logosdHoldsAStartNoLongerThanBasecampWaits_data() {
+        QTest::addColumn<QString>("module");
+        QTest::addColumn<int>("limit");
+        QTest::newRow("a module") << QStringLiteral("second_module") << 30000;
+        QTest::newRow("lcn_call") << QStringLiteral("lcn_call") << 0;
+    }
+    void logosdHoldsAStartNoLongerThanBasecampWaits() {
+        QFETCH(QString, module);
+        QFETCH(int, limit);
+        Shown s;
+        s.open();
+        if (QTest::currentTestFailed()) return;
+        const auto said = [&s](const char* method) {
+            const int is = int(s.logosd->deadlineOf(method));
+            s.logosd->forgetDeadlines();
+            return is;
+        };
+        QString why;
+        QCOMPARE(said("start_module"), -1);
+        QVERIFY(s.core->loadModule(module));
+        QCOMPARE(said("start_module"), limit);
+        QVERIFY(s.core->recoverModule(module, &why));
+        QCOMPARE(said("recover_module"), limit);
+        QVERIFY(!s.core->ensureInstanceRunning(module, module, 300, &why, /*actOnce=*/true));   // it is asked for, and never listed
+        QCOMPARE(said("start_module"), limit);
+        s.logosd->setModules({module.toStdString()});
+        s.logosd->setState("error");
+        QVERIFY(!s.core->ensureInstanceRunning(module, module, 300, &why, /*actOnce=*/true));
+        QCOMPARE(said("recover_module"), limit);
     }
 
     void whatTheNodeThatWasLeftHasIsForgotten_data() {
