@@ -853,7 +853,7 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
   - **A failure ends in the dialog that each app has which cannot open, and the app's own backend is stopped.** So its wish to run is gone, and
     `logosd` does not try again. That is the module which the installed package's own record has, whatever its name: the Runtime's list does
     not say which package a module came with. A module of another package is left as it is, since other apps may use it: also one that only
-    the app's own files call its backend. And so is a start that has not ended yet.
+    the app's own files call its backend, whatever else they say. And so is a start that has not ended yet.
   - **A start that the Runtime refuses** while it cleans up after a try that failed ends in the same way, with what that try has said.
   - **A module that was built for another version of Logos Core** is known by the text `VERSION_MISMATCH` beside `initialization-failed`. There
     is no class for it, and the text means nothing to a program. So it chooses the words that a person reads, and nothing is done because of it.

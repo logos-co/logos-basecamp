@@ -11,6 +11,7 @@
 #include "UIPluginManager.h"
 #include "lcn/LcnCoreRuntime.h"
 #include "lcn/WorkerThreads.h"
+#include "utils/InstalledIntegrity.h"
 #include "views/IViewSurfaceHost.h"
 
 #include <QSignalSpy>
@@ -182,21 +183,45 @@ private slots:
         QCOMPARE(m_logosd->stopped(), instances);
     }
 
-    // An app that came with no package says itself what its backend is. That one stays as it is.
+    // An app that came with no package says itself what its backend is. That one stays as it is, whatever else the app says.
     void aBackendOfAnotherPackageIsNotStopped_data() {
+        QTest::addColumn<QString>("folder");   // with a file of the app's own
         QTest::addColumn<bool>("packaged");
-        QTest::newRow("a package with a view alone, whose own file names it") << true;
-        QTest::newRow("an app without a package") << false;
+        QTest::newRow("a package with a view alone, whose own file names it") << kApp << true;
+        QTest::newRow("an app without a package") << QString() << false;
+        QTest::newRow("a local folder that calls itself a package") << QStringLiteral("plugins/") + kApp << false;
     }
     void aBackendOfAnotherPackageIsNotStopped() {
+        QFETCH(QString, folder);
         QFETCH(bool, packaged);
         m_logosd->startsAs(kNeeded.toStdString(), kForAnother);
-        if (packaged) {
-            QVERIFY(QDir().mkpath(m_dir->filePath(kApp)));
-            QFile f(m_dir->filePath(kApp) + QStringLiteral("/metadata.json"));
-            QVERIFY(f.open(QIODevice::WriteOnly) && f.write("{\"backend\":\"" + kNeeded.toUtf8() + "\"}") > 0);
+        if (!folder.isEmpty()) {
+            QVERIFY(QDir().mkpath(m_dir->filePath(folder)));
+            for (const char* name : {"/metadata.json", "/manifest.json"}) {
+                QFile f(m_dir->filePath(folder) + QLatin1String(name));
+                QVERIFY(f.open(QIODevice::WriteOnly) &&
+                        f.write("{\"name\":\"" + kApp.toUtf8() + "\",\"view\":\"Main.qml\",\"isQ5View\":true,\"backend\":\"" + kNeeded.toUtf8() + "\"}") > 0);
+            }
         }
-        install(packaged ? QString() : kNeeded, {}, packaged);
+        AppsModel apps;
+        PackageCoordinator packages(m_modules.get(), m_manager.get(), &apps);
+        if (folder.startsWith(QStringLiteral("plugins/"))) {
+            // The app's files are checked against a list that lies beside them, so whoever copies the folder there can bring that too.
+            const QByteArray hash = logos::integrity::blake3File(m_dir->filePath(folder) + QStringLiteral("/metadata.json"));
+            const auto* bytes = reinterpret_cast<const std::uint8_t*>(hash.constData());
+            const auto files = logos::sdk::cbor::encode(played::Value::array({played::Value::map({
+                played::field("id", played::Value::text("own")), played::field("local_path", played::Value::text("metadata.json")),
+                played::field("hash", played::Value::bytes(std::vector<std::uint8_t>(bytes, bytes + hash.size())))})}));
+            QFile f(m_dir->filePath(folder) + QStringLiteral("/artifacts.cbor"));
+            QVERIFY(f.open(QIODevice::WriteOnly) && f.write(reinterpret_cast<const char*>(files.data()), qint64(files.size())) > 0);
+            install({}, {}, false);
+            m_manager->setPackageCoordinator(&packages);
+            QSignalSpy fetched(m_manager.get(), &UIPluginManager::uiPluginMetadataChanged);
+            packages.refresh();
+            QTRY_VERIFY_WITH_TIMEOUT(packages.dependencyDataReady() && !fetched.isEmpty(), 20000);
+        } else {
+            install(packaged ? QString() : kNeeded, {}, packaged);
+        }
         QSignalSpy notice(m_manager.get(), &UIPluginManager::pluginLoadFailedNotice);
         m_manager->loadUiModule(kApp);
         QTRY_COMPARE_WITH_TIMEOUT(notice.count(), 1, 60000);
@@ -205,6 +230,7 @@ private slots:
                                               "store_module did not start: ")), qUtf8Printable(said));
         QTest::qWait(200);
         QCOMPARE(m_logosd->stopped(), std::vector<std::string>{});
+        m_manager->setPackageCoordinator(nullptr);
     }
 
     // The whole way: the app is found among the installed packages, and its backend in that package's record. A new install costs what the

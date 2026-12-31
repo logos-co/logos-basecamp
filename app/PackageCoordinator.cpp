@@ -913,6 +913,7 @@ void PackageCoordinator::scanLocalUiPlugins(QVariantList& uiPluginsOut) const
                     const QString view = obj.value(QStringLiteral("view")).toString();
                     if (name.isEmpty() || view.isEmpty() || seen.contains(name)) continue;
                     info = obj.toVariantMap();
+                    info.remove(QStringLiteral("isQ5View"));   // says "from the package's record"; the app's own file cannot say that
                     info.insert(QStringLiteral("name"), name);
                     info.insert(QStringLiteral("type"), QStringLiteral("ui_qml"));
                     info.insert(QStringLiteral("installDir"), appDir);
