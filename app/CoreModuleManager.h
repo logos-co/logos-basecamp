@@ -15,6 +15,7 @@
 #include <QVariantMap>
 
 #include <functional>
+#include <memory>
 #include <optional>
 
 class QTimer;
@@ -47,9 +48,10 @@ public:
     // Until logosd has given its list once, nobody knows what runs.
     bool modulesUnknown() const;
     QString modulesInfoJson() const;
+    // Waits for logosd, half a minute at most: for the thread that starts what an app needs, never for the window's.
     bool loadModule(const QString& name);
     // The check of its files and the start itself, both beside the window: a start can take logosd half a minute. Who asks for a
-    // module that is being started so gets the same answer.
+    // module that is being started so gets the same answer; "not started" when Basecamp leaves the node meanwhile.
     void loadModuleInBackground(const QString& name, std::function<void(bool)> done);
     logos::integrity::Preflight lastRefusal(const QString& name) const;
     void setInstalledModulesRoot(const QString& dir);
@@ -106,6 +108,8 @@ private:
     // One reading at a time, load figures and modules, on a thread of its own.
     void readModules();
     void takeStats(const QVariantList& allStats);
+    using Waiting = QList<std::function<void(bool)>>;
+    static void tell(Waiting& waiting, bool loaded);
     // How far the module may be started after the check, which it remembers; nothing where it is refused.
     std::optional<LoadPolicy> allowedBy(const QString& name, const logos::integrity::Preflight& check);
 
@@ -118,5 +122,5 @@ private:
     bool m_reading = false;
     bool m_refreshAsked = false;   // since the reading that is out began: that one may be from before the change
     QList<std::function<void()>> m_afterRefresh;
-    QHash<QString, QList<std::function<void(bool)>>> m_starting;   // loadModuleInBackground(): who waits for the start
+    QHash<QString, std::shared_ptr<Waiting>> m_starting;   // loadModuleInBackground(): who waits for the start
 };

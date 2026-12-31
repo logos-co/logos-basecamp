@@ -89,8 +89,6 @@ public:
     using BeforeChange =
         std::function<void(const QString& requestId, std::function<void(logos::lcn::PendingCheck)> go)>;
     void setBeforeChange(BeforeChange before) { m_beforeChange = std::move(before); }
-    void restoreAfterChange(const QString& change, bool made, std::function<void()> settled,
-                            std::function<void()> moving);
 
     void beginPackageConfirmation(const QString& dispatchId,
                                   const QString& intent,
@@ -274,7 +272,6 @@ private:
     QString m_pendingInstallRequestId;
     QString m_pendingInstallName;
     PendingAction m_pendingAction;
-    QHash<QString, QStringList> m_stoppedByChange;
 
     QMap<QString, QString> m_installTypeByModule;
     QMap<QString, QString> m_displayNameByModule;

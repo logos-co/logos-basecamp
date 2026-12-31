@@ -64,7 +64,8 @@ struct Shown {
         if (packages) packages->letAnswer();
         (void)logos::lcn::workers::waitAll(60000);
     }
-    void open() {
+    // `checksFiles`: with the folder of installed modules, whose files the window checks before a start.
+    void open(bool checksFiles = false) {
         qputenv("LOGOS_USER_DIR", user.path().toUtf8());
         played::makeSession(dir.path(), /*packageManager=*/true);
         logosd = std::make_unique<played::Logosd>(dir.path() + QStringLiteral("/run/logosctl.sock"));
@@ -80,7 +81,7 @@ struct Shown {
         core->start();
         QVERIFY(core->hasAnswered());
         LogosBasecamp::HostProfile profile;
-        profile.useUserModules = false;
+        profile.useUserModules = checksFiles;
         profile.intentsModule = true;
         intents = new IntentsModuleHost([](const QString& method, const QVariantList&, IntentsModuleHost::Reply reply) {
             reply(method == QLatin1String("claim") ? QStringLiteral(R"({"ok":true,"secret":"s","presenter_id":"basecamp_shell"})") : QStringLiteral(R"({"ok":true,"items":[]})"));
@@ -178,13 +179,16 @@ private slots:
 
     void aModuleStartsBesideTheWindow_data() {
         QTest::addColumn<bool>("byHand");
-        QTest::newRow("intents_module, which had stopped") << false;
-        QTest::newRow("Load in the Module Inspector, twice") << true;
+        QTest::addColumn<bool>("checksFiles");
+        QTest::newRow("intents_module, which had stopped") << false << false;
+        QTest::newRow("Load in the Module Inspector, twice") << true << false;
+        QTest::newRow("the same, while its files are checked") << true << true;
     }
     void aModuleStartsBesideTheWindow() {
         QFETCH(bool, byHand);
+        QFETCH(bool, checksFiles);
         Shown s;
-        s.open();
+        s.open(checksFiles);
         if (QTest::currentTestFailed()) return;
 
         // logosd takes the start and does not answer it.
@@ -241,7 +245,14 @@ private slots:
         logos::lcn::NodeConnectionConfig c;
         c.mode = own ? logos::lcn::NodeConnectionMode::ManagedLocal : logos::lcn::NodeConnectionMode::ExternalLocal;
         c.sessionDir = own ? inTheWay.fileName() : other.path();
-        QVERIFY(!s.window->findChild<CoreModuleManager*>()->switchNodeMode(c));
+        auto* modules = s.window->findChild<CoreModuleManager*>();
+        QVERIFY(!modules->switchNodeMode(c));
+        const QVariantMap status = modules->nodeStatus();
+        for (const QString where : {"sessionDir", "runDir", "ctlSocket", "cliSocket", "shellSocket"})
+            QVERIFY2(!status.contains(where) || own == status.value(where).toString().isEmpty(), qPrintable(where));
+        for (const QVariant& each : status) QVERIFY2(!each.toString().contains(s.dir.path()), qPrintable(each.toString()));
+        QVERIFY(!s.core->pmStateDir().contains(s.dir.path()));
+        QVERIFY(!s.core->hasPackageManager());
 
         // Not known is not "nothing is installed". What the reading brings is not this node's, and the other one is asked for nothing.
         for (int look = 0; look < 2; ++look) {
@@ -251,6 +262,60 @@ private slots:
             s.packages->letAnswer();
             QTest::qWait(8000);
         }
+    }
+
+    void theNextNodeSpeaksForItself_data() {
+        QTest::addColumn<bool>("checksFiles");
+        QTest::newRow("the former one is starting a module") << false;
+        QTest::newRow("the files of a module are being checked for it") << true;
+    }
+    void theNextNodeSpeaksForItself() {
+        QFETCH(bool, checksFiles);
+        QTemporaryDir dir(QDir::tempPath() + QStringLiteral("/sl-XXXXXX"));
+        played::makeSession(dir.path(), /*packageManager=*/true);
+        played::Logosd logosd(dir.path() + QStringLiteral("/run/logosctl.sock"));
+        logosd.setModules({"intents_module", "second_module"});
+        logosd.holdEach("start_module");
+        played::LcnCall packages(dir.path() + QStringLiteral("/run/lcn_call.sock"));
+        packages.works = true;
+        packages.setPackage("new_app");
+        Shown s;
+        s.open(checksFiles);
+        if (QTest::currentTestFailed()) return;
+        auto* modules = s.window->findChild<CoreModuleManager*>();
+        QStringList told;
+        const auto start = [&](const QString& asked) {
+            modules->loadModuleInBackground(QStringLiteral("third_module"), [&told, asked](bool loaded) {
+                told << asked + (loaded ? QStringLiteral(": started") : QStringLiteral(": not started"));
+            });
+        };
+        s.logosd->holdEach("start_module");
+        start(QStringLiteral("before"));
+        if (!checksFiles) QTRY_COMPARE(s.logosd->asked("start_module"), 1);
+
+        logos::lcn::NodeConnectionConfig c;
+        c.mode = logos::lcn::NodeConnectionMode::ExternalLocal;
+        c.sessionDir = dir.path();
+        QVERIFY(modules->switchNodeMode(c));
+        QCOMPARE(told, QStringList{QStringLiteral("before: not started")});
+        if (checksFiles) {   // the check's answer comes now, and starts nothing on this node
+            QTest::qWait(2000);
+            QCOMPARE(logosd.asked("start_module") + s.logosd->asked("start_module"), 0);
+        }
+        start(QStringLiteral("after"));
+        QTRY_COMPARE(logosd.asked("start_module"), 1);
+        s.logosd->letAnswer();
+        QTest::qWait(2000);
+        QCOMPARE(told.size(), 1);   // the former one says that it has started it: not here
+        logosd.letAnswer();
+        QTRY_COMPARE(told, (QStringList{QStringLiteral("before: not started"), QStringLiteral("after: started")}));
+
+        QTRY_COMPARE_WITH_TIMEOUT(s.apps->installType(QStringLiteral("new_app")), QStringLiteral("user"), 20000);
+        QVERIFY(s.apps->installType(QStringLiteral("kept_app")).isEmpty());
+        QVERIFY(!s.window->installedUnknown());
+        QTRY_VERIFY(names(s.window->coreModulesModel()).contains(QStringLiteral("second_module")));
+        QVERIFY(!names(s.window->coreModulesModel()).contains(QStringLiteral("first_module")));
+        QCOMPARE(modules->nodeStatus().value(QStringLiteral("sessionDir")).toString(), dir.path());
     }
 };
 

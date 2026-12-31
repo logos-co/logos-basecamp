@@ -1111,6 +1111,8 @@ bool LcnCoreRuntime::switchNodeMode(const NodeConnectionConfig& newConfig, QStri
     m_ctl->setSocketPath({});
     m_cli->setSocketPath({});
     m_shell->setSocketPath({});
+    for (QString* where : {&m_activeSessionDir, &m_runDir, &m_ctlSocketPath, &m_cliSocketPath, &m_shellSocketPath}) where->clear();
+    m_uiViews = {};
     // The development-trust selection is the operator's, made at launch; a switch from the UI
     // keeps it and cannot turn it on.
     const bool devTrust = m_config.allowDevTrust;

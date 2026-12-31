@@ -153,14 +153,15 @@ bool CoreModuleManager::loadModule(const QString& name)
 
 void CoreModuleManager::loadModuleInBackground(const QString& name, std::function<void(bool)> done)
 {
-    auto& waiting = m_starting[name];
-    waiting.append(std::move(done));
-    if (waiting.size() > 1) return;
-    const auto ended = [this, name](bool loaded) {
-        for (const auto& told : m_starting.take(name))
-            if (told) told(loaded);
+    if (const auto waiting = m_starting.value(name)) return waiting->append(std::move(done));
+    const auto waiting = std::make_shared<Waiting>(Waiting{std::move(done)});
+    m_starting.insert(name, waiting);
+    const auto ended = [this, name, waiting](bool loaded) {
+        if (m_starting.value(name) == waiting) m_starting.remove(name);
+        tell(*waiting, loaded);
     };
-    const auto start = [this, name, ended](const logos::integrity::Preflight& check) {
+    const auto start = [this, name, waiting, ended](const logos::integrity::Preflight& check) {
+        if (waiting->isEmpty()) return;   // it was for the node that was left
         const auto policy = allowedBy(name, check);
         if (!policy) return ended(false);
         if (!lcnRuntime()) return ended(m_core->loadModule(name, *policy));   // a played one, which answers at once
@@ -171,6 +172,12 @@ void CoreModuleManager::loadModuleInBackground(const QString& name, std::functio
     };
     if (m_installedModulesRoot.isEmpty()) return start({});
     logos::integrity::preflightInBackground(modulesInfoJson(), name, m_installedModulesRoot, this, start);
+}
+
+void CoreModuleManager::tell(Waiting& waiting, bool loaded)
+{
+    for (const auto& told : std::exchange(waiting, {}))
+        if (told) told(loaded);
 }
 
 std::optional<LoadPolicy> CoreModuleManager::allowedBy(const QString& name, const logos::integrity::Preflight& check)
@@ -463,6 +470,8 @@ bool CoreModuleManager::switchNodeMode(const logos::lcn::NodeConnectionConfig& c
         return false;
     }
     const bool ok = lcn->switchNodeMode(config, errorOut);
+    // Whatever the node that was left still says about a start is not this one's.
+    for (const auto& waiting : std::exchange(m_starting, {})) tell(*waiting, false);
     emit nodeLeft();
     emit nodeStatusChanged();
     if (ok) {

@@ -159,22 +159,6 @@ void PackageCoordinator::finishIntent(const QString& requestId, bool ok, const Q
     m_intentResponder(requestId, ok, error, data, std::move(heard));
 }
 
-void PackageCoordinator::restoreAfterChange(const QString& change, bool made,
-                                            std::function<void()> settled,
-                                            std::function<void()> moving)
-{
-    const QStringList stopped = m_stoppedByChange.take(change);
-    if (!made || stopped.isEmpty() || !m_coreModuleManager) {
-        if (settled) settled();
-        return;
-    }
-    for (const QString& mod : stopped) {
-        if (moving) moving();
-        m_coreModuleManager->loadModule(mod);
-    }
-    if (settled) settled();
-}
-
 void PackageCoordinator::beginPackageConfirmation(const QString& dispatchId,
                                                   const QString& intent,
                                                   const QVariantMap& params,
