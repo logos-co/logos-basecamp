@@ -156,6 +156,27 @@ private slots:
         QCOMPARE(tells.count(), 2);
     }
 
+    // The icon brings the window back, and Basecamp is in front a moment later.
+    void theWindowThatComesBackSaysNothingAgain() {
+        QSignalSpy tells(m_gate.get(), &SheetGate::tell);
+        theX();
+        m_gate->openForApp(sheet(QStringLiteral("first")), [] {});
+        QCOMPARE(tells.count(), 1);
+        m_away = true;
+        back();
+        QTest::qWait(50);
+        QCOMPARE(onTheScreen(*m_window), QStringList());
+        QCOMPARE(tells.count(), 1);
+        m_away = false;
+        m_gate->look();
+        QCOMPARE(onTheScreen(*m_window), QStringList{QStringLiteral("first")});
+        named(QStringLiteral("first"))->reject();
+        QTest::qWait(1);
+        m_away = true;   // the next time that they do not see it
+        m_gate->openForApp(sheet(QStringLiteral("second")), [] {});
+        QTRY_COMPARE(tells.count(), 2);
+    }
+
     void theShellsOwnSheetIsNoApp() {
         QSignalSpy tells(m_gate.get(), &SheetGate::tell), marks(m_gate.get(), &SheetGate::appWaits);
         theX();

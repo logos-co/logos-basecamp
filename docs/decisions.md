@@ -700,11 +700,11 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
     shell first asks it for its `daemon-info`, and stops the apps and sends the Quit only after the answer. Before every sheet that waited comes one of the shell's own, "Basecamp could not quit", with "Keep open" (the default, Esc) and
     "Try again". A new Quit ends it. While Basecamp quits, the X takes the window away without asking, and nothing opens. What `logosd` said
     meanwhile is not lost: the shell takes it once the Quit has failed.
-    A Quit takes no longer for it: with an app open the window was gone after 0.06 s, with and without the question (Linux, eight times each).
-    *Known limit:* a `logosd` that stands still just after that answer. The window then stands still too, without painting, until `logosd` goes
-    on, and the Quit is carried out then: core's host side waits without a time limit for the answer to the call that prepares the stop of an
-    app, on the window's thread. When `logosd` stands still after that answer, the stop has no end on this side, and the Quit neither goes on nor
-    fails (by reading).
+    Nobody notices that question: with an app open the window was gone in under 0.1 s, with it and without it (Linux, eight times each).
+    *Known limit:* a `logosd` that stands still just after it has answered `daemon-info`. The window then stands still too, without painting,
+    until `logosd` goes on, and the Quit is carried out then: core's host side waits without a time limit for the answer to the call that
+    prepares the stop of an app, on the window's thread. When `logosd` stands still only after the answer to that preparing call, the stop has no
+    end on this side: the window takes no further Quit and shows no sheet (by reading).
   - **A window that comes back so does not take the keys.** It can be many seconds after the Quit, and the person may be typing in another program,
     where Return means something else than "Keep open". When Basecamp is not the program in front, its window comes without the keys and asks
     to be looked at, as the system does that: a button in the taskbar that blinks, an icon in the Dock that jumps. On Linux

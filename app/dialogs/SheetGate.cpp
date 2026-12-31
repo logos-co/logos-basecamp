@@ -81,8 +81,7 @@ void SheetGate::windowHidden(bool told) {
 void SheetGate::windowShown() {
     if (m_stopped) return;
     if (m_hidden) {
-        m_hidden = false;
-        m_told = m_alone && m_told;
+        m_hidden = false;   // `m_told` stays until the person is there: a look can come before Basecamp is in front
         emit hiddenChanged(false);
     }
     lookSoon();   // the window is not on the screen before its show() is over
