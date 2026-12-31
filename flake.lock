@@ -152,11 +152,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1798710653,
-        "narHash": "sha256-R4woZaridsOcPZ9+c4hsCPwq1GQi0YkDJWqSOIyE2QA=",
+        "lastModified": 1798740506,
+        "narHash": "sha256-9SB7liJi0ShLAv/IhCRyWJbUfyskPOjb/DAfXPAG7Mc=",
         "owner": "dlipicar",
         "repo": "logos-app-manager-ui",
-        "rev": "0c27587930b20b51b705213455018217e0fa11c8",
+        "rev": "50972701954d0b0094edd10b200e2cbf9fbd5bb6",
         "type": "github"
       },
       "original": {
