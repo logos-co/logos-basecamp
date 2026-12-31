@@ -233,6 +233,10 @@ private slots:
         if (QTest::currentTestFailed()) return;
         QTRY_COMPARE(s.apps->installType(QStringLiteral("kept_app")), QStringLiteral("user"));
         QVERIFY(!s.window->installedUnknown());
+        s.logosd->refusals = 1000;
+        QVERIFY(!s.core->loadModule(QStringLiteral("second_module")));
+        QCOMPARE(s.core->lastStartError(QStringLiteral("second_module")), QStringLiteral("every worker is busy"));
+        s.logosd->refusals = 0;
 
         // One reading of its packages is still out.
         s.packages->hold();
@@ -253,6 +257,7 @@ private slots:
         for (const QVariant& each : status) QVERIFY2(!each.toString().contains(s.dir.path()), qPrintable(each.toString()));
         QVERIFY(!s.core->pmStateDir().contains(s.dir.path()));
         QVERIFY(!s.core->hasPackageManager());
+        QVERIFY(s.core->lastStartError(QStringLiteral("second_module")).isEmpty());
 
         // Not known is not "nothing is installed". What the reading brings is not this node's, and the other one is asked for nothing.
         for (int look = 0; look < 2; ++look) {
@@ -265,12 +270,14 @@ private slots:
     }
 
     void theNextNodeSpeaksForItself_data() {
-        QTest::addColumn<bool>("checksFiles");
-        QTest::newRow("the former one is starting a module") << false;
-        QTest::newRow("the files of a module are being checked for it") << true;
+        QTest::addColumn<QString>("until");
+        QTest::newRow("the former one is starting a module") << QStringLiteral("start_module");
+        QTest::newRow("a module is looked up there, to be started") << QStringLiteral("list_modules");
+        QTest::newRow("the files of a module are being checked for it") << QString();
     }
     void theNextNodeSpeaksForItself() {
-        QFETCH(bool, checksFiles);
+        QFETCH(QString, until);   // the question to the former node that is out when Basecamp leaves it
+        const bool checksFiles = until.isEmpty();
         QTemporaryDir dir(QDir::tempPath() + QStringLiteral("/sl-XXXXXX"));
         played::makeSession(dir.path(), /*packageManager=*/true);
         played::Logosd logosd(dir.path() + QStringLiteral("/run/logosctl.sock"));
@@ -289,16 +296,18 @@ private slots:
                 told << asked + (loaded ? QStringLiteral(": started") : QStringLiteral(": not started"));
             });
         };
-        s.logosd->holdEach("start_module");
+        s.logosd->holdEach(checksFiles ? "start_module" : until.toStdString());
         start(QStringLiteral("before"));
-        if (!checksFiles) QTRY_COMPARE(s.logosd->asked("start_module"), 1);
+        if (until == QLatin1String("start_module")) QTRY_COMPARE(s.logosd->asked("start_module"), 1);
+        else if (!checksFiles) QTest::qWait(1000);   // the window reads the same list by itself, so the count does not tell
 
         logos::lcn::NodeConnectionConfig c;
         c.mode = logos::lcn::NodeConnectionMode::ExternalLocal;
         c.sessionDir = dir.path();
         QVERIFY(modules->switchNodeMode(c));
         QCOMPARE(told, QStringList{QStringLiteral("before: not started")});
-        if (checksFiles) {   // the check's answer comes now, and starts nothing on this node
+        if (until != QLatin1String("start_module")) {   // the answer comes now, and starts nothing on this node
+            s.logosd->letAnswer();
             QTest::qWait(2000);
             QCOMPARE(logosd.asked("start_module") + s.logosd->asked("start_module"), 0);
         }

@@ -1113,6 +1113,10 @@ bool LcnCoreRuntime::switchNodeMode(const NodeConnectionConfig& newConfig, QStri
     m_shell->setSocketPath({});
     for (QString* where : {&m_activeSessionDir, &m_runDir, &m_ctlSocketPath, &m_cliSocketPath, &m_shellSocketPath}) where->clear();
     m_uiViews = {};
+    {
+        std::lock_guard<std::mutex> lock(m_startErrorsMu);
+        m_startErrors.clear();
+    }
     // The development-trust selection is the operator's, made at launch; a switch from the UI
     // keeps it and cannot turn it on.
     const bool devTrust = m_config.allowDevTrust;
@@ -1293,14 +1297,22 @@ std::optional<std::uint64_t> LcnCoreRuntime::queryExecutionRevision(const QStrin
 }
 
 bool LcnCoreRuntime::loadModule(const QString& name, LoadPolicy /*policy*/) {
-    if (!m_ctl || m_ctl->socketPath().empty()) return false;
-    if (m_waiting) {
+    // This may run beside the window, and Basecamp may be on another node by the end of it: the start is for the node of now, or for none.
+    const std::string node = m_ctl ? m_ctl->socketPath() : std::string();
+    if (node.empty()) return false;
+    const auto keep = [&](const StartError& why) {
         std::lock_guard<std::mutex> lock(m_startErrorsMu);
-        m_startErrors[name] = {kNoAnswerYet, false};
+        if (m_ctl->socketPath() != node) return;
+        if (why.why.isEmpty()) m_startErrors.erase(name);
+        else m_startErrors[name] = why;
+    };
+    if (m_waiting) {
+        keep({kNoAnswerYet, false});
         return false;
     }
     // Check if already running (idempotent per ICoreRuntime contract).
     const ModuleRows rows = freshRows();
+    if (m_ctl->socketPath() != node) return false;
     QString modName = name;
     QString instId = presentName(name);
     ModuleRecordInfo asked;
@@ -1314,8 +1326,7 @@ bool LcnCoreRuntime::loadModule(const QString& name, LoadPolicy /*policy*/) {
         }
     }
     if (const auto held = m_startGuard ? m_startGuard(instId, modName, asked.packageName, asked.packageVersion) : std::nullopt) {
-        std::lock_guard<std::mutex> lock(m_startErrorsMu);
-        m_startErrors[name] = {held->byName(), true};
+        keep({held->byName(), true});
         return false;
     }
     // `start_module_request` requires `module` + optional `instance` ([P2-C1]).
@@ -1324,22 +1335,18 @@ bool LcnCoreRuntime::loadModule(const QString& name, LoadPolicy /*policy*/) {
     if (!instId.isEmpty()) {
         entries.push_back(Entry{Value::text("instance"), Value::text(instId.toStdString())});
     }
-    const CtlReply rep = m_ctl->rcCallValue(
+    const CtlReply rep = DaemonCtlClient(node).rcCallValue(
         "start_module",
         Value::map(std::move(entries)),
         std::nullopt,
         30000);
-    {
-        std::lock_guard<std::mutex> lock(m_startErrorsMu);
-        if (rep.ok) {
-            m_startErrors.erase(name);
-        } else {
-            QString why = QString::fromStdString(rep.error_message);
-            if (why.isEmpty()) why = QString::fromStdString(rep.error_reason);
-            if (why.isEmpty()) why = QStringLiteral("logosd gave no reason");
-            m_startErrors[name] = {why, false};
-        }
+    QString why;
+    if (!rep.ok) {
+        why = QString::fromStdString(rep.error_message);
+        if (why.isEmpty()) why = QString::fromStdString(rep.error_reason);
+        if (why.isEmpty()) why = QStringLiteral("logosd gave no reason");
     }
+    keep({why, false});
     refreshCacheInternal();
     return rep.ok;
 }
