@@ -67,6 +67,10 @@ std::optional<std::vector<UninstallInstance>> instancesToStop(const std::optiona
 
 bool runUninstall(const std::vector<UninstallInstance>& instances, const QString& package, const QString& version,
                   const UninstallOps& ops, QString* errorOut) {
+    if (!package.isEmpty() && ops.removePackage && version.isEmpty()) {   // step 3 would be refused, after the instances are gone
+        firstError(errorOut, QStringLiteral("the installed version of %1 is not known. Nothing was removed.").arg(package));
+        return false;
+    }
     auto wait = [&ops](int ms) {
         if (ops.wait) ops.wait(ms);
     };

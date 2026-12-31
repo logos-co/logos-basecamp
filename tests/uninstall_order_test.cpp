@@ -120,6 +120,7 @@ private slots:
     void theWorkRunsOffTheGuiThreadAndAnswersOnIt();
     void aListThatCannotBeReadPicksNoInstances();
     void aRevokeOfAutomaticGrantsThatFailsKeepsThePackage();
+    void withoutItsVersionNothingOfAPackageIsTouched();
 };
 
 // Planted control: the same backend, stopping for three reads and then unloaded, is uninstalled.
@@ -147,7 +148,7 @@ void TestUninstallOrder::aStateThatCannotBeReadEndsTheUninstall() {
     Node n;
     n.stateUnreadable = true;
     QString err;
-    QVERIFY(!runUninstall(kOne, QStringLiteral("chat_ui"), QString(), n.ops(), &err));
+    QVERIFY(!runUninstall(kOne, QStringLiteral("chat_ui"), QStringLiteral("1.0.0"), n.ops(), &err));
     QVERIFY2(err.contains(QStringLiteral("whether chat stopped could not be read: deadline")), qUtf8Printable(err));
     QCOMPARE(n.log, QStringList{QStringLiteral("stop chat")});
 }
@@ -157,7 +158,7 @@ void TestUninstallOrder::stoppedMeansUnloadedErrorOrGone() {
         Node n;
         n.instances[QStringLiteral("chat")].after = after;
         QString err;
-        QVERIFY2(runUninstall(kOne, QStringLiteral("chat_ui"), QString(), n.ops(), &err), qUtf8Printable(err));
+        QVERIFY2(runUninstall(kOne, QStringLiteral("chat_ui"), QStringLiteral("1.0.0"), n.ops(), &err), qUtf8Printable(err));
         QCOMPARE(n.count(QStringLiteral("remove ")), 1);
     }
     // `loaded` and `stopping` are not stopped.
@@ -165,7 +166,7 @@ void TestUninstallOrder::stoppedMeansUnloadedErrorOrGone() {
         Node n;
         n.instances[QStringLiteral("chat")].after = after;
         QString err;
-        QVERIFY(!runUninstall(kOne, QStringLiteral("chat_ui"), QString(), n.ops(), &err));
+        QVERIFY(!runUninstall(kOne, QStringLiteral("chat_ui"), QStringLiteral("1.0.0"), n.ops(), &err));
         QCOMPARE(n.count(QStringLiteral("remove ")), 0);
     }
 }
@@ -175,7 +176,7 @@ void TestUninstallOrder::aRetirementThatFailsKeepsThePackage() {
     Node n;
     n.retireRefusals = 1000;
     QString err;
-    QVERIFY(!runUninstall(kOne, QStringLiteral("chat_ui"), QString(), n.ops(), &err));
+    QVERIFY(!runUninstall(kOne, QStringLiteral("chat_ui"), QStringLiteral("1.0.0"), n.ops(), &err));
     QVERIFY2(err.contains(QStringLiteral("chat could not be retired: NOT_READY")), qUtf8Printable(err));
     QCOMPARE(n.count(QStringLiteral("retire ")), kRetireTries);
     QCOMPARE(n.count(QStringLiteral("remove ")), 0);
@@ -183,7 +184,7 @@ void TestUninstallOrder::aRetirementThatFailsKeepsThePackage() {
 
     Node control;
     control.retireRefusals = 2;
-    QVERIFY(runUninstall(kOne, QStringLiteral("chat_ui"), QString(), control.ops(), &err));
+    QVERIFY(runUninstall(kOne, QStringLiteral("chat_ui"), QStringLiteral("1.0.0"), control.ops(), &err));
     QCOMPARE(control.count(QStringLiteral("retire ")), 3);
     QCOMPARE(control.count(QStringLiteral("remove ")), 1);
 }
@@ -192,7 +193,7 @@ void TestUninstallOrder::aPinThatCannotBeClearedKeepsThePackage() {
     Node n;
     n.pinRefused = true;
     QString err;
-    QVERIFY(!runUninstall(kOne, QStringLiteral("chat_ui"), QString(), n.ops(), &err));
+    QVERIFY(!runUninstall(kOne, QStringLiteral("chat_ui"), QStringLiteral("1.0.0"), n.ops(), &err));
     QVERIFY2(err.contains(QStringLiteral("the pin of chat_ui_backend could not be cleared: refused")), qUtf8Printable(err));
     QCOMPARE(n.count(QStringLiteral("retire ")), 0);
     QCOMPARE(n.count(QStringLiteral("remove ")), 0);
@@ -240,6 +241,22 @@ void TestUninstallOrder::aLaterInstanceThatFailsSaysTheEarlierOnesAreRetired() {
     QVERIFY(!runUninstall(two, QStringLiteral("chat_ui"), QStringLiteral("1.0.0"), first.ops(), &err));
     QCOMPARE(err, QStringLiteral("a could not be retired: NOT_READY. The package was not removed."));
     QCOMPARE(first.count(QStringLiteral("retire b")), 0);
+}
+
+// G1507: the instances went first, and then the removal was refused for want of a version. Planted control: an order that leaves the package
+// where it is (what an install takes back, a former part of Basecamp) has no use for the version.
+void TestUninstallOrder::withoutItsVersionNothingOfAPackageIsTouched() {
+    Node n;
+    QString err;
+    QVERIFY(!runUninstall(kOne, QStringLiteral("chat_ui"), QString(), n.ops(), &err));
+    QCOMPARE(err, QStringLiteral("the installed version of chat_ui is not known. Nothing was removed."));
+    QVERIFY2(n.log.isEmpty(), qUtf8Printable(n.log.join(QStringLiteral(", "))));
+
+    Node keeps;
+    UninstallOps ops = keeps.ops();
+    ops.removePackage = nullptr;
+    QVERIFY2(runUninstall(kOne, QStringLiteral("chat_ui"), QString(), ops, &err), qUtf8Printable(err));
+    QCOMPARE(keeps.count(QStringLiteral("retire ")), 1);
 }
 
 void TestUninstallOrder::noInstanceRevokesItsAutomaticGrantsAndRemovesIt() {

@@ -15,6 +15,8 @@
 //      it look "running already".
 //   3. The package removed, once, after every instance is done.
 //
+// A package whose version is not known cannot be removed, so nothing of the order begins then (G1507).
+//
 // Pure: the Runtime, logosd and the Package Manager are UninstallOps; LcnCoreRuntime wires them.
 #include <QObject>
 #include <QString>

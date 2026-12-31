@@ -908,3 +908,23 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
   `phase5-e2e-test`), the last with a played `logosd`. Each is red with what it replaces: the late stop, the second stop of a closed app's view,
   the recovery, and the stop after a failed start.
 - **Status:** built.
+
+### G1507: A package that the shell does not show as an app can be uninstalled
+- **Kind:** IMPL-DECISION · **Specs:** `PACKAGE MANAGER` §15 (`list_installed_packages`: `identity`, the highest version of a name first),
+  `RUNTIME` §9.3.2 (`module_record` has no package; `91b1e4cd`)
+- **Before:** the shell knew the version of the apps that it shows and of no other package. The uninstall of a package without a view, or of an
+  app whose install had stopped before its view had an instance, retired the package's instances and was then refused, since `package remove`
+  needs a version. The package stayed. An app whose backend had an instance already could then be neither installed again nor uninstalled.
+- **Decision.**
+  - **The uninstall and its sheet take the version from the Package Manager's record** where the shell has none. What `openApp` and the apps
+    model go by is not changed: such a package is still no app that can be launched.
+  - **Without a version nothing begins.** The app is not closed and no instance is stopped or retired, and the person hears that nothing was
+    removed. The uninstall order asks for the version once more itself. A built-in app has none and is refused as before, but it is not closed
+    any more.
+  - **Of two installed versions the highest goes,** as with the apps that the shell shows. The Runtime's list does not say which version an
+    instance came from.
+- **Limits:** an app whose install stopped in between still cannot be opened or finished from the shell; the person can uninstall it and install
+  it again. After an uninstall of the higher of two versions, the lower one is installed without an instance.
+- **Verification:** `unread_packages_test` (in `phase5-e2e-test`) with a played `logosd` and `lcn_call`, `uninstall_order_test` (in
+  `unit-tests`). Both are red with the uninstall of before.
+- **Status:** built.

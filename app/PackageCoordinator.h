@@ -237,6 +237,11 @@ private:
     void applyInstalledInventory(const QVariantList& installedPackages,
                                  const QVariantList& uiPlugins, bool read = true);
     void applyCatalogRows(const QVariantList& catalog);
+    // The version of an installed package, for its uninstall; empty when it is not known. Not what m_installedVersionByName is: that has the
+    // apps that the shell shows, and openApp and the apps model take a name in it for one of them. A package without a view, or an app whose
+    // install stopped in between, has its version only in the Package Manager's record (G1507). Of two versions the first record counts,
+    // which is the highest ([SPEC PM] list_installed_packages); the Runtime's list does not say which one an instance came from.
+    QString installedVersion(const QString& name) const;
     // Unloads the package's app and modules, then uninstalls it in logosd's order
     // (LcnCoreRuntime::uninstallPackageOffThread, away from the GUI thread). `done(false, error)` when
     // a step failed; on this object's thread, once it is over.

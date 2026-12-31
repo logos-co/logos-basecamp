@@ -66,6 +66,11 @@ public:
         m_installed = std::move(records);
         m_offered = std::move(offered);
     }
+    // The packages that were to be removed, each as "name version". Without a version nothing is.
+    std::vector<std::string> removals() {
+        std::lock_guard<std::mutex> lock(m_mu);
+        return m_removals;
+    }
     std::atomic<bool> works{false};
     std::atomic<int> lists{0}, catalogs{0};
 
@@ -107,6 +112,7 @@ private:
                 const bool list = message->find("command")->find("op")->text_view() == "package";
                 ++(list ? lists : catalogs);
                 const Value* action = message->find("command")->find("action");
+                const bool removes = list && action && action->text_view() == "remove";
                 const bool inspects = list && action && action->text_view() == "inspect";
                 bool now = works;
                 reply(c, Value::map({field("status", Value::text("accepted"))}));
@@ -114,7 +120,17 @@ private:
                 {
                     std::unique_lock<std::mutex> lock(m_mu);
                     if (inspects) now = now && !m_offered.isEmpty();
-                    if (now && inspects) said = R"({"result":{"inspection":)" + m_offered + "}}";
+                    if (removes) {
+                        const auto word = [command = message->find("command")](const char* name) {
+                            const Value* v = command->find(name);
+                            return v ? std::string(v->text_view()) : std::string();
+                        };
+                        m_removals.push_back(word("package") + " " + word("version"));
+                        now = now && !word("version").empty();
+                        said = now ? R"({"result":{}})" : R"({"code":"INVALID_PARAMS","message":"package remove names a PACKAGE and its VERSION"})";
+                    }
+                    if (removes) {   // said above
+                    } else if (now && inspects) said = R"({"result":{"inspection":)" + m_offered + "}}";
                     else if (now && !m_installed.isEmpty()) said = R"({"result":{"packages":)" + (list ? m_installed : QByteArray("[]")) + "}}";
                     else if (now) said = R"({"result":{"packages":[{"installType":"user","version":"1.0.0","name":")" + m_package + R"("}]}})";
                     m_let.wait(lock, [this] { return !m_held; });
@@ -133,6 +149,7 @@ private:
     std::mutex m_mu;
     std::condition_variable m_let;
     bool m_held = false;
+    std::vector<std::string> m_removals;
     QByteArray m_package = "kept_app", m_installed, m_offered;
     std::thread m_thread;
 };

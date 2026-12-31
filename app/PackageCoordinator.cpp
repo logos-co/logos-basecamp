@@ -454,6 +454,15 @@ void PackageCoordinator::refuseConfirmation(const QString& requestId, const QStr
 void PackageCoordinator::cascadeUnloadForPackage(const QString& moduleName,
                                                  std::function<void(bool, const QString&)> done)
 {
+    // Asked before the app is closed: without the version the package cannot be removed, and its instances would go for nothing (G1507).
+    const QString version = installedVersion(moduleName);
+    if (version.isEmpty() && m_coreModuleManager && m_coreModuleManager->lcnRuntime()) {
+        // A built-in app is no package and has none.
+        done(false, m_installTypeByModule.value(moduleName) == QLatin1String("embedded")
+                        ? QStringLiteral("%1 comes with Logos Basecamp and is not uninstalled").arg(moduleName)
+                        : QStringLiteral("Logos Basecamp does not know which version is installed. Nothing was removed; try again in a moment."));
+        return;
+    }
     if (m_uiPluginManager)
         m_uiPluginManager->teardownUiPluginWidget(moduleName);
 
@@ -463,7 +472,7 @@ void PackageCoordinator::cascadeUnloadForPackage(const QString& moduleName,
         // made from the package's. The steps that wait run away from the GUI thread, as the
         // install's do (Fable's smaller point on 70b4d0a).
         if (auto* lcn = m_coreModuleManager->lcnRuntime()) {
-            lcn->uninstallPackageOffThread(moduleName, m_installedVersionByName.value(moduleName), this,
+            lcn->uninstallPackageOffThread(moduleName, version, this,
                                            std::move(done));
             return;
         }
@@ -1055,7 +1064,7 @@ QVariantMap PackageCoordinator::buildPlanPayload(const QStringList& batch,
         removable.append(QVariantMap{
             {QStringLiteral("name"), n},
             {QStringLiteral("displayName"), displayNameFor(n)},
-            {QStringLiteral("version"), m_installedVersionByName.value(n)},
+            {QStringLiteral("version"), installedVersion(n)},
             {QStringLiteral("isTarget"), targets.isEmpty() || targets.contains(n)},
             {QStringLiteral("isLoaded"), loaded.contains(n)},
         });
@@ -1081,6 +1090,17 @@ QVariantMap PackageCoordinator::buildPlanPayload(const QStringList& batch,
         {QStringLiteral("requesterName"), requesterName},
         {QStringLiteral("requesterBundled"), requesterIsBundled(requesterName)},
     };
+}
+
+QString PackageCoordinator::installedVersion(const QString& name) const
+{
+    const QString known = m_installedVersionByName.value(name);
+    if (!known.isEmpty()) return known;
+    for (const QVariant& v : m_installedPackagesCache) {
+        const QVariantMap identity = v.toMap().value(QStringLiteral("identity")).toMap();
+        if (identity.value(QStringLiteral("package")).toString() == name) return identity.value(QStringLiteral("version")).toString();
+    }
+    return {};
 }
 
 QVariantMap PackageCoordinator::installedRecord(const QString& name) const

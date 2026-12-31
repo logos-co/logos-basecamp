@@ -10,6 +10,9 @@
 #include "lcn/LcnCoreRuntime.h"
 #include "lcn/WorkerThreads.h"
 
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
@@ -48,6 +51,43 @@ class UnreadPackagesTest : public QObject {
             plugins = std::make_unique<UIPluginManager>(modules.get());
             packages = std::make_unique<PackageCoordinator>(modules.get(), plugins.get(), &apps);
         }
+        // One package, `half_app`, in these versions, and an instance of this module of it, if any.
+        void has(const QStringList& versions, const QStringList& modules, const QString& instanceOf, bool builtIn = false) {
+            if (!instanceOf.isEmpty()) logosd->addInstance("m-1", instanceOf.toStdString());
+            QJsonArray declared, records;
+            for (const QString& m : modules) declared << QJsonObject{{"module", m}};
+            for (const QString& v : versions) {
+                QJsonObject identity{{"package", "half_app"}}, record;
+                if (!v.isEmpty()) identity["version"] = v;
+                if (builtIn) record = {{"name", "half_app"}, {"installType", "embedded"}};
+                record["identity"] = identity;
+                record["modules"] = declared;
+                records << record;
+            }
+            lcnCall->setInstalled(QJsonDocument(records).toJson(QJsonDocument::Compact), {});
+            lcnCall->works = true;
+            packages->refresh();
+            QTRY_VERIFY_WITH_TIMEOUT(packages->dependencyDataReady(), 20000);
+        }
+        // App Manager asks, the person says yes: "done", or why it did not go.
+        QString uninstalls(const char* name) {
+            QString heard;
+            packages->setIntentResponder([&heard](const QString&, bool ok, const QString& error, const QVariant&, std::function<void(bool)> told) {
+                heard = ok ? QStringLiteral("done") : error;
+                if (told) told(true);
+            });
+            const auto sheet = QObject::connect(packages.get(), &PackageCoordinator::uninstallPlanRequested, [this](const QVariantMap& plan) {
+                versionShown = plan.value(QStringLiteral("removable")).toList().value(0).toMap().value(QStringLiteral("version")).toString();
+            });
+            packages->beginPackageConfirmation(QStringLiteral("h1"), QStringLiteral("basecamp.confirm_uninstall"),
+                                               {{QStringLiteral("name"), QLatin1String(name)}}, QStringLiteral("app_manager_ui"));
+            packages->confirmUninstallCascade(QStringLiteral("h1"), QLatin1String(name), {}, {}, false);
+            [&] { QTRY_VERIFY_WITH_TIMEOUT(!heard.isEmpty(), 20000); }();
+            QObject::disconnect(sheet);
+            packages->setIntentResponder({});
+            return heard;
+        }
+        QString versionShown;   // in the sheet that asked
         ~Shell() {
             packages.reset();
             plugins.reset();
@@ -101,6 +141,54 @@ private slots:
         QCOMPARE(read.count(), 1);
         s.lcnCall->works = true;
         QTRY_COMPARE_WITH_TIMEOUT(read.count(), 2, 20000);
+    }
+
+    // What the shell does not show as an app is a package all the same: a module on its own, or an app whose install ended before its view had
+    // an instance (G1507). Only the Package Manager's record has its version.
+    void aPackageThatIsNoAppHereIsUninstalled_data() {
+        QTest::addColumn<QString>("instanceOf");
+        QTest::addColumn<QStringList>("versions");
+        QTest::addColumn<QStringList>("modules");
+        const QStringList app{"half_view", "half_backend"}, module{"half_module"};
+        QTest::newRow("an app: only its package is there") << QString() << QStringList{"2.1.0"} << app;
+        QTest::newRow("an app: its backend is there too") << "half_backend" << QStringList{"2.1.0"} << app;
+        QTest::newRow("a module that nobody has set up") << QString() << QStringList{"2.1.0"} << module;
+        QTest::newRow("a module that is set up") << "half_module" << QStringList{"2.1.0"} << module;
+        QTest::newRow("two versions: the first, which is the highest") << "half_module" << QStringList{"2.1.0", "2.0.0"} << module;
+    }
+    void aPackageThatIsNoAppHereIsUninstalled() {
+        QFETCH(QString, instanceOf);
+        QFETCH(QStringList, versions);
+        QFETCH(QStringList, modules);
+        Shell s;
+        s.has(versions, modules, instanceOf);
+        QCOMPARE(s.uninstalls("half_app"), QStringLiteral("done"));
+        QCOMPARE(s.versionShown, QStringLiteral("2.1.0"));
+        QVERIFY(s.lcnCall->removals() == std::vector<std::string>{"half_app 2.1.0"});
+        QVERIFY(s.logosd->retired() == (instanceOf.isEmpty() ? std::vector<std::string>{} : std::vector<std::string>{"m-1"}));
+        // It is still no app of the shell's: a tile or a link to it asks for its install.
+        QSignalSpy launched(s.packages.get(), &PackageCoordinator::launchAppRequested), asked(s.packages.get(), &PackageCoordinator::installRequested);
+        s.packages->openApp(QStringLiteral("half_app"), QString(), /*allowFastLaunch=*/true);
+        QVERIFY(launched.isEmpty() && asked.count() == 1);
+        QVERIFY(!s.apps.rowDataByName(QStringLiteral("half_app"), QString()).value(QStringLiteral("isInstalled")).toBool());
+    }
+
+    // An uninstall cannot end well without the version, so it does not begin: until G1507 it stopped and retired the instances first.
+    void withoutAVersionNothingOfItIsTouched_data() {
+        QTest::addColumn<bool>("builtIn");
+        QTest::addColumn<QString>("says");
+        QTest::newRow("a package") << false << "Logos Basecamp does not know which version is installed. Nothing was removed";
+        QTest::newRow("an app of Basecamp's own, which has none") << true << "comes with Logos Basecamp and is not uninstalled";
+    }
+    void withoutAVersionNothingOfItIsTouched() {
+        QFETCH(bool, builtIn);
+        QFETCH(QString, says);
+        Shell s;
+        s.has({QString()}, {"half_module"}, "half_module", builtIn);
+        const QString heard = s.uninstalls("half_app");
+        QVERIFY2(heard.contains(says), qUtf8Printable(heard));
+        QVERIFY(s.lcnCall->removals().empty() && s.logosd->retired().empty());
+        for (const auto& i : s.logosd->stopped()) QCOMPARE(i, std::string("basecamp_view"));   // the sweep when the shell connects
     }
 
     void aNodeWithoutAPackageManagerHasNoPackages() {

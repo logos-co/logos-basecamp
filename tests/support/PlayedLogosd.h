@@ -182,6 +182,10 @@ public:
             return true;
         };
     }
+    std::vector<std::string> retired() {
+        std::lock_guard<std::mutex> lock(m_mu);
+        return m_retired;
+    }
     std::vector<std::string> stopped() {   // the instances, without the stops that named an old revision
         std::lock_guard<std::mutex> lock(m_mu);
         return m_stopped;
@@ -271,6 +275,24 @@ private:
         }
         return Value::map(std::move(says));
     }
+    // [SPEC RUNTIME §9.3] The Runtime's answers about an instance that the Package Manager made: its execution, and its retirement, which
+    // names the revision and takes the instance out of the list.
+    Value aboutInstance(const std::string& what, const Value* params) {
+        const auto asked = logos::sdk::cbor::decode(params->data());
+        const std::string instance(asked->find("target")->find("module_instance_id")->text_view());
+        std::lock_guard<std::mutex> lock(m_mu);
+        const auto made = std::find_if(m_made.begin(), m_made.end(), [&](const auto& m) { return m.first == instance; });
+        if (made == m_made.end()) return Value::map({});
+        const Run& run = m_runs[made->second];
+        if (what == "retire_module") {
+            assert(asked->find("expected_execution_revision")->arg() == run.revision);
+            m_retired.push_back(instance);
+            m_made.erase(made);
+            return Value::map({});
+        }
+        return Value::map({field("execution", Value::map({field("intent", Value::text(run.wish ? "requested" : "stopped")),
+                                                          field("revision", Value::uint(run.revision))}))});
+    }
     bool isRefused(const Value& params) {
         const auto asked = logos::sdk::cbor::decode(params.data());
         std::lock_guard<std::mutex> lock(m_mu);
@@ -309,6 +331,8 @@ private:
             result = Value::map({field("modules", Value::array(std::move(modules)))});
         } else if (!refused && (what == "start_module" || what == "recover_module" || what == "stop_module" || what == "get_readiness")) {
             result = aboutModule(what, command->find("params"));
+        } else if (!refused && (what == "get_execution_summary" || what == "retire_module")) {
+            result = aboutInstance(what, command->find("params"));
         }
         const Value outcome = refused  ? Value::map({field("message", Value::text("every worker is busy")), field("reason", Value::text("busy")),
                                                     field("status", Value::text("refused"))})
@@ -349,7 +373,7 @@ private:
     };
     std::map<std::string, Run> m_runs;   // by module
     std::function<bool(const std::string& asked)> m_between;
-    std::vector<std::string> m_stopped;
+    std::vector<std::string> m_stopped, m_retired;
     std::thread m_accepts;
     std::vector<std::thread> m_each;
 };
