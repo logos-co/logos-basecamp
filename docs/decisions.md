@@ -840,3 +840,24 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
 - **Verification:** `generated-current` compares the files with what the locked SDKs write. The limits are read from the code, and one is tried: a
   `logosd` of the new revision refuses a module built before with `VERSION_MISMATCH`.
 - **Status:** built.
+
+### G1498: An app opens only when what it needs has started, and says why when it has not
+- **Kind:** IMPL-DECISION · **Specs:** `RUNTIME` §9.3 (`start_module_response`, `get_readiness`, retained failure classifications, retirement; `91b1e4cd`)
+- **Before:** Basecamp took each answer to `start_module` that was no refusal for a start. The Runtime answers a start that began and failed in
+  the same way, with the state `error` and no reason. The app opened without its backend, nobody was told, and `logosd` tried on behind it.
+- **Decision.**
+  - **Started is `ready`.** `loaded` is a start that somebody else began, one of `logosd`'s own tries for example: Basecamp asks
+    `get_readiness` until it has ended, for 30 seconds from its own question on. One that takes longer counts as begun, as before, and the
+    app's view waits for its backend. Everything else is a failure, with the class and the text of `get_readiness`. The button in the page of
+    the modules (`recover_module`) goes by the same rule.
+  - **A failure ends in the dialog that each app has which cannot open, and the app's own backend is stopped.** So its wish to run is gone, and
+    `logosd` does not try again. A module that other apps may use too is left as it is.
+  - **A module that was built for another version of Logos Core** is known by the text `VERSION_MISMATCH` beside `initialization-failed`. There
+    is no class for it, and the text means nothing to a program. So it chooses the words that a person reads, and nothing is done because of it.
+    If the text changes one day, the person reads the class and the text as they are.
+  - **The words name the way out and what it costs:** uninstall the app and install it again, and the new install starts without what the app has
+    kept. A removed instance's data stays on the disk, and the Runtime gives it to no other instance.
+- **Limits:** a module that fails to start and is needed by several apps is tried again by `logosd` for as long as its own limit says. The App
+  Manager says the same beside another build of an installed version, and still has no button for it.
+- **Verification:** `failed_start_test` (in `phase5-e2e-test`) with a played `logosd`; the published Storage of the revision before, by hand.
+- **Status:** built.

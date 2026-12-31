@@ -198,10 +198,49 @@ QVariantMap decodeCborMapToVariant(std::span<const std::uint8_t> bytes) {
 
 // `start_module` or `recover_module`. logosd serves few connections at a time, so it holds this one no longer than Basecamp waits;
 // the start itself goes on. Not so for lcn_call: when its start is answered, logosd hands it the nodes that were added meanwhile.
+constexpr std::uint32_t kStartWaitMs = 30000;
 CtlReply askForStart(const DaemonCtlClient& ctl, const char* method, const QString& module, const Value& params) {
-    constexpr std::uint32_t kWaitMs = 30000;
     const bool cli = module == QLatin1String(kCliInstance);
-    return ctl.rcCallValue(method, params, cli ? std::nullopt : std::optional<std::uint32_t>(kWaitMs), int(kWaitMs));
+    return ctl.rcCallValue(method, params, cli ? std::nullopt : std::optional<std::uint32_t>(kStartWaitMs), int(kStartWaitMs));
+}
+
+struct StartEnd {
+    bool runs = false;
+    QString why;   // it does not
+    bool madeForAnotherCore = false;
+};
+
+// How a start that was not refused has ended. The Runtime answers one that began and failed with the state that it ended in and nothing
+// more: why is in `get_readiness`, until a stop or the next try clears it. `loaded` is a start that somebody else began, logosd's own next
+// try for one. It is waited for as long as `leftMs`, and one that takes longer counts as begun: the app's view waits for its backend.
+StartEnd endOfStart(const DaemonCtlClient& ctl, const CtlReply& start, const QString& module, const QString& instance, qint64 leftMs) {
+    QElapsedTimer waited;
+    waited.start();
+    QVariantMap said = decodeCborMapToVariant(start.result_cbor);
+    for (bool knowsWhy = false;; knowsWhy = true) {
+        const QString state = said.value(QStringLiteral("state")).toString();
+        if (state == QLatin1String("ready")) return {true, {}, false};
+        if (state == QLatin1String("loaded")) {
+            if (waited.elapsed() >= leftMs) return {true, {}, false};
+            QThread::msleep(200);
+        } else if (knowsWhy) {
+            const QString failure = said.value(QStringLiteral("failure")).toString(), reason = said.value(QStringLiteral("reason")).toString();
+            StartEnd end;
+            end.why = !failure.isEmpty() && !reason.isEmpty() ? QStringLiteral("%1 (%2)").arg(failure, reason)
+                    : !failure.isEmpty() || !reason.isEmpty() ? failure + reason
+                    : state == QLatin1String("unloaded") || state == QLatin1String("stopping") ? QStringLiteral("it was stopped")
+                                                                                              : QStringLiteral("logosd gave no reason");
+            // [IMPL] The Runtime has no class for this, and its text means nothing to a program (RUNTIME §9.3.3). So the text chooses the
+            // words that a person reads and nothing else: every failure is handled alike.
+            end.madeForAnotherCore = failure == QLatin1String("initialization-failed") && reason.contains(QLatin1String("VERSION_MISMATCH"));
+            return end;
+        }
+        const CtlReply now = ctl.rcCallValue("get_readiness", Value::map({
+            Entry{Value::text("instance"), Value::text(instance.toStdString())},
+            Entry{Value::text("module"), Value::text(module.toStdString())},
+        }), std::nullopt, 5000);
+        if (now.ok) said = decodeCborMapToVariant(now.result_cbor);   // else what was known stands
+    }
 }
 
 // One `list_modules` page over logosctl.sock, for allModuleRecords (ModuleList.h).
@@ -1308,6 +1347,8 @@ bool LcnCoreRuntime::loadModule(const QString& name, LoadPolicy /*policy*/) {
     // This may run beside the window, and Basecamp may be on another node by the end of it: the start is for the node of now, or for none.
     const std::string node = m_ctl ? m_ctl->socketPath() : std::string();
     if (node.empty()) return false;
+    QElapsedTimer waited;
+    waited.start();
     const auto keep = [&](const StartError& why) {
         std::lock_guard<std::mutex> lock(m_startErrorsMu);
         if (m_ctl->socketPath() != node) return;
@@ -1343,16 +1384,19 @@ bool LcnCoreRuntime::loadModule(const QString& name, LoadPolicy /*policy*/) {
     if (!instId.isEmpty()) {
         entries.push_back(Entry{Value::text("instance"), Value::text(instId.toStdString())});
     }
-    const CtlReply rep = askForStart(DaemonCtlClient(node), "start_module", modName, Value::map(std::move(entries)));
-    QString why;
-    if (!rep.ok) {
-        why = QString::fromStdString(rep.error_message);
-        if (why.isEmpty()) why = QString::fromStdString(rep.error_reason);
-        if (why.isEmpty()) why = QStringLiteral("logosd gave no reason");
+    const DaemonCtlClient ctl(node);
+    const CtlReply rep = askForStart(ctl, "start_module", modName, Value::map(std::move(entries)));
+    StartEnd end;
+    if (rep.ok) {
+        end = endOfStart(ctl, rep, modName, instId, kStartWaitMs - waited.elapsed());
+    } else {
+        end.why = QString::fromStdString(rep.error_message);
+        if (end.why.isEmpty()) end.why = QString::fromStdString(rep.error_reason);
+        if (end.why.isEmpty()) end.why = QStringLiteral("logosd gave no reason");
     }
-    keep({why, false});
+    keep({end.why, false, end.madeForAnotherCore});
     refreshCacheInternal();
-    return rep.ok;
+    return end.runs;
 }
 
 QString LcnCoreRuntime::lastStartError(const QString& name) const {
@@ -1365,6 +1409,12 @@ bool LcnCoreRuntime::wasHeldBack(const QString& name) const {
     std::lock_guard<std::mutex> lock(m_startErrorsMu);
     const auto it = m_startErrors.find(name);
     return it != m_startErrors.end() && it->second.held;
+}
+
+bool LcnCoreRuntime::wasMadeForAnotherCore(const QString& name) const {
+    std::lock_guard<std::mutex> lock(m_startErrorsMu);
+    const auto it = m_startErrors.find(name);
+    return it != m_startErrors.end() && it->second.madeForAnotherCore;
 }
 
 bool LcnCoreRuntime::unloadModule(const QString& name, bool /*withDependents*/) {
@@ -1457,15 +1507,19 @@ bool LcnCoreRuntime::recoverModule(const QString& name, QString* errorOut) {
         return false;
     }
     const std::uint64_t execRev = queryExecutionRevision(instance).value_or(0);
+    QElapsedTimer waited;
+    waited.start();
     // `recover_module_request` requires `module`, `instance`, and `expected_execution_revision` ([P2-C1]).
     const CtlReply rep = askForStart(*m_ctl, "recover_module", modName, Value::map({
         Entry{Value::text("expected_execution_revision"), Value::uint(execRev)},
         Entry{Value::text("instance"), Value::text(instance.toStdString())},
         Entry{Value::text("module"), Value::text(modName.toStdString())},
     }));
-    if (!rep.ok && errorOut) *errorOut = QString::fromStdString(rep.error_message);
+    const StartEnd end = rep.ok ? endOfStart(*m_ctl, rep, modName, instance, kStartWaitMs - waited.elapsed())
+                                : StartEnd{false, QString::fromStdString(rep.error_message)};
+    if (!end.runs && errorOut) *errorOut = end.why;
     refreshCacheInternal();
-    return rep.ok;
+    return end.runs;
 }
 
 QVariantMap LcnCoreRuntime::getPermissionSettings(const QString& instance, QString* errorOut) const {

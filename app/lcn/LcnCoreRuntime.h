@@ -183,12 +183,14 @@ public:
     void stop();
     bool isConnected() const;
     QString lastError() const { return m_lastError; }
-    // logosd's message for the last start of `name` it refused, e.g. a sandbox placement this host
-    // does not offer; empty once a start of it succeeds. loadModule() runs on the dependency
+    // Why the last start of `name` was refused, e.g. a sandbox placement this host does not offer, or
+    // how it failed; empty once a start of it succeeds. loadModule() runs on the dependency
     // loader's thread, and the shell reads this on its own, so it is kept under a lock.
     QString lastStartError(const QString& name) const;
     // Whether that start was not even asked of logosd, since a rule of the person's holds the app back.
     bool wasHeldBack(const QString& name) const;
+    // Whether it failed because the module was built for another version of Logos Core. For the words to the person only.
+    bool wasMadeForAnotherCore(const QString& name) const;
     // Before anything is started.
     void setStartGuard(StartGuard guard) { m_startGuard = std::move(guard); }
     void setWhyNotSetUp(WhyNotSetUp why) { m_whyNotSetUp = std::move(why); }
@@ -432,6 +434,7 @@ private:
     struct StartError {
         QString why;
         bool held = false;
+        bool madeForAnotherCore = false;
     };
     std::map<QString, StartError> m_startErrors;
     StartGuard m_startGuard;

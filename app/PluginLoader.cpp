@@ -76,6 +76,24 @@ QString findLcnbdSchema(const PluginLoadRequest& request)
     return {};
 }
 
+#ifndef LOGOS_MOCK_BACKEND
+// What a person reads when a module that the app needs did not start. One that was built for another version of Logos Core never will: the
+// way out is a new install, which starts empty (the Runtime gives a removed instance's data to no other one), so the words say that too.
+QString whyItCannotOpen(const PluginLoadRequest& request, const QString& module, const QString& why, bool madeForAnotherCore)
+{
+    const bool own = module == request.backendModule || module == request.backendInstance;
+    const QString called = own ? request.backendModule : module;
+    if (!madeForAnotherCore) return QStringLiteral("%1 cannot open: %2 did not start: %3").arg(request.name, called, why);
+    const QString words = own
+        ? QStringLiteral("This app was made for another version of Logos Core and cannot start here. To use it, uninstall it and install it "
+                         "again. What it has kept so far stays on this computer, but the new install starts without it.")
+        : QStringLiteral("This app needs %1, which was made for another version of Logos Core and cannot start here. To use it, uninstall "
+                         "this app and all others that need %1, and install them again. What they have kept so far stays on this computer, "
+                         "but the new installs start without it.").arg(called);
+    return words + QStringLiteral("\n\n%1 did not start: %2").arg(called, why);
+}
+#endif
+
 std::vector<std::uint8_t> hexToBytes(const QString& hex)
 {
     const QByteArray raw = QByteArray::fromHex(hex.toLatin1());
@@ -315,7 +333,7 @@ void PluginLoader::loadCoreDependencies(const PluginLoadRequest& request)
             if (!why.isEmpty() && lcn->wasHeldBack(failedDependency))
                 message = why;
             else if (!why.isEmpty())
-                message = QStringLiteral("%1 cannot open: %2 did not start: %3").arg(request.name, failedDependency, why);
+                message = whyItCannotOpen(request, failedDependency, why, lcn->wasMadeForAnotherCore(failedDependency));
 #endif
             emit pluginLoadFailed(request.name, message);
         });

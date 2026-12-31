@@ -90,8 +90,15 @@ private:
     Socket m_listen;
 };
 
-// Answers `daemon-info`, `list_modules` with the modules that run (one app's view, until the test says otherwise), and everything
-// else with an empty map. An answer that is held is the one from when the question came.
+// What a start of a module comes to, and why. With `underWay` somebody else has begun one, which ends after that many readings.
+struct Start {
+    std::string state = "ready", failure, reason;
+    int underWay = 0;
+};
+
+// Answers `daemon-info`, `list_modules` with the modules that run (one app's view, until the test says otherwise), a start with the state
+// that it ends in, `get_readiness` with that state and why, and everything else with an empty map. An answer that is held is the one from
+// when the question came.
 class Logosd {
 public:
     explicit Logosd(const QString& path) {
@@ -144,6 +151,15 @@ public:
         std::lock_guard<std::mutex> lock(m_mu);
         m_state = std::move(state);
     }
+    // Until then a start ends in `ready`.
+    void startsAs(const std::string& module, Start start) {
+        std::lock_guard<std::mutex> lock(m_mu);
+        m_starts[module] = std::move(start);
+    }
+    std::vector<std::string> stopped() {
+        std::lock_guard<std::mutex> lock(m_mu);
+        return m_stopped;
+    }
     void letAnswer() {
         {
             std::lock_guard<std::mutex> lock(m_mu);
@@ -182,6 +198,30 @@ private:
         }
         return true;
     }
+    // The Runtime's answers about one module: a start says how it ended and not why, and a stop clears what is known of it.
+    Value aboutModule(const std::string& what, const Value* params) {
+        const std::string module(logos::sdk::cbor::decode(params->data())->find("module")->text_view());
+        std::lock_guard<std::mutex> lock(m_mu);
+        std::vector<Entry> says{field("instance", Value::text(module)), field("module", Value::text(module))};
+        const auto stop = std::find(m_stopped.rbegin(), m_stopped.rend(), module);
+        Start& start = m_starts[module];
+        if (what == "stop_module") {
+            m_stopped.push_back(module);
+            says.push_back(field("state", Value::text("stopping")));
+        } else if (what == "get_readiness" && stop != m_stopped.rend()) {
+            says.push_back(field("state", Value::text("unloaded")));
+        } else if (what == "get_readiness" && start.underWay > 0) {
+            --start.underWay;
+            says.push_back(field("state", Value::text("loaded")));
+        } else if (what == "get_readiness") {
+            says.push_back(field("state", Value::text(start.state)));
+            if (!start.failure.empty()) says.push_back(field("failure", Value::text(start.failure)));
+            if (!start.reason.empty()) says.push_back(field("reason", Value::text(start.reason)));
+        } else {
+            says.push_back(field("state", Value::text(start.underWay > 0 ? "loaded" : start.state)));
+        }
+        return Value::map(std::move(says));
+    }
     void serve(Socket s) {
         std::uint8_t head[4]{};
         if (!readAll(s, head, 4u)) return;
@@ -209,6 +249,8 @@ private:
                                  field("trust_revision", Value::uint(1u)), field("version", Value::text("played"))});
         } else if (what == "list_modules") {
             result = Value::map({field("modules", Value::array(std::move(modules)))});
+        } else if (!refused && (what == "start_module" || what == "recover_module" || what == "stop_module" || what == "get_readiness")) {
+            result = aboutModule(what, command->find("params"));
         }
         const Value outcome = refused ? Value::map({field("message", Value::text("every worker is busy")), field("reason", Value::text("busy")),
                                                     field("status", Value::text("refused"))})
@@ -238,6 +280,8 @@ private:
     std::string m_state = "ready";   // of each of them
     std::vector<std::string> m_asked;
     std::map<std::string, std::int64_t> m_deadlines;
+    std::map<std::string, Start> m_starts;
+    std::vector<std::string> m_stopped;
     std::thread m_accepts;
     std::vector<std::thread> m_each;
 };

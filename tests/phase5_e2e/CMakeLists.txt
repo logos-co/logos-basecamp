@@ -215,6 +215,13 @@ add_executable(unread_packages_test
     ${BASECAMP_APP}/views/ViewHostConfinement.cpp
 )
 target_compile_definitions(unread_packages_test PRIVATE LOGOS_BASECAMP_SHELL_MODULE=1)
+# An app whose backend does not start.
+add_executable(failed_start_test
+    failed_start_test.cpp
+    ${VIEW_OWNER_SOURCES}
+    ${BASECAMP_APP}/views/ViewHostConfinement.cpp
+)
+target_compile_definitions(failed_start_test PRIVATE LOGOS_BASECAMP_SHELL_MODULE=1)
 # A request that ends while its sheet is open, and a logosd that says nothing, as the window has them.
 get_target_property(WINDOW_SOURCES phase5_e2e_test SOURCES)
 list(REMOVE_ITEM WINDOW_SOURCES phase5_e2e_test.cpp)
@@ -230,7 +237,7 @@ foreach(test request_end_test silent_logosd_test)
     target_compile_definitions(${test} PRIVATE LOGOS_BASECAMP_SHELL_MODULE=1)
     target_include_directories(${test} PRIVATE "${LCN_QT_HOST_INCLUDE_DIR}")
 endforeach()
-set(VIEW_OWNER_TESTS surface_ownership_test unread_packages_test request_end_test silent_logosd_test)
+set(VIEW_OWNER_TESTS surface_ownership_test unread_packages_test failed_start_test request_end_test silent_logosd_test)
 
 if(UNIX AND NOT APPLE)
     # The same in the older start, with its real surface and a script in the view host's place. The test
