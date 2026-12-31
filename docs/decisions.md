@@ -2,7 +2,7 @@
 
 This repository's rows of the decisions ledger. Planning copies them into logos-core-nim's
 `docs/DECISIONS.md`, as for every repository. Labels:
-- `[SPEC X l.n]`: the spec mandates the choice (logos-lips `513c8faa`; earlier rows cite `6cac8335` by line);
+- `[SPEC X l.n]`: the spec mandates the choice (logos-lips `91b1e4cd`; earlier rows cite `6cac8335` by line);
 - `[Gn]`: a recorded decision;
 - `IMPL`: this repository's default.
 
@@ -302,7 +302,7 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
   - `x86_64-linux`: full `nix flake check` passed (**39/39** checks, including Form A & Form B `b2-*-e2e-test` across all 8 Q5 apps, `no-wayland-gate-form-b`, `direct-static-modules`, `glibc-gate*`, `host-sonames-gate*`, `bin-appimage*`).
   - `x86_64-windows` cross-build: **5/5** gates & outputs passed (`ucrt-gate` 155 PE binaries, `symbol-gate`, `symbol-gate-negative`, `win-tests`, `bin-installer` 58 MB).
   - `aarch64-darwin` (local Mac): full `nix flake check` passed (**21/21** checks, including `bin-macos-app`, `unit-tests` 70/70, `b1-unit-tests` 6/6, `live-daemon-test`, `phase5-e2e-test`), plus live macOS Form B `scripts/run-full-stack.sh --apps-only` smoke test (all 6 user Q5 apps verified, installed, admitted to group `ui`, relaunched via `--relaunch-ui-group`, and stopped cleanly).
-- **Status:** built & verified. Since 2026-12-29 `flake.nix` and `flake.lock` name the published revisions, with `logos-sdk-common@3ddf2b59`, `logos-sdk-cpp@2d1eb1b5`, `logos-core-nim@1460bb0b`, `logosd-nim@87df3d1f`, `logos-qt-host@41e477c8` and `logos-ui-contracts@35063335`.
+- **Status:** built & verified. On 2026-12-29 `flake.nix` and `flake.lock` named the published revisions, with `logos-sdk-common@3ddf2b59`, `logos-sdk-cpp@2d1eb1b5`, `logos-core-nim@1460bb0b`, `logosd-nim@87df3d1f`, `logos-qt-host@41e477c8` and `logos-ui-contracts@35063335`.
 
 ### G1460: What no package of Basecamp may change
 - **Kind:** decision (planning, 2026-12-26, after Fable's review of the session's renewal, C-2 and D-4) · **Specs:** none.
@@ -819,4 +819,24 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
   withdrawn there still does. `SSL_CERT_FILE` is the way out for who starts Basecamp from a terminal; the Dock does not hand it on.
 - **Verification:** the module's own rows; `linux-floor-check.sh` and `macos-app-check.py` as above. With the list moved to openSUSE's place the
   program without the cure is refused.
+- **Status:** built.
+
+### G1497: Specs `513c8faa` -> `91b1e4cd` (C mapping revision 8, Runtime Control 6)
+- **Kind:** SPEC · **Amends:** the numbers in G1332 · **Specs:** `INTERFACE` §2, §5.2 (`91b1e4cd`) · **With:** logos-qt-host's G1496.
+- **Decision.**
+  - Core, `logosd`, the SDKs, logos-qt-host and every module and app in the lock are of one round, built against C mapping revision 8 and
+    Runtime Control 6. The invocation context stays at 2.
+  - `scripts/regen-contracts.sh` writes the files in `contracts/generated` again. They change by the two numbers, the root of Runtime Control, the
+    revision of the specs in the two `.lcnbd`, and the SDK's own header. No contract of Basecamp changes: the roots of the shell's two and of
+    the prompt for a secret stay.
+  - One operation of Runtime Control is different: `connect_remote` does not give the admission's deadline any more. Basecamp does not call it.
+- **Limits:**
+  - A module, or an app with a backend, that was built for the old revision refuses the new Runtime and needs its new package. Every app in the
+    lock has a backend. No version number changed with this round, so the new package has the name and the version of the installed one, and the
+    App Manager offers no reinstall yet: remove the app and install it again. The package of a view alone stays as it is.
+  - Two Runtimes open Runtime Control to each other only if both are of one revision (core's G1492). So this Basecamp joins no node of the old
+    revision by its endpoint, and an older Basecamp none of the new one. A `logosd` of the old revision that Basecamp finds running is refused by
+    the shell's module and by the backends.
+- **Verification:** `generated-current` compares the files with what the locked SDKs write. The limits are read from the code, and one is tried: a
+  `logosd` of the new revision refuses a module built before with `VERSION_MISMATCH`.
 - **Status:** built.

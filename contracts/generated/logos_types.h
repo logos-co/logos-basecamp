@@ -6,7 +6,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 
-#define LOGOS_C_MAPPING_REVISION 7u
+#define LOGOS_C_MAPPING_REVISION 8u
 
 #define LOGOS_C_CONTEXT_MODEL_6c6f676f732e636f6d6d69746d656e742d6d6f64656c2e323032362d3130 1
 #define LOGOS_C_CONTEXT_PROFILE_6c6f676f732e686173682d70726f66696c652e323032362d30382e63686f6963652d696e646578 1
@@ -297,7 +297,7 @@ typedef struct {
 
 /* -- Runtime Control binding and route handle -- */
 
-#define LOGOS_RUNTIME_CONTROL_VTABLE_ABI_VERSION 5u
+#define LOGOS_RUNTIME_CONTROL_VTABLE_ABI_VERSION 6u
 #define LOGOS_ROUTE_VTABLE_ABI_VERSION 3u
 
 typedef uint64_t logos_subscription_id_t;
@@ -377,8 +377,7 @@ struct logos_runtime_control_vtable {
         const uint8_t*                         endpoint_cbor,
         size_t                                 endpoint_cbor_len,
         const uint8_t                          expected_contract_root[32],
-        logos_runtime_control_binding_t*       out_binding,
-        uint64_t*                              out_admission_valid_until
+        logos_runtime_control_binding_t*       out_binding
     );
 
     void (*release)(
