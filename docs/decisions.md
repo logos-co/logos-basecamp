@@ -893,9 +893,12 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
     names a revision. A stop of the closed app can change it on the way. The list is read again: `error` with a wish gets a recovery, and
     everything else a start.
   - **Each late stop of a view, sent or left out, has a line in the log** with the state and the numbers.
-- **The stops that stay as they are** come from the person, now: closing or restarting an app, uninstalling it, Quit. So does the sweep when
-  Basecamp starts (`LcnCoreRuntime::connected`): it stops only instances of `basecamp_view`, the old way to show an app, and the view of an app
-  of today is a module of its own. The build without the shell's module keeps its stop; only the inspector's and the mock's packages have it.
+- **The stops that stay as they are** name no revision, since no run of the module is wanted then:
+  - what the person does now: closing or restarting an app, uninstalling it, Quit;
+  - the view of an app whose opening failed or took too long;
+  - the sweep when Basecamp starts (`LcnCoreRuntime::connected`). It stops only instances of `basecamp_view`, the old way to show an app, and
+    the view of an app of today is a module of its own;
+  - the build without the shell's module, which only the inspector's and the mock's packages have.
 - **Limits:**
   - Once a recovery of the old wish was accepted, by `logosd` or by Basecamp, a start by command is answered from that run or joins it, and the
     wish stays the old one. The late stop then ends that run too. Nothing in the record tells the two apart; the line in the log has the state.
