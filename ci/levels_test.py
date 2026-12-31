@@ -101,6 +101,7 @@ for what, path, old, new, *words in (
     ("a floor's test that may fail", CHECKS, FLOOR, FLOOR + "        continue-on-error: true\n", "job linux-floor, its test"),
     ("a floor's test that runs only sometimes", CHECKS, FLOOR, FLOOR + "        if: false\n", "job linux-floor, its test"),
     ("a floor's test in a comment", CHECKS, "scripts/linux-floor-check.sh \"$app\"", "true # scripts/linux-floor-check.sh \"$app\"", "job linux-floor, its test"),
+    ("a floor's test that only names the packages", CHECKS, "scripts/linux-floor-check.sh \"$app\"", "scripts/linux-floor-check.sh --packages", "job linux-floor, its test"),
     ("a Mac's start that may fail", CHECKS, START, START + "        continue-on-error: true\n", "job macos-start, its test"),
     ("a Mac's start of nothing", CHECKS, "python3 scripts/macos-app-check.py", "echo", "job macos-start, its test"),
     ("a Mac's start without windows and links", CHECKS, " --as-a-person", "", "job macos-start, its test"),

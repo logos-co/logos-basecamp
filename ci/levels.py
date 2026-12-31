@@ -38,9 +38,9 @@ JOBS = {
     "windows-long": {"push": [], "nightly": [X86]},
 }
 # The jobs that start what another one uploads, on a machine without Nix: the other one, which therefore runs at each level where they
-# do, and the script, with the option that it needs there.
+# do, and the script, with what it needs there. The floor's script also names the packages to install (`--packages`); that is not the test.
 STARTS = {
-    "linux-floor": ("appimage", "scripts/linux-floor-check.sh"),
+    "linux-floor": ("appimage", 'scripts/linux-floor-check.sh "$app"'),
     "macos-start": ("macos-app", "scripts/macos-app-check.py --as-a-person"),
 }
 LEVELS = {"push": ["push"], "nightly": ["nightly"], "full": ["push", "nightly"]}
