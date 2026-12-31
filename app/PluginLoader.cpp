@@ -77,19 +77,22 @@ QString findLcnbdSchema(const PluginLoadRequest& request)
 }
 
 #ifndef LOGOS_MOCK_BACKEND
-// What a person reads when a module that the app needs did not start. One that was built for another version of Logos Core never will: the
-// way out is a new install, which starts empty (the Runtime gives a removed instance's data to no other one), so the words say that too.
-QString whyItCannotOpen(const PluginLoadRequest& request, const QString& module, const QString& why, bool madeForAnotherCore)
+// What a person reads when a module that the app needs did not start. One that was built for another version of Logos Core never will. A new
+// install helps only when it brings another build, and it starts empty: the Runtime gives a removed instance's data to no other one. So
+// that is said, and nobody is told to remove an app for nothing.
+QString whyItCannotOpen(const PluginLoadRequest& request, const QString& module, const QString& why, bool madeForAnotherCore, bool anotherBuild)
 {
     const bool own = module == request.backendModule || module == request.backendInstance;
     const QString called = own ? request.backendModule : module;
     if (!madeForAnotherCore) return QStringLiteral("%1 cannot open: %2 did not start: %3").arg(request.name, called, why);
-    const QString words = own
-        ? QStringLiteral("This app was made for another version of Logos Core and cannot start here. To use it, uninstall it and install it "
-                         "again. What it has kept so far stays on this computer, but the new install starts without it.")
-        : QStringLiteral("This app needs %1, which was made for another version of Logos Core and cannot start here. To use it, uninstall "
-                         "this app and all others that need %1, and install them again. What they have kept so far stays on this computer, "
-                         "but the new installs start without it.").arg(called);
+    const QString words =
+        !own ? QStringLiteral("This app needs %1, which was made for another version of Logos Core and cannot start here.").arg(called)
+        : QStringLiteral("This app was made for another version of Logos Core and cannot start here. ")
+              + (anotherBuild
+                     ? QStringLiteral("Another build of it is available and may work. To get it, uninstall the app and install it again. "
+                                      "What it has kept so far stays on this computer, but the new install starts without it.")
+                     : QStringLiteral("Basecamp knows of no other build of it yet. Keep it installed until there is one: a new install starts "
+                                      "without what the app has kept so far."));
     return words + QStringLiteral("\n\n%1 did not start: %2").arg(called, why);
 }
 #endif
@@ -302,9 +305,16 @@ void PluginLoader::loadCoreDependencies(const PluginLoadRequest& request)
     }
 
     m_depLoader->enqueue(depNames, optionalDepNames,
-        [core = m_coreModuleManager, name = request.name](const QString& dep, bool required) {
+        [core = m_coreModuleManager, name = request.name,
+         own = !request.ownBackend ? QString() : request.backendInstance.isEmpty() ? request.backendModule : request.backendInstance](
+            const QString& dep, bool required) {
             if (!core) return false;
             if (core->loadModule(dep)) return true;
+#ifndef LOGOS_MOCK_BACKEND
+            // The app's own backend only: other apps may use a module of another package. Here and not with the notice, on the window's
+            // thread: a stop waits for a try of logosd's that is under way.
+            if (auto* lcn = dep == own ? core->lcnRuntime() : nullptr) lcn->giveUp(dep, name);
+#endif
             if (!required) {
                 qInfo() << "Optional dependency" << dep << "for" << name
                         << "is unavailable; continuing without it";
@@ -333,7 +343,8 @@ void PluginLoader::loadCoreDependencies(const PluginLoadRequest& request)
             if (!why.isEmpty() && lcn->wasHeldBack(failedDependency))
                 message = why;
             else if (!why.isEmpty())
-                message = whyItCannotOpen(request, failedDependency, why, lcn->wasMadeForAnotherCore(failedDependency));
+                message = whyItCannotOpen(request, failedDependency, why, lcn->wasMadeForAnotherCore(failedDependency),
+                                          lcn->isAnotherBuildOffered(failedDependency));
 #endif
             emit pluginLoadFailed(request.name, message);
         });

@@ -204,13 +204,46 @@ CtlReply askForStart(const DaemonCtlClient& ctl, const char* method, const QStri
     return ctl.rcCallValue(method, params, cli ? std::nullopt : std::optional<std::uint32_t>(kStartWaitMs), int(kStartWaitMs));
 }
 
+// `stop_module_request` requires `module` + optional `instance` ([P2-C1]).
+CtlReply askForStop(const DaemonCtlClient& ctl, const QString& module, const QString& instance) {
+    std::vector<Entry> entries;
+    entries.push_back(Entry{Value::text("module"), Value::text(module.toStdString())});
+    if (!instance.isEmpty()) entries.push_back(Entry{Value::text("instance"), Value::text(instance.toStdString())});
+    return ctl.rcCallValue("stop_module", Value::map(std::move(entries)), std::nullopt, 30000);
+}
+
+QVariantMap readinessOf(const DaemonCtlClient& ctl, const QString& module, const QString& instance) {
+    const CtlReply now = ctl.rcCallValue("get_readiness", Value::map({
+        Entry{Value::text("instance"), Value::text(instance.toStdString())},
+        Entry{Value::text("module"), Value::text(module.toStdString())},
+    }), std::nullopt, 5000);
+    return now.ok ? decodeCborMapToVariant(now.result_cbor) : QVariantMap();
+}
+
 struct StartEnd {
     bool runs = false;
     QString why;   // it does not
+    bool failed = false;   // its last try did, and logosd makes another one for as long as somebody wants the module to run
     bool madeForAnotherCore = false;
 };
 
-// How a start that was not refused has ended. The Runtime answers one that began and failed with the state that it ended in and nothing
+// Of a module that does not run, by its `get_readiness`.
+StartEnd whyNot(const QVariantMap& said) {
+    const QString state = said.value(QStringLiteral("state")).toString();
+    const QString failure = said.value(QStringLiteral("failure")).toString(), reason = said.value(QStringLiteral("reason")).toString();
+    StartEnd end;
+    end.failed = state == QLatin1String("error");
+    end.why = !failure.isEmpty() && !reason.isEmpty() ? QStringLiteral("%1 (%2)").arg(failure, reason)
+            : !failure.isEmpty() || !reason.isEmpty() ? failure + reason
+            : state == QLatin1String("unloaded") || state == QLatin1String("stopping") ? QStringLiteral("it was stopped")
+                                                                                      : QStringLiteral("logosd gave no reason");
+    // [IMPL] The Runtime has no class for this, and its text means nothing to a program (RUNTIME §9.3.3). So the text chooses the words
+    // that a person reads and nothing else: every failure is handled alike.
+    end.madeForAnotherCore = failure == QLatin1String("initialization-failed") && reason.endsWith(QLatin1String("VERSION_MISMATCH"));
+    return end;
+}
+
+// How a start has ended that the Runtime did not refuse. It answers one that began and failed with the state that it ended in and nothing
 // more: why is in `get_readiness`, until a stop or the next try clears it. `loaded` is a start that somebody else began, logosd's own next
 // try for one. It is waited for as long as `leftMs`, and one that takes longer counts as begun: the app's view waits for its backend.
 StartEnd endOfStart(const DaemonCtlClient& ctl, const CtlReply& start, const QString& module, const QString& instance, qint64 leftMs) {
@@ -219,28 +252,29 @@ StartEnd endOfStart(const DaemonCtlClient& ctl, const CtlReply& start, const QSt
     QVariantMap said = decodeCborMapToVariant(start.result_cbor);
     for (bool knowsWhy = false;; knowsWhy = true) {
         const QString state = said.value(QStringLiteral("state")).toString();
-        if (state == QLatin1String("ready")) return {true, {}, false};
+        if (state == QLatin1String("ready")) return {.runs = true};
         if (state == QLatin1String("loaded")) {
-            if (waited.elapsed() >= leftMs) return {true, {}, false};
+            if (waited.elapsed() >= leftMs) return {.runs = true};
             QThread::msleep(200);
         } else if (knowsWhy) {
-            const QString failure = said.value(QStringLiteral("failure")).toString(), reason = said.value(QStringLiteral("reason")).toString();
-            StartEnd end;
-            end.why = !failure.isEmpty() && !reason.isEmpty() ? QStringLiteral("%1 (%2)").arg(failure, reason)
-                    : !failure.isEmpty() || !reason.isEmpty() ? failure + reason
-                    : state == QLatin1String("unloaded") || state == QLatin1String("stopping") ? QStringLiteral("it was stopped")
-                                                                                              : QStringLiteral("logosd gave no reason");
-            // [IMPL] The Runtime has no class for this, and its text means nothing to a program (RUNTIME §9.3.3). So the text chooses the
-            // words that a person reads and nothing else: every failure is handled alike.
-            end.madeForAnotherCore = failure == QLatin1String("initialization-failed") && reason.contains(QLatin1String("VERSION_MISMATCH"));
-            return end;
+            return whyNot(said);
         }
-        const CtlReply now = ctl.rcCallValue("get_readiness", Value::map({
-            Entry{Value::text("instance"), Value::text(instance.toStdString())},
-            Entry{Value::text("module"), Value::text(module.toStdString())},
-        }), std::nullopt, 5000);
-        if (now.ok) said = decodeCborMapToVariant(now.result_cbor);   // else what was known stands
+        const QVariantMap now = readinessOf(ctl, module, instance);
+        if (!now.isEmpty()) said = now;   // else what was known stands
     }
+}
+
+// A start that was refused, or not answered in time. The Runtime refuses one while it cleans up after a try that failed, and what that try
+// has said of the module's build is true for this one too.
+StartEnd refusedStart(const DaemonCtlClient& ctl, const CtlReply& start, const QString& module, const QString& instance) {
+    const StartEnd last = start.is_rc_error ? whyNot(readinessOf(ctl, module, instance)) : StartEnd();
+    if (last.madeForAnotherCore) return last;
+    StartEnd end;
+    end.failed = last.failed;
+    end.why = QString::fromStdString(start.error_message);
+    if (end.why.isEmpty()) end.why = QString::fromStdString(start.error_reason);
+    if (end.why.isEmpty()) end.why = QStringLiteral("logosd gave no reason");
+    return end;
 }
 
 // One `list_modules` page over logosctl.sock, for allModuleRecords (ModuleList.h).
@@ -1356,7 +1390,7 @@ bool LcnCoreRuntime::loadModule(const QString& name, LoadPolicy /*policy*/) {
         else m_startErrors[name] = why;
     };
     if (m_waiting) {
-        keep({kNoAnswerYet, false});
+        keep({.why = kNoAnswerYet});
         return false;
     }
     // Check if already running (idempotent per ICoreRuntime contract).
@@ -1375,7 +1409,7 @@ bool LcnCoreRuntime::loadModule(const QString& name, LoadPolicy /*policy*/) {
         }
     }
     if (const auto held = m_startGuard ? m_startGuard(instId, modName, asked.packageName, asked.packageVersion) : std::nullopt) {
-        keep({held->byName(), true});
+        keep({.why = held->byName(), .held = true});
         return false;
     }
     // `start_module_request` requires `module` + optional `instance` ([P2-C1]).
@@ -1386,15 +1420,9 @@ bool LcnCoreRuntime::loadModule(const QString& name, LoadPolicy /*policy*/) {
     }
     const DaemonCtlClient ctl(node);
     const CtlReply rep = askForStart(ctl, "start_module", modName, Value::map(std::move(entries)));
-    StartEnd end;
-    if (rep.ok) {
-        end = endOfStart(ctl, rep, modName, instId, kStartWaitMs - waited.elapsed());
-    } else {
-        end.why = QString::fromStdString(rep.error_message);
-        if (end.why.isEmpty()) end.why = QString::fromStdString(rep.error_reason);
-        if (end.why.isEmpty()) end.why = QStringLiteral("logosd gave no reason");
-    }
-    keep({end.why, false, end.madeForAnotherCore});
+    const StartEnd end = rep.ok ? endOfStart(ctl, rep, modName, instId, kStartWaitMs - waited.elapsed()) : refusedStart(ctl, rep, modName, instId);
+    keep({.why = end.why, .failed = end.failed, .madeForAnotherCore = end.madeForAnotherCore,
+          .node = node, .module = modName, .instance = instId});
     refreshCacheInternal();
     return end.runs;
 }
@@ -1429,19 +1457,46 @@ bool LcnCoreRuntime::unloadModule(const QString& name, bool /*withDependents*/) 
             break;
         }
     }
-    // `stop_module_request` requires `module` + optional `instance` ([P2-C1]).
-    std::vector<Entry> entries;
-    entries.push_back(Entry{Value::text("module"), Value::text(modName.toStdString())});
-    if (!instId.isEmpty()) {
-        entries.push_back(Entry{Value::text("instance"), Value::text(instId.toStdString())});
-    }
-    const CtlReply rep = m_ctl->rcCallValue(
-        "stop_module",
-        Value::map(std::move(entries)),
-        std::nullopt,
-        30000);
+    const CtlReply rep = askForStop(*m_ctl, modName, instId);
     refreshCacheInternal();
     return rep.ok;
+}
+
+bool LcnCoreRuntime::isAnotherBuildOffered(const QString& name) const {
+    std::lock_guard<std::mutex> lock(m_startErrorsMu);
+    const auto it = m_startErrors.find(name);
+    return it != m_startErrors.end() && it->second.anotherBuild;
+}
+
+// A build is known by the commitment of its manifest: a package that is signed again is another file with the same build. Without a version
+// the Package Manager inspects what it would install. What it cannot tell is no.
+bool LcnCoreRuntime::wouldBringAnotherBuild(const QString& package) const {
+    const QVariantList installed = listInstalledPackages();
+    for (const QVariant& record : installed) {
+        const QVariantMap identity = record.toMap().value(QStringLiteral("identity")).toMap();
+        if (identity.value(QStringLiteral("package")).toString() != package) continue;
+        const auto here = installedInspection(installed, package, identity.value(QStringLiteral("version")).toString());
+        const auto offered = here ? inspectPackage(package, QString(), std::nullopt, nullptr, 20000) : std::nullopt;
+        return offered && offered->commitment != here->commitment;
+    }
+    return false;
+}
+
+void LcnCoreRuntime::giveUp(const QString& name, const QString& package) {
+    StartError last;
+    {
+        std::lock_guard<std::mutex> lock(m_startErrorsMu);
+        const auto it = m_startErrors.find(name);
+        if (it == m_startErrors.end() || !it->second.failed) return;
+        last = it->second;
+        if (last.node != m_ctl->socketPath()) return;
+    }
+    (void)askForStop(DaemonCtlClient(last.node), last.module, last.instance);
+    if (last.madeForAnotherCore && wouldBringAnotherBuild(package)) {
+        std::lock_guard<std::mutex> lock(m_startErrorsMu);
+        if (const auto it = m_startErrors.find(name); it != m_startErrors.end() && it->second.node == last.node) it->second.anotherBuild = true;
+    }
+    refreshCacheInternal();
 }
 
 QString LcnCoreRuntime::registerModuleFile(const QString& /*path*/) {
@@ -1516,7 +1571,7 @@ bool LcnCoreRuntime::recoverModule(const QString& name, QString* errorOut) {
         Entry{Value::text("module"), Value::text(modName.toStdString())},
     }));
     const StartEnd end = rep.ok ? endOfStart(*m_ctl, rep, modName, instance, kStartWaitMs - waited.elapsed())
-                                : StartEnd{false, QString::fromStdString(rep.error_message)};
+                                : StartEnd{.why = QString::fromStdString(rep.error_message)};
     if (!end.runs && errorOut) *errorOut = end.why;
     refreshCacheInternal();
     return end.runs;
@@ -2435,7 +2490,7 @@ BindingKind LcnCoreRuntime::storageBindingKind(const QString& binding) const {
 
 std::optional<PackageInspection> LcnCoreRuntime::inspectPackage(const QString& package, const QString& version,
                                                                  const std::optional<PackageSource>& source,
-                                                                 QString* errorOut) const {
+                                                                 QString* errorOut, int timeoutMs) const {
     if (source) {
         setErr(errorOut, kNoSourceYet);
         return std::nullopt;
@@ -2444,7 +2499,7 @@ std::optional<PackageInspection> LcnCoreRuntime::inspectPackage(const QString& p
         setErr(errorOut, QStringLiteral("lcn_call is not available"));
         return std::nullopt;
     }
-    const LcnCallResult r = m_cli->run(cliPackageCommand(QStringLiteral("inspect"), package, version), 60000);
+    const LcnCallResult r = m_cli->run(cliPackageCommand(QStringLiteral("inspect"), package, version), timeoutMs);
     if (!r.ok()) {
         setErr(errorOut, r.failureText());
         return std::nullopt;

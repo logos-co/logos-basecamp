@@ -1,9 +1,12 @@
 // An app whose backend does not start. The Runtime answers a start that began and failed like any other, with the state that it ended in:
 // the app does not open then, the person reads why, and its backend is stopped, or logosd would try on behind an app that nobody sees.
 // UIPluginManager as the shell module builds it; logosd is played.
+#include "../support/PlayedLcnCall.h"
 #include "../support/PlayedLogosd.h"
 
+#include "AppsModel.h"
 #include "CoreModuleManager.h"
+#include "PackageCoordinator.h"
 #include "PluginLoader.h"
 #include "UIPluginManager.h"
 #include "lcn/LcnCoreRuntime.h"
@@ -19,8 +22,10 @@
 
 namespace {
 
-const QString kApp = QStringLiteral("notes_ui");
+const QString kApp = QStringLiteral("logos-notes-ui");   // a packaged app has its package's name
 const QString kBackend = QStringLiteral("notes_ui_backend");
+const QString kView = QStringLiteral("notes_ui_view");
+const std::string kInstance = "m-0123-1";   // of its backend
 const QString kNeeded = QStringLiteral("store_module");   // another module, which other apps may use as well
 
 // A view that is there at once.
@@ -64,9 +69,22 @@ class FailedStartTest : public QObject {
 
     std::unique_ptr<QTemporaryDir> m_dir;
     std::unique_ptr<played::Logosd> m_logosd;
+    std::unique_ptr<played::LcnCall> m_lcnCall;
     std::unique_ptr<logos::lcn::LcnCoreRuntime> m_core;
     std::unique_ptr<CoreModuleManager> m_modules;
     std::unique_ptr<UIPluginManager> m_manager;
+
+    void install(const QString& backend, const QVariantList& needs, bool own = true) {
+        const QVariantList installed{QVariantMap{
+            {QStringLiteral("name"), kApp},
+            {QStringLiteral("view"), QStringLiteral("Main.qml")},
+            {QStringLiteral("backend"), backend},
+            {QStringLiteral("dependencies"), needs},
+            {QStringLiteral("isQ5View"), own},
+            {QStringLiteral("installDir"), m_dir->filePath(kApp)},
+            {QStringLiteral("installType"), QStringLiteral("user")}}};
+        QVERIFY(QMetaObject::invokeMethod(m_manager.get(), "onUiPluginsFetched", Q_ARG(QVariantList, installed)));
+    }
 
 private slots:
     void initTestCase() {
@@ -79,6 +97,10 @@ private slots:
         played::makeSession(m_dir->path(), /*packageManager=*/false);
         m_logosd = std::make_unique<played::Logosd>(m_dir->path() + QStringLiteral("/run/logosctl.sock"));
         m_logosd->setModules({});
+        m_logosd->addInstance(kInstance, kBackend.toStdString());
+        m_logosd->addInstance("m-0123-2", kView.toStdString());
+        m_logosd->addInstance("m-4567-1", kNeeded.toStdString());
+        m_lcnCall = std::make_unique<played::LcnCall>(m_dir->path() + QStringLiteral("/run/lcn_call.sock"));
         logos::lcn::NodeConnectionConfig c;
         c.mode = logos::lcn::NodeConnectionMode::ExternalLocal;
         c.sessionDir = m_dir->path();
@@ -87,19 +109,13 @@ private slots:
         QVERIFY(m_core->hasAnswered());
         m_modules = std::make_unique<CoreModuleManager>(m_core.get());
         m_manager = std::make_unique<UIPluginManager>(m_modules.get());
-        const QVariantList installed{QVariantMap{
-            {QStringLiteral("name"), kApp},
-            {QStringLiteral("view"), QStringLiteral("Main.qml")},
-            {QStringLiteral("backend"), kBackend},
-            {QStringLiteral("dependencies"), QVariantList{kNeeded}},
-            {QStringLiteral("installDir"), m_dir->filePath(kApp)},
-            {QStringLiteral("installType"), QStringLiteral("user")}}};
-        QVERIFY(QMetaObject::invokeMethod(m_manager.get(), "onUiPluginsFetched", Q_ARG(QVariantList, installed)));
+        install(kBackend, {kNeeded});
     }
     void cleanup() {
         m_manager.reset();
         m_modules.reset();
         m_core.reset();
+        m_lcnCall.reset();
         m_logosd.reset();
         QVERIFY(logos::lcn::workers::waitAll(60000));
     }
@@ -108,36 +124,48 @@ private slots:
         QTest::addColumn<QString>("module");
         QTest::addColumn<played::Start>("start");
         QTest::addColumn<QString>("says");   // empty: the app opens
-        const QString failed = QStringLiteral("notes_ui cannot open: %1 did not start: initialization-failed (_MODULE_init() failed with MODULE_ERROR)");
+        QTest::addColumn<bool>("stopped");
+        QTest::addColumn<bool>("refused");
+        const QString failed = QStringLiteral("logos-notes-ui cannot open: %1 did not start: initialization-failed (_MODULE_init() failed with MODULE_ERROR)");
         const QString own = QStringLiteral(
-            "This app was made for another version of Logos Core and cannot start here. To use it, uninstall it and install it again. "
-            "What it has kept so far stays on this computer, but the new install starts without it.\n\n"
+            "This app was made for another version of Logos Core and cannot start here. Basecamp knows of no other build of it yet. "
+            "Keep it installed until there is one: a new install starts without what the app has kept so far.\n\n"
             "notes_ui_backend did not start: initialization-failed (_MODULE_init() failed with VERSION_MISMATCH)");
         const QString needed = QStringLiteral(
-            "This app needs store_module, which was made for another version of Logos Core and cannot start here. To use it, uninstall this app "
-            "and all others that need store_module, and install them again. What they have kept so far stays on this computer, but the new "
-            "installs start without it.\n\n"
+            "This app needs store_module, which was made for another version of Logos Core and cannot start here.\n\n"
             "store_module did not start: initialization-failed (_MODULE_init() failed with VERSION_MISMATCH)");
-        QTest::newRow("all of it starts") << kBackend << played::Start{} << QString();
-        QTest::newRow("its backend fails") << kBackend << kFails << failed.arg(kBackend);
-        QTest::newRow("its backend was made for another version") << kBackend << kForAnother << own;
-        QTest::newRow("a module that it needs fails") << kNeeded << kFails << failed.arg(kNeeded);
-        QTest::newRow("a module that it needs was made for another version") << kNeeded << kForAnother << needed;
-        QTest::newRow("it ends without a word why") << kBackend << played::Start{"error"}
-                                                    << QStringLiteral("notes_ui cannot open: notes_ui_backend did not start: logosd gave no reason");
-        QTest::newRow("it is stopped meanwhile") << kBackend << played::Start{"unloaded"}
-                                                 << QStringLiteral("notes_ui cannot open: notes_ui_backend did not start: it was stopped");
+        const QString wrong = QStringLiteral("logos-notes-ui cannot open: notes_ui_backend did not start: %1");
+        const auto row = [](const char* name, const QString& module, const played::Start& start, const QString& says, bool stopped, bool refused = false) {
+            QTest::newRow(name) << module << start << says << stopped << refused;
+        };
+        row("all of it starts", kBackend, {}, {}, false);
+        row("its backend fails", kBackend, kFails, failed.arg(kBackend), true);
+        row("its backend was made for another version", kBackend, kForAnother, own, true);
+        row("it ends without a word why", kBackend, {"error"}, wrong.arg(QStringLiteral("logosd gave no reason")), true);
+        row("it is stopped meanwhile", kBackend, {"unloaded"}, wrong.arg(QStringLiteral("it was stopped")), false);
+        // Other apps may use it too, so it is left as it is.
+        row("a module that it needs fails", kNeeded, kFails, failed.arg(kNeeded), false);
+        row("a module that it needs was made for another version", kNeeded, kForAnother, needed, false);
         // logosd tries again by itself, and Basecamp's question comes into such a try.
-        QTest::newRow("a try of logosd's ends well") << kBackend << after(3, {}) << QString();
-        QTest::newRow("a try of logosd's fails") << kBackend << after(3, kForAnother) << own;
+        row("a try of logosd's ends well", kBackend, after(3, {}), {}, false);
+        row("a try of logosd's fails", kBackend, after(3, kForAnother), own, true);
         // As long as Basecamp waits, and it is still starting: the view waits for it.
-        QTest::newRow("it takes very long") << kBackend << after(100000, {}) << QString();
+        row("it takes very long", kBackend, after(100000, {}), {}, false);
+        // The Runtime cleans up after such a try, and refuses a start as long as that takes.
+        row("refused after a try that failed", kBackend, kFails, wrong.arg(QStringLiteral("not now")), true, true);
+        row("refused after a try that says for another version", kBackend, kForAnother, own, true, true);
+        row("refused, and nothing has failed", kBackend, {"unloaded"}, wrong.arg(QStringLiteral("not now")), false, true);
+        // Basecamp's own start took longer than it waits, and goes on.
+        row("not answered in time", kBackend, after(100000, {}), wrong.arg(QStringLiteral("not now")), false, true);
     }
     void anAppOpensOnlyWithWhatItNeeds() {
         QFETCH(QString, module);
         QFETCH(played::Start, start);
         QFETCH(QString, says);
+        QFETCH(bool, stopped);
+        QFETCH(bool, refused);
         m_logosd->startsAs(module.toStdString(), start);
+        if (refused) m_logosd->refuses(module.toStdString());
         QSignalSpy notice(m_manager.get(), &UIPluginManager::pluginLoadFailedNotice);
         QSignalSpy ready(m_manager.get(), &UIPluginManager::appReady);
         m_manager->loadUiModule(kApp);
@@ -145,11 +173,73 @@ private slots:
         QCOMPARE(notice.isEmpty() ? QString() : notice.first().at(1).toString(), says);
         QCOMPARE(m_manager->surfaceFor(kApp) != nullptr, says.isEmpty());
         QVERIFY(m_manager->loadingModules().isEmpty());
-        // The app's own is stopped after every failure. What other apps use too is left as it is.
-        const std::vector<std::string> stopped = says.isEmpty() ? std::vector<std::string>{} : std::vector{kBackend.toStdString()};
-        QTRY_COMPARE(m_logosd->stopped(), stopped);
+        // Its own backend and nothing else, when logosd would make another try.
+        const auto instances = stopped ? std::vector{kInstance} : std::vector<std::string>{};
+        QTRY_COMPARE(m_logosd->stopped(), instances);
         QTest::qWait(200);
-        QCOMPARE(m_logosd->stopped(), stopped);
+        QCOMPARE(m_logosd->stopped(), instances);
+    }
+
+    // An app that came with no package says itself what its backend is. That one stays as it is.
+    void aBackendOfAnotherPackageIsNotStopped() {
+        m_logosd->startsAs(kNeeded.toStdString(), kFails);
+        install(kNeeded, {}, false);
+        QSignalSpy notice(m_manager.get(), &UIPluginManager::pluginLoadFailedNotice);
+        m_manager->loadUiModule(kApp);
+        QTRY_COMPARE_WITH_TIMEOUT(notice.count(), 1, 60000);
+        QTest::qWait(200);
+        QCOMPARE(m_logosd->stopped(), std::vector<std::string>{});
+    }
+
+    // The whole way: the app is found among the installed packages, and its backend in that package's record. A new install costs what the
+    // app has kept, so nobody is sent to one that brings the same build back, be it signed again or not.
+    void anInstalledAppIsStoppedAndTheWayOutIsNamed_data() {
+        QTest::addColumn<QString>("offered");   // the commitment of what a new install would bring
+        QTest::addColumn<bool>("named");
+        QTest::newRow("another build") << QString(64, QLatin1Char('2')) << true;
+        QTest::newRow("the same build") << QString(64, QLatin1Char('1')) << false;
+        QTest::newRow("nobody can tell") << QString() << false;
+    }
+    void anInstalledAppIsStoppedAndTheWayOutIsNamed() {
+        QFETCH(QString, offered);
+        QFETCH(bool, named);
+        const QString folder = m_dir->filePath(QStringLiteral("a/") + kView);
+        QVERIFY(QDir().mkpath(folder));
+        const auto put = [&folder](const char* name, const QByteArray& bytes) {
+            QFile f(folder + QLatin1Char('/') + QLatin1String(name));
+            return f.open(QIODevice::WriteOnly) && f.write(bytes) == bytes.size();
+        };
+        const auto meta = logos::sdk::cbor::encode(played::Value::map({
+            played::field("entry", played::Value::text("Main.qml")), played::field("title", played::Value::text("Notes")),
+            played::field("format", played::Value::uint(1u)), played::field("stub_format", played::Value::uint(1u))}));
+        QVERIFY(put("Main.qml", "import QtQuick\nItem {}\n") &&
+                put("view.cbor", QByteArray(reinterpret_cast<const char*>(meta.data()), qsizetype(meta.size()))));
+        const auto build = [](const QString& root) {
+            return QStringLiteral(R"("signer":{"profile":"p","public_key":"%1"},"manifest_commitment":{"commitment_model":"m",)"
+                                  R"("hash_profile":"h","hash_suite":"s","value_root":"%2"})").arg(QString(96, QLatin1Char('a')), root);
+        };
+        m_lcnCall->setInstalled(QStringLiteral(R"([{"identity":{"package":"%1","version":"1.0.0"},"modules":[{"module":"%2"},{"module":"%3"}],)"
+                                               R"("artifacts":[{"local_path":"%4/view.cbor"}],%5}])")
+                                    .arg(kApp, kView, kBackend, folder, build(QString(64, QLatin1Char('1')))).toUtf8(),
+                                offered.isEmpty() ? QByteArray() : QByteArray("{" + build(offered).toUtf8() + "}"));
+        m_lcnCall->works = true;
+        AppsModel apps;
+        PackageCoordinator packages(m_modules.get(), m_manager.get(), &apps);
+        m_manager->setPackageCoordinator(&packages);
+        QSignalSpy fetched(m_manager.get(), &UIPluginManager::uiPluginMetadataChanged);
+        packages.refresh();
+        QTRY_VERIFY_WITH_TIMEOUT(packages.dependencyDataReady() && !fetched.isEmpty(), 20000);
+        m_logosd->startsAs(kBackend.toStdString(), kForAnother);
+        QSignalSpy notice(m_manager.get(), &UIPluginManager::pluginLoadFailedNotice);
+        m_manager->loadUiModule(kApp);
+        QTRY_COMPARE_WITH_TIMEOUT(notice.count(), 1, 60000);
+        const QString said = notice.first().at(1).toString();
+        QVERIFY2(said.contains(named ? QStringLiteral(
+                     "cannot start here. Another build of it is available and may work. To get it, uninstall the app and install it again. "
+                     "What it has kept so far stays on this computer, but the new install starts without it.\n\nnotes_ui_backend did not start: ")
+                                     : QStringLiteral("Basecamp knows of no other build of it yet. Keep it installed")), qUtf8Printable(said));
+        QCOMPARE(m_logosd->stopped(), std::vector{kInstance});   // before anybody is told
+        m_manager->setPackageCoordinator(nullptr);
     }
 
     // The button in the page of the modules.

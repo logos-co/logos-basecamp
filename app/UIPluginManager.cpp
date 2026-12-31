@@ -306,6 +306,7 @@ void UIPluginManager::loadUiModule(const QString& moduleName)
     request.prefetchModels = meta.value(QStringLiteral("prefetchModels")).toStringList();
     if (isBackendNameFor(moduleName, request.backendModule))
         m_moduleBackends.insert(moduleName, request.backendModule);
+    request.ownBackend = meta.value(QStringLiteral("isQ5View")).toBool();   // PackageCoordinator took it from the package's modules
     request.coreDependencies = meta.value(QStringLiteral("dependencies")).toList();
     request.optionalCoreDependencies = meta.value(QStringLiteral("optionalDependencies")).toList();
 

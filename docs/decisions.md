@@ -851,12 +851,18 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
     app's view waits for its backend. Everything else is a failure, with the class and the text of `get_readiness`. The button in the page of
     the modules (`recover_module`) goes by the same rule.
   - **A failure ends in the dialog that each app has which cannot open, and the app's own backend is stopped.** So its wish to run is gone, and
-    `logosd` does not try again. A module that other apps may use too is left as it is.
+    `logosd` does not try again. That is the module which the installed package's own record has, whatever its name: the Runtime's list does
+    not say which package a module came with. A module of another package is left as it is, since other apps may use it, and so is a start
+    that has not ended yet.
+  - **A start that the Runtime refuses** while it cleans up after a try that failed ends in the same way, with what that try has said.
   - **A module that was built for another version of Logos Core** is known by the text `VERSION_MISMATCH` beside `initialization-failed`. There
     is no class for it, and the text means nothing to a program. So it chooses the words that a person reads, and nothing is done because of it.
     If the text changes one day, the person reads the class and the text as they are.
-  - **The words name the way out and what it costs:** uninstall the app and install it again, and the new install starts without what the app has
-    kept. A removed instance's data stays on the disk, and the Runtime gives it to no other instance.
+  - **The words name a way out only where there is one, and what it costs.** A new install starts without what the app has kept: a removed
+    instance's data stays on the disk, and the Runtime gives it to no other instance. So "uninstall the app and install it again" is said only
+    when the Package Manager's inspection of what it would install has another manifest commitment than the installed package. A package that
+    is only signed again has the same one, and what cannot be told is no. Else the words are to keep the app installed. For a module
+    of another package there is no such advice: nothing shows that removing the apps that need it brings another build of it.
   - **The sheet for removing an app says the same,** for every app: Basecamp does not know which of them has kept something.
 - **Limits:** a module that fails to start and is needed by several apps is tried again by `logosd` for as long as its own limit says. The App
   Manager says the same beside another build of an installed version, and still has no button for it.

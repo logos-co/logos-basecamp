@@ -147,6 +147,12 @@ public:
         std::lock_guard<std::mutex> lock(m_mu);
         m_modules = std::move(modules);
     }
+    // An instance that the Package Manager made, which does not run. It is called otherwise than its module. That it came with a package is
+    // not in the Runtime's list (`module_record` has no such field), so it is not in this one.
+    void addInstance(const std::string& instance, const std::string& module) {
+        std::lock_guard<std::mutex> lock(m_mu);
+        m_made.push_back({instance, module});
+    }
     void setState(std::string state) {
         std::lock_guard<std::mutex> lock(m_mu);
         m_state = std::move(state);
@@ -156,7 +162,12 @@ public:
         std::lock_guard<std::mutex> lock(m_mu);
         m_starts[module] = std::move(start);
     }
-    std::vector<std::string> stopped() {
+    // The Runtime refuses each start of it: "not now".
+    void refuses(const std::string& module) {
+        std::lock_guard<std::mutex> lock(m_mu);
+        m_refused = module;
+    }
+    std::vector<std::string> stopped() {   // the instances
         std::lock_guard<std::mutex> lock(m_mu);
         return m_stopped;
     }
@@ -200,13 +211,16 @@ private:
     }
     // The Runtime's answers about one module: a start says how it ended and not why, and a stop clears what is known of it.
     Value aboutModule(const std::string& what, const Value* params) {
-        const std::string module(logos::sdk::cbor::decode(params->data())->find("module")->text_view());
+        const auto asked = logos::sdk::cbor::decode(params->data());
+        const std::string module(asked->find("module")->text_view());
         std::lock_guard<std::mutex> lock(m_mu);
-        std::vector<Entry> says{field("instance", Value::text(module)), field("module", Value::text(module))};
-        const auto stop = std::find(m_stopped.rbegin(), m_stopped.rend(), module);
+        const Value* named = asked->find("instance");
+        const std::string instance = named ? std::string(named->text_view()) : module;
+        std::vector<Entry> says{field("instance", Value::text(instance)), field("module", Value::text(module))};
+        const auto stop = std::find(m_stopped.rbegin(), m_stopped.rend(), instance);
         Start& start = m_starts[module];
         if (what == "stop_module") {
-            m_stopped.push_back(module);
+            m_stopped.push_back(instance);
             says.push_back(field("state", Value::text("stopping")));
         } else if (what == "get_readiness" && stop != m_stopped.rend()) {
             says.push_back(field("state", Value::text("unloaded")));
@@ -222,6 +236,11 @@ private:
         }
         return Value::map(std::move(says));
     }
+    bool isRefused(const Value& params) {
+        const auto asked = logos::sdk::cbor::decode(params.data());
+        std::lock_guard<std::mutex> lock(m_mu);
+        return !m_refused.empty() && asked->find("module")->text_view() == m_refused;
+    }
     void serve(Socket s) {
         std::uint8_t head[4]{};
         if (!readAll(s, head, 4u)) return;
@@ -232,6 +251,7 @@ private:
         std::string what(command->find("op")->text_view());
         if (what == "rc") what = std::string(command->find("method")->text_view());
         const bool refused = refusals > 0 && refusals-- > 0;
+        const bool notNow = what == "start_module" && isRefused(*command->find("params"));
         std::vector<Value> modules;
         {
             std::unique_lock<std::mutex> lock(m_mu);
@@ -240,6 +260,9 @@ private:
             m_deadlines[what] = deadline ? std::int64_t(deadline->arg()) : 0;
             for (const std::string& m : m_modules)
                 modules.push_back(Value::map({field("instance", Value::text(m)), field("module", Value::text(m)), field("state", Value::text(m_state))}));
+            for (const auto& [instance, module] : m_made)
+                modules.push_back(Value::map({field("instance", Value::text(instance)), field("mode", Value::text("direct")),
+                                              field("module", Value::text(module)), field("state", Value::text("unloaded"))}));
             const bool next = std::exchange(m_next, false);
             m_let.wait(lock, [this, next, &what] { return !m_held && !(next && m_oneHeld) && m_heldOne != what; });
         }
@@ -252,8 +275,10 @@ private:
         } else if (!refused && (what == "start_module" || what == "recover_module" || what == "stop_module" || what == "get_readiness")) {
             result = aboutModule(what, command->find("params"));
         }
-        const Value outcome = refused ? Value::map({field("message", Value::text("every worker is busy")), field("reason", Value::text("busy")),
+        const Value outcome = refused  ? Value::map({field("message", Value::text("every worker is busy")), field("reason", Value::text("busy")),
                                                     field("status", Value::text("refused"))})
+                              : notNow ? Value::map({field("code", Value::uint(8u)), field("message", Value::text("not now")),
+                                                     field("status", Value::text("rc-error"))})
                                       : Value::map({field("result", Value::bytes(logos::sdk::cbor::encode(result))), field("status", Value::text("ok"))});
         const auto frame = logos::lcn::encodeFramedMessage(logos::sdk::cbor::encode(Value::map(
             {field("deployment", Value::text("production")), field("outcome", outcome), field("protocol", Value::text(logos::lcn::kCtlProtocol))})));
@@ -278,6 +303,8 @@ private:
     std::string m_heldOne;
     std::vector<std::string> m_modules{"basecamp_view"};
     std::string m_state = "ready";   // of each of them
+    std::vector<std::pair<std::string, std::string>> m_made;
+    std::string m_refused;
     std::vector<std::string> m_asked;
     std::map<std::string, std::int64_t> m_deadlines;
     std::map<std::string, Start> m_starts;

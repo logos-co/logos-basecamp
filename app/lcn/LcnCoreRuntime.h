@@ -191,6 +191,11 @@ public:
     bool wasHeldBack(const QString& name) const;
     // Whether it failed because the module was built for another version of Logos Core. For the words to the person only.
     bool wasMadeForAnotherCore(const QString& name) const;
+    // The app of `package` gives up on `name`, its own backend. When its last start ended in a failure, it is stopped: logosd makes another
+    // try for as long as somebody wants the module to run. Blocking; not on the window's thread.
+    void giveUp(const QString& name, const QString& package);
+    // Whether a new install of that package would bring another build than the one that was made for another version. `giveUp` asked.
+    bool isAnotherBuildOffered(const QString& name) const;
     // Before anything is started.
     void setStartGuard(StartGuard guard) { m_startGuard = std::move(guard); }
     void setWhyNotSetUp(WhyNotSetUp why) { m_whyNotSetUp = std::move(why); }
@@ -330,7 +335,7 @@ public:
     // the one the requester named.
     std::optional<PackageInspection> inspectPackage(const QString& package, const QString& version,
                                                     const std::optional<PackageSource>& source = std::nullopt,
-                                                    QString* errorOut = nullptr) const;
+                                                    QString* errorOut = nullptr, int timeoutMs = 60000) const;
     // The store step's calls on this node: lcn_call for the Package Manager's writes,
     // logosctl.sock for the pin and the create. Each blocks; the store step runs off the GUI thread.
     StoreOps storeOps() const;
@@ -431,10 +436,15 @@ private:
     std::map<QString, std::shared_ptr<ViewConnection>> m_views;
 
     mutable std::mutex m_startErrorsMu;
+    bool wouldBringAnotherBuild(const QString& package) const;
     struct StartError {
         QString why;
         bool held = false;
+        bool failed = false;
         bool madeForAnotherCore = false;
+        bool anotherBuild = false;
+        std::string node;   // which one it was, exactly
+        QString module, instance;
     };
     std::map<QString, StartError> m_startErrors;
     StartGuard m_startGuard;

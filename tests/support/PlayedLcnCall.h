@@ -59,6 +59,13 @@ public:
         std::lock_guard<std::mutex> lock(m_mu);
         m_package = std::move(name);
     }
+    // The installed packages instead of that one, as the Package Manager's records have them (a JSON array), and the inspection of what the
+    // catalogue offers, which lists nothing else. Without one no package can be inspected.
+    void setInstalled(QByteArray records, QByteArray offered) {
+        std::lock_guard<std::mutex> lock(m_mu);
+        m_installed = std::move(records);
+        m_offered = std::move(offered);
+    }
     std::atomic<bool> works{false};
     std::atomic<int> lists{0}, catalogs{0};
 
@@ -99,12 +106,17 @@ private:
                 const auto message = logos::sdk::cbor::decode(body);
                 const bool list = message->find("command")->find("op")->text_view() == "package";
                 ++(list ? lists : catalogs);
-                const bool now = works;
+                const Value* action = message->find("command")->find("action");
+                const bool inspects = list && action && action->text_view() == "inspect";
+                bool now = works;
                 reply(c, Value::map({field("status", Value::text("accepted"))}));
                 QByteArray said = R"({"code":"PROVIDER_UNAVAILABLE","message":"no provider answers"})";
                 {
                     std::unique_lock<std::mutex> lock(m_mu);
-                    if (now) said = R"({"result":{"packages":[{"installType":"user","version":"1.0.0","name":")" + m_package + R"("}]}})";
+                    if (inspects) now = now && !m_offered.isEmpty();
+                    if (now && inspects) said = R"({"result":{"inspection":)" + m_offered + "}}";
+                    else if (now && !m_installed.isEmpty()) said = R"({"result":{"packages":)" + (list ? m_installed : QByteArray("[]")) + "}}";
+                    else if (now) said = R"({"result":{"packages":[{"installType":"user","version":"1.0.0","name":")" + m_package + R"("}]}})";
                     m_let.wait(lock, [this] { return !m_held; });
                 }
                 if (!fds.empty()) (void)!::write(fds.front(), said.constData(), std::size_t(said.size()));
@@ -121,7 +133,7 @@ private:
     std::mutex m_mu;
     std::condition_variable m_let;
     bool m_held = false;
-    QByteArray m_package = "kept_app";
+    QByteArray m_package = "kept_app", m_installed, m_offered;
     std::thread m_thread;
 };
 
