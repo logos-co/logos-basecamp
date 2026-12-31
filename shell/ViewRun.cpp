@@ -32,9 +32,13 @@ void ViewRun::shown(const QString& instance) {
     });
 }
 
-void ViewRun::closed() {
+void ViewRun::close(const std::function<void()>& atTheStop) {
     m_shown = false;
     ++m_turn;
+    if (m_instance.isEmpty()) return;
+    const QString instance = std::exchange(m_instance, {});
+    if (atTheStop) atTheStop();
+    if (m_runtime) m_runtime->stopModuleAsync(instance);
 }
 
 void ViewRun::stopEnded(std::function<void()> onceStopped) {

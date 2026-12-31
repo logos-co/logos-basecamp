@@ -235,9 +235,7 @@ public:
 
     void unload() override {
         m_loaded = false;   // first: closing the channel reports the view gone
-        m_run.closed();
         stopView();
-        m_viewInstance.clear();   // the surface's end comes here again, later: that stop would be for whoever has started the view since
         if (m_container) {
             delete m_container;
             m_container = nullptr;
@@ -245,12 +243,7 @@ public:
         }
     }
 
-    void stopView() override {
-        closeChannel();
-        if (m_runtime && !m_viewInstance.isEmpty()) {
-            m_runtime->stopModuleAsync(m_viewInstance);
-        }
-    }
+    void stopView() override { m_run.close([this]() { closeChannel(); }); }
 
     // The channel is closed by its name, so only once the stop is taken: a view that was started again has one of the same name.
     void stopEndedView() override { m_run.stopEnded([this]() { closeChannel(); }); }
@@ -297,6 +290,7 @@ private:
         if (failIfHeldBack(this, m_runtime, m_appName, {viewInst, backendInst})) return;
         m_viewModule = viewMod;
         m_viewInstance = viewInst;
+        m_run.is(viewInst);
         if (m_onClaimed) m_onClaimed(m_appName, viewMod, viewInst, m_backendModule, backendInst);
 
         if (QWidget* existing = m_formA->surfaceWidget(viewMod, viewInst)) {
@@ -474,9 +468,7 @@ public:
             delete m_restartDialog;
             m_restartDialog = nullptr;
         }
-        m_run.closed();
         stopView();
-        m_viewInstance.clear();   // the surface's end comes here again, later: that stop would be for whoever has started the view since
         detachSurfaceSynchronously();
         m_loaded = false;
         if (m_container) {
@@ -486,11 +478,7 @@ public:
         }
     }
 
-    void stopView() override {
-        if (m_runtime && !m_viewInstance.isEmpty()) {
-            m_runtime->stopModuleAsync(m_viewInstance);
-        }
-    }
+    void stopView() override { m_run.close(); }
 
     void stopEndedView() override { m_run.stopEnded(); }
 
@@ -531,6 +519,7 @@ private:
         if (failIfHeldBack(this, m_runtime, m_appName, {viewInst, backendInst})) return;
         m_viewModule = viewMod;
         m_viewInstance = viewInst;
+        m_run.is(viewInst);
         m_backendInstance = backendInst;
         m_packageName = pkgName;
         m_packageVersion = pkgVersion;

@@ -902,5 +902,6 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
   - On Linux a view can end and be started again before the shell has read the first list for it. The shell then takes the new wish for the old
     one.
 - **Verification:** `tst_late_stop` (in `b1-unit-tests`) with a played Runtime, `surface_ownership_test` and `failed_start_test` (in
-  `phase5-e2e-test`), the last with a played `logosd`. Each is red with the stops and the recovery of before.
+  `phase5-e2e-test`), the last with a played `logosd`. Each is red with what it replaces: the late stop, the second stop of a closed app's view,
+  the recovery, and the stop after a failed start.
 - **Status:** built.

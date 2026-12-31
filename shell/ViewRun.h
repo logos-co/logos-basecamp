@@ -1,5 +1,5 @@
 #pragma once
-// The run of an app's view that a surface shows, and the late stop that ends this run and no other [G1501]. On the GUI thread.
+// The run of an app's view that a surface shows, and its stops, which end this run and no other [G1501]. On the GUI thread.
 
 #include "../app/lcn/LateStop.h"
 
@@ -21,11 +21,14 @@ class ViewRun final : public QObject {
 public:
     explicit ViewRun(ShellRuntimeAdapter* runtime, QObject* parent = nullptr, int lookAgainMs = logos::lcn::kLookAgainMs);
 
+    // The instance that the surface opens.
+    void is(const QString& instance) { m_instance = instance; }
+    // The app is closed: whatever the view does, it is stopped. `atTheStop` is called right before, for what else the surface ends then. Both
+    // happen once: a surface comes here again when it is deleted, and the view may be somebody else's by then.
+    void close(const std::function<void()>& atTheStop = {});
     // A view of this instance is there. Which wish it runs by is read now, and once: a later answer can be about a later run.
     void shown(const QString& instance);
     void gone() { m_shown = false; }
-    // The app was closed, and its surface has sent a stop of its own.
-    void closed();
     // Stops the instance if it still has the wish of the run that was shown last. `onceStopped` is called when the
     // Runtime has taken the stop, and not when it has refused it.
     void stopEnded(std::function<void()> onceStopped = {});

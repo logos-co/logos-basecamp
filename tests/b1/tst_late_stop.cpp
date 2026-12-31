@@ -195,10 +195,10 @@ void nothingAfterTheNextViewOrTheEnd() {
         s.runtime.before("list_modules", [](Module& m) { m.comesTo("error"); });
         s.view->gone();
         s.view->stopEnded([&s]() { ++s.channelsClosed; });
-        if (closed) s.view->closed();
+        if (closed) s.view->close();
         else s.view->shown(s.instance);
         runFor(kPauseMs * 10);
-        CHECK(s.runtime.asked("stop_module") == 0 && s.channelsClosed == 0);
+        CHECK(s.runtime.asked("stop_module") == (closed ? 1 : 0) && s.channelsClosed == 0);
     }
     Shell s("there again already", running());
     s.shown();
@@ -206,6 +206,28 @@ void nothingAfterTheNextViewOrTheEnd() {
     s.shown();
     s.ends();
     CHECK(s.runtime.asked("stop_module") == 0);
+}
+
+// The person closes the app. Its surface is told so, and once more when it is deleted, which a nested event loop can hold up for long:
+// somebody has opened the view again by then.
+void aClosedAppIsStoppedOnce() {
+    Shell s("closed, and opened again", running());
+    s.shown();
+    const auto closes = [&s]() { s.view->close([&s]() { ++s.channelsClosed; }); runFor(20); };
+    closes();
+    CHECK(s.runtime.stops() == 1 && !s.runtime.now().wish && s.channelsClosed == 1);
+    bool started = false;
+    s.adapter->startModuleAsync(s.instance, [&](bool ok, const QString&) { started = ok; });
+    assert(comes([&] { return started; }));
+    closes();
+    CHECK(s.runtime.now().state == "ready" && s.runtime.now().wish);
+    CHECK(s.runtime.stops() == 1 && s.channelsClosed == 1);
+    // One that was never shown, since its start failed or took too long, is stopped as well.
+    Shell never("closed before it was shown", running());
+    never.view->is(never.instance);
+    never.view->close();
+    runFor(20);
+    CHECK(never.runtime.stops() == 1);
 }
 
 void anUnreadableListIsReadAgain() {
@@ -257,6 +279,7 @@ int main(int argc, char** argv) {
     anUnknownWishGoesByTheState();
     onlyTheListForItsOwnViewCounts();
     nothingAfterTheNextViewOrTheEnd();
+    aClosedAppIsStoppedOnce();
     anUnreadableListIsReadAgain();
     aRecoveryThatComesTooLateIsAStart();
     if (g_wrong > 0) {
