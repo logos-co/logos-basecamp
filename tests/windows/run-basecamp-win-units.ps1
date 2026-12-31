@@ -11,7 +11,7 @@ param(
 $ErrorActionPreference = "Stop"
 $programs = @("tst_link_activation", "tst_session_renewal", "tst_own_rules", "tst_own_rules_reader", "tst_known_apps", "tst_late_logosd", "tst_launcher_parts",
     "tst_still_starting", "tst_trusted_dialogs", "tst_form_b_trusted_dialog", "tst_store_order", "tst_view_verifier", "tst_thread_end",
-    "tst_consent_prompt", "tst_sheet_gate", "tst_workspace_area", "tst_plan_guards")
+    "tst_consent_prompt", "tst_sheet_gate", "tst_workspace_area", "tst_window_parts", "tst_plan_guards")
 $more = Get-ChildItem $TestsDir -Filter "tst_*.exe" | Where-Object { $programs -notcontains $_.BaseName }
 if ($more) { throw "Not in this script's list: $($more.Name -join ', ')" }
 
@@ -29,7 +29,7 @@ try {
     Copy-Item -Recurse (Join-Path $BundleDir "bin") $WorkDir
     $env:QT_QPA_PLATFORM = "offscreen"
     $env:QT_PLUGIN_PATH = Join-Path $BundleDir "lib\qt-6\plugins"   # the copy has `bin` alone
-    $env:QML_IMPORT_PATH = Join-Path $BundleDir "lib\qt-6\qml"      # the same; tst_workspace_area loads two small QML files
+    $env:QML_IMPORT_PATH = Join-Path $BundleDir "lib\qt-6\qml"      # the same; tst_workspace_area and tst_window_parts load small QML files
     $env:BASECAMP_TEST_Q5_STAGE_DIR = Join-Path $TestsDir "view-package\stage"
     $env:BASECAMP_TEST_QT_VIEW_DECL_CBOR = Join-Path $TestsDir "view-package\qt_view_config.decl.cbor"
     $env:LOGOS_TST_DISK_WITHOUT_LISTS = if ($DiskWithoutLists) { $DiskWithoutLists } else { $null }
