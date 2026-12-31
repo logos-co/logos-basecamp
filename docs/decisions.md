@@ -921,7 +921,8 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
 - **Status:** built. Not run on Windows yet.
 
 ### G1507: A package that the shell does not show as an app can be uninstalled
-- **Kind:** IMPL-DECISION · **Specs:** `PACKAGE MANAGER` §15 (`list_installed_packages`: `identity`, the highest version of a name first),
+- **Kind:** IMPL-DECISION · **Specs:** `PACKAGE MANAGER` §15 (`list_installed_packages`: `identity`, the highest version of a name first;
+  `remove_package`: `package-in-use`), §11 (`resolved_package_dependency`),
   `RUNTIME` §9.3.2 (`module_record` has no package; `91b1e4cd`)
 - **Before:** the shell knew the version of the apps that it shows and of no other package. The uninstall of a package without a view, or of an
   app whose install had stopped before its view had an instance, retired the package's instances and was then refused, since `package remove`
@@ -929,13 +930,17 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
 - **Decision.**
   - **The uninstall and its sheet take the version from the Package Manager's record** where the shell has none. What `openApp` and the apps
     model go by is not changed: such a package is still no app that can be launched.
-  - **Without a version nothing begins.** The app is not closed and no instance is stopped or retired, and the person hears that nothing was
-    removed. The uninstall order asks for the version once more itself. A built-in app has none and is refused as before, but it is not closed
-    any more.
+  - **What the Package Manager would refuse at the end does not begin.** The app is not closed, no instance is stopped or retired, and the
+    person hears why and that nothing was removed: the installed packages have not been read yet, the package is not among them, or another
+    installed package needs it in this version. That is in the records too (`resolved_dependencies`). The uninstall order asks for the version
+    once more itself.
+  - **A built-in app is no package,** whatever its own file says. It is refused as before, but it is not closed any more.
+  - **Of several packages that go together, one that needs another goes before it.**
   - **Of two installed versions the highest goes,** as with the apps that the shell shows. The Runtime's list does not say which version an
-    instance came from.
+    instance came from. So the instances that go are those of the modules that this version declares, whichever version they run.
 - **Limits:** an app whose install stopped in between still cannot be opened or finished from the shell; the person can uninstall it and install
-  it again. After an uninstall of the higher of two versions, the lower one is installed without an instance.
+  it again. After an uninstall of the higher of two versions, the lower one is installed without an instance. That another package needs
+  this one is said after the person's yes and not in the sheet: said before it, each app that asks could learn what is installed.
 - **Verification:** `unread_packages_test` (in `phase5-e2e-test`) with a played `logosd` and `lcn_call`, `uninstall_order_test` (in
   `unit-tests`). Both are red with the uninstall of before.
-- **Status:** built.
+- **Status:** built. Not run on Linux and Windows yet.

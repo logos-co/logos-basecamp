@@ -28,10 +28,17 @@
 #include <QPointer>
 #include <QTimer>
 
+#include <algorithm>
 #include <memory>
 #include <utility>
 
 namespace {
+
+// A record of the Package Manager's, or a dependency in one: whether it is about this package in this version.
+bool isPackage(const QVariantMap& record, const QString& name, const QString& version) {
+    const QVariantMap identity = record.value(QStringLiteral("identity")).toMap();
+    return identity.value(QStringLiteral("package")).toString() == name && identity.value(QStringLiteral("version")).toString() == version;
+}
 
 // [IMPL] The pause before the installed packages are asked for again.
 constexpr int kAskAgainMs = 2000;
@@ -411,7 +418,8 @@ void PackageCoordinator::uninstallEach(QStringList names, QStringList failed,
         finish(failed);
         return;
     }
-    const QString n = names.takeFirst();
+    const auto free = std::find_if(names.cbegin(), names.cend(), [this](const QString& name) { return whyNotRemoved(name).isEmpty(); });
+    const QString n = names.takeAt(free == names.cend() ? 0 : free - names.cbegin());
     QPointer<PackageCoordinator> self(this);
     cascadeUnloadForPackage(n, [self, n, names, failed, finish](bool ok, const QString& err) mutable {
         if (!self) return;
@@ -454,14 +462,12 @@ void PackageCoordinator::refuseConfirmation(const QString& requestId, const QStr
 void PackageCoordinator::cascadeUnloadForPackage(const QString& moduleName,
                                                  std::function<void(bool, const QString&)> done)
 {
-    // Asked before the app is closed: without the version the package cannot be removed, and its instances would go for nothing (G1507).
-    const QString version = installedVersion(moduleName);
-    if (version.isEmpty() && m_coreModuleManager && m_coreModuleManager->lcnRuntime()) {
-        // A built-in app is no package and has none.
-        done(false, m_installTypeByModule.value(moduleName) == QLatin1String("embedded")
-                        ? QStringLiteral("%1 comes with Logos Basecamp and is not uninstalled").arg(moduleName)
-                        : QStringLiteral("Logos Basecamp does not know which version is installed. Nothing was removed; try again in a moment."));
-        return;
+    // Asked before the app is closed (G1507).
+    if (m_coreModuleManager && m_coreModuleManager->lcnRuntime()) {
+        if (const QString why = whyNotRemoved(moduleName); !why.isEmpty()) {
+            done(false, why);
+            return;
+        }
     }
     if (m_uiPluginManager)
         m_uiPluginManager->teardownUiPluginWidget(moduleName);
@@ -472,8 +478,12 @@ void PackageCoordinator::cascadeUnloadForPackage(const QString& moduleName,
         // made from the package's. The steps that wait run away from the GUI thread, as the
         // install's do (Fable's smaller point on 70b4d0a).
         if (auto* lcn = m_coreModuleManager->lcnRuntime()) {
-            lcn->uninstallPackageOffThread(moduleName, version, this,
-                                           std::move(done));
+            const QString version = installedVersion(moduleName);
+            lcn->uninstallPackageOffThread(moduleName, version, this, [this, moduleName, version, done = std::move(done)](bool ok, const QString& error) {
+                // What is gone needs nothing any more, also before the list is read again.
+                if (ok) m_installedPackagesCache.removeIf([&](const QVariant& v) { return isPackage(v.toMap(), moduleName, version); });
+                done(ok, error);
+            });
             return;
         }
     }
@@ -1101,6 +1111,27 @@ QString PackageCoordinator::installedVersion(const QString& name) const
         if (identity.value(QStringLiteral("package")).toString() == name) return identity.value(QStringLiteral("version")).toString();
     }
     return {};
+}
+
+QString PackageCoordinator::whyNotRemoved(const QString& name) const
+{
+    // No package, whatever its own file says.
+    if (m_installTypeByModule.value(name) == QLatin1String("embedded"))
+        return QStringLiteral("%1 comes with Logos Basecamp and is not uninstalled").arg(name);
+    const QString version = installedVersion(name);
+    if (version.isEmpty())
+        return m_dependencyDataReady
+                   ? QStringLiteral("%1 is not among the installed packages. Nothing was removed.").arg(name)
+                   : QStringLiteral("Logos Basecamp does not know which version is installed. Nothing was removed; try again in a moment.");
+    QStringList needing;
+    for (const QVariant& v : m_installedPackagesCache) {
+        const QVariantMap record = v.toMap();
+        for (const QVariant& needed : record.value(QStringLiteral("resolved_dependencies")).toList())
+            if (isPackage(needed.toMap(), name, version))
+                needing << record.value(QStringLiteral("identity")).toMap().value(QStringLiteral("package")).toString();
+    }
+    needing.removeDuplicates();
+    return needing.isEmpty() ? QString() : QStringLiteral("%1 is needed by %2. Nothing was removed.").arg(name, needing.join(QStringLiteral(", ")));
 }
 
 QVariantMap PackageCoordinator::installedRecord(const QString& name) const
