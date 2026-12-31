@@ -82,8 +82,9 @@ QString findLcnbdSchema(const PluginLoadRequest& request)
 // that is said, and nobody is told to remove an app for nothing.
 QString whyItCannotOpen(const PluginLoadRequest& request, const QString& module, const QString& why, bool madeForAnotherCore, bool anotherBuild)
 {
-    const bool own = module == request.backendModule || module == request.backendInstance;
-    const QString called = own ? request.backendModule : module;
+    const bool backend = module == request.backendModule || module == request.backendInstance;
+    const bool own = backend && request.ownBackend;
+    const QString called = backend ? request.backendModule : module;
     if (!madeForAnotherCore) return QStringLiteral("%1 cannot open: %2 did not start: %3").arg(request.name, called, why);
     const QString words =
         !own ? QStringLiteral("This app needs %1, which was made for another version of Logos Core and cannot start here.").arg(called)

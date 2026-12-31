@@ -852,8 +852,8 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
     the modules (`recover_module`) goes by the same rule.
   - **A failure ends in the dialog that each app has which cannot open, and the app's own backend is stopped.** So its wish to run is gone, and
     `logosd` does not try again. That is the module which the installed package's own record has, whatever its name: the Runtime's list does
-    not say which package a module came with. A module of another package is left as it is, since other apps may use it, and so is a start
-    that has not ended yet.
+    not say which package a module came with. A module of another package is left as it is, since other apps may use it: also one that only
+    the app's own files call its backend. And so is a start that has not ended yet.
   - **A start that the Runtime refuses** while it cleans up after a try that failed ends in the same way, with what that try has said.
   - **A module that was built for another version of Logos Core** is known by the text `VERSION_MISMATCH` beside `initialization-failed`. There
     is no class for it, and the text means nothing to a program. So it chooses the words that a person reads, and nothing is done because of it.
@@ -865,7 +865,8 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
     of another package there is no such advice: nothing shows that removing the apps that need it brings another build of it.
   - **The sheet for removing an app says the same,** for every app: Basecamp does not know which of them has kept something.
 - **Limits:** a module that fails to start and is needed by several apps is tried again by `logosd` for as long as its own limit says. The App
-  Manager says the same beside another build of an installed version, and still has no button for it.
+  Manager has a line for another build of an installed version, and no button for it. The line does not show yet: the App Manager's list
+  has the installed build's digest and not the offered one's.
 - **Verification:** `failed_start_test` and `request_end_test` (in `phase5-e2e-test`), the first with a played `logosd`; the published Storage of
   the revision before, by hand.
 - **Status:** built.

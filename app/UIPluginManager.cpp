@@ -306,7 +306,9 @@ void UIPluginManager::loadUiModule(const QString& moduleName)
     request.prefetchModels = meta.value(QStringLiteral("prefetchModels")).toStringList();
     if (isBackendNameFor(moduleName, request.backendModule))
         m_moduleBackends.insert(moduleName, request.backendModule);
-    request.ownBackend = meta.value(QStringLiteral("isQ5View")).toBool();   // PackageCoordinator took it from the package's modules
+    // PackageCoordinator names a backend only from the installed record's modules, or from what comes with Basecamp. Without that name it is
+    // read from the app's own files (`backendModuleOf`, and `basecamp-app.cbor` in PluginLoader), which may name a module of another package.
+    request.ownBackend = meta.value(QStringLiteral("isQ5View")).toBool() && !meta.value(QStringLiteral("backend")).toString().isEmpty();
     request.coreDependencies = meta.value(QStringLiteral("dependencies")).toList();
     request.optionalCoreDependencies = meta.value(QStringLiteral("optionalDependencies")).toList();
 

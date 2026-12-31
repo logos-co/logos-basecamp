@@ -74,15 +74,17 @@ class FailedStartTest : public QObject {
     std::unique_ptr<CoreModuleManager> m_modules;
     std::unique_ptr<UIPluginManager> m_manager;
 
-    void install(const QString& backend, const QVariantList& needs, bool own = true) {
-        const QVariantList installed{QVariantMap{
+    // Without a `backend` the app's own metadata.json names it, if there is one.
+    void install(const QString& backend, const QVariantList& needs, bool packaged = true) {
+        QVariantMap app{
             {QStringLiteral("name"), kApp},
             {QStringLiteral("view"), QStringLiteral("Main.qml")},
-            {QStringLiteral("backend"), backend},
             {QStringLiteral("dependencies"), needs},
-            {QStringLiteral("isQ5View"), own},
+            {QStringLiteral("isQ5View"), packaged},
             {QStringLiteral("installDir"), m_dir->filePath(kApp)},
-            {QStringLiteral("installType"), QStringLiteral("user")}}};
+            {QStringLiteral("installType"), QStringLiteral("user")}};
+        if (!backend.isEmpty()) app.insert(QStringLiteral("backend"), backend);
+        const QVariantList installed{app};
         QVERIFY(QMetaObject::invokeMethod(m_manager.get(), "onUiPluginsFetched", Q_ARG(QVariantList, installed)));
     }
 
@@ -181,12 +183,26 @@ private slots:
     }
 
     // An app that came with no package says itself what its backend is. That one stays as it is.
+    void aBackendOfAnotherPackageIsNotStopped_data() {
+        QTest::addColumn<bool>("packaged");
+        QTest::newRow("a package with a view alone, whose own file names it") << true;
+        QTest::newRow("an app without a package") << false;
+    }
     void aBackendOfAnotherPackageIsNotStopped() {
-        m_logosd->startsAs(kNeeded.toStdString(), kFails);
-        install(kNeeded, {}, false);
+        QFETCH(bool, packaged);
+        m_logosd->startsAs(kNeeded.toStdString(), kForAnother);
+        if (packaged) {
+            QVERIFY(QDir().mkpath(m_dir->filePath(kApp)));
+            QFile f(m_dir->filePath(kApp) + QStringLiteral("/metadata.json"));
+            QVERIFY(f.open(QIODevice::WriteOnly) && f.write("{\"backend\":\"" + kNeeded.toUtf8() + "\"}") > 0);
+        }
+        install(packaged ? QString() : kNeeded, {}, packaged);
         QSignalSpy notice(m_manager.get(), &UIPluginManager::pluginLoadFailedNotice);
         m_manager->loadUiModule(kApp);
         QTRY_COMPARE_WITH_TIMEOUT(notice.count(), 1, 60000);
+        const QString said = notice.first().at(1).toString();
+        QVERIFY2(said.contains(QStringLiteral("This app needs store_module, which was made for another version of Logos Core and cannot start here.\n\n"
+                                              "store_module did not start: ")), qUtf8Printable(said));
         QTest::qWait(200);
         QCOMPARE(m_logosd->stopped(), std::vector<std::string>{});
     }
