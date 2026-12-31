@@ -12,9 +12,12 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <cstring>
+#include <functional>
 #include <map>
+#include <thread>
 
 namespace logos::shell {
 
@@ -474,6 +477,20 @@ std::optional<ShellModuleRecord> ShellRuntimeAdapter::findByModule(const QString
     return std::nullopt;
 }
 
+// All of logosd's connections can be in use, by module starts for example. It says "busy" then at once and has done nothing, so it is asked
+// again until `mostMs` are over [G1483].
+static logos::lcn::CtlReply askWhenFree(const std::function<logos::lcn::CtlReply(int leftMs)>& ask, int mostMs) {
+    using namespace std::chrono;
+    constexpr milliseconds pause(200);
+    const auto end = steady_clock::now() + milliseconds(mostMs);
+    while (true) {
+        const auto left = duration_cast<milliseconds>(end - steady_clock::now());
+        logos::lcn::CtlReply reply = ask(std::max<int>(static_cast<int>(left.count()), 1));
+        if (!reply.is_refused || reply.error_reason != "busy" || steady_clock::now() + pause >= end) return reply;
+        std::this_thread::sleep_for(pause);
+    }
+}
+
 bool executeQuitAction(QuitAction action, logos::lcn::DaemonCtlClient& ctl, const std::string& shellInstance) {
     switch (action) {
         case QuitAction::ShutdownRuntime:
@@ -481,7 +498,7 @@ bool executeQuitAction(QuitAction action, logos::lcn::DaemonCtlClient& ctl, cons
             // directly (`cancelAtClose = false` on `logosctl.sock`) without calling `stop-group("ui")`
             // first — `stop-group("ui")` kills `lcn-qt-host` before returning, which would abort
             // `shutdown_runtime` and strand an orphan `logosd`!
-            return ctl.shutdownRuntime(15000).ok;
+            return askWhenFree([&ctl](int leftMs) { return ctl.shutdownRuntime(leftMs); }, 15000).ok;
         case QuitAction::StopUiGroup: {
             // [B1-B, B1B-R1, D2] External/Remote Form B: leave external `logosd` running and
             // stop group `"ui"` (non-bootstrap views first, `"shell"` last, reaping `lcn-qt-host`),
@@ -521,7 +538,9 @@ void ShellRuntimeAdapter::requestQuit(const QStringList& openViewInstances) {
     // stop of an app waits for it without an end. So it gets neither before it has answered a question that changes nothing [G1483].
     QPointer<ShellRuntimeAdapter> self(this);
     logos::lcn::workers::start([self, sock = m_ctl.socketPath(), openViewInstances]() {
-        const bool answers = logos::lcn::DaemonCtlClient(sock).ping(15000);
+        const Value question = Value::map({Entry{Value::text("op"), Value::text("daemon-info")}});
+        const logos::lcn::DaemonCtlClient ctl(sock);
+        const bool answers = askWhenFree([&](int leftMs) { return ctl.roundTrip(question, leftMs); }, 15000).ok;
         QMetaObject::invokeMethod(qApp, [self, answers, openViewInstances]() {
             if (!self) return;
             if (answers) self->stopViewsAndQuit(openViewInstances);

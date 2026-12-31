@@ -23,6 +23,7 @@
 #include <windows.h>
 #endif
 
+#include "../support/PlayedLogosd.h"
 #include "dialogs/TrustedDialogUtil.h"
 #include "dialogs/WindowRestartDialog.h"
 #include "views/FormBViewManager.h"
@@ -618,6 +619,31 @@ void testAQuitThatFailedCanBeAskedAgain() {
     std::cout << "[PASS] testAQuitThatFailedCanBeAskedAgain\n";
 }
 
+// All of logosd's connections are in use: the Quit asks again, for its question and for the end itself [G1483].
+void testAQuitWaitsForAFreeConnection() {
+    QTemporaryDir tmp;
+    assert(tmp.isValid());
+#if !defined(_WIN32)
+    ::chmod(tmp.path().toUtf8().constData(), 0700);
+#endif
+    const QString sock = tmp.path() + QStringLiteral("/ctl.sock");
+    const std::string path = QDir::toNativeSeparators(sock).toStdString();
+    played::Logosd logosd(sock);
+    logos::shell::ShellRuntimeAdapter adapter({}, path, "managed");
+    int failed = 0;
+    QObject::connect(&adapter, &logos::shell::ShellRuntimeAdapter::quitFailed, [&failed] { ++failed; });
+    logosd.refusals = 3;
+    adapter.requestQuit({});
+    played::until("the Quit", [&] { return failed > 0 || logosd.asked("shutdown_runtime") > 0; });
+    assert(failed == 0 && logosd.asked("daemon-info") == 4 && logosd.asked("shutdown_runtime") == 1);
+
+    logosd.refusals = 2;
+    logos::lcn::DaemonCtlClient ctl(path);
+    assert(logos::shell::executeQuitAction(logos::shell::selectQuitAction(true, true), ctl));
+    assert(logosd.asked("shutdown_runtime") == 4);
+    std::cout << "[PASS] testAQuitWaitsForAFreeConnection\n";
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -630,6 +656,7 @@ int main(int argc, char** argv) {
     testFormBViewManagerLifecycleAndG1109();
     testFormBManagedVsExternalQuitWire();
     testAQuitThatFailedCanBeAskedAgain();
+    testAQuitWaitsForAFreeConnection();
 
     std::cout << "tst_form_b_trusted_dialog: ALL PASSED\n";
     return 0;
