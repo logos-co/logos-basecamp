@@ -18,6 +18,7 @@ from launcher_end import APP, HELD, WORK, Session, main, step, until, window_int
 
 LINK_META = "/share/logos-basecamp/contracts/basecamp_shell_link_meta.json"
 BUILT_INS = ("shell", "intents", "local_store", "https_fetch")
+RENEWED = (*BUILT_INS, "app_manager_ui_backend", "package_manager_ui_backend")   # what a new package() gives another instance
 WITH_A_STATE = ("https_fetch", "intents", "local_store")
 
 # The core's N-1: a state that has moved, and whose new instance has not run yet, cannot move again. Once the core can do
@@ -124,6 +125,28 @@ def modules(session):
     return {m["instance"]: m for m in result(session, "module", "list")["modules"]}
 
 
+def same(got, want):
+    assert got == want, f"{got}, and not {want}"
+
+
+def until_listed(session, what, holds):
+    """Waits until the Runtime's list is so; a failure prints the list that was judged. No order is promised, neither for the built-ins
+    that logosd starts while the window comes, nor for the former ones that the shell removes one by one. So a step names all that it
+    judges and takes none for a sign of another."""
+    end = time.monotonic() + 30
+    while not holds(listed := {i: m["state"] for i, m in modules(session).items()}):
+        assert time.monotonic() < end, f"not in 30 s: {what}: {listed}"
+        time.sleep(0.2)
+
+
+def until_ready(session, *names):
+    until_listed(session, f"{', '.join(names)} run", lambda listed: all(listed.get(n) == "ready" for n in names))
+
+
+def until_gone(session, *names):
+    until_listed(session, f"{', '.join(names)} go", lambda listed: not set(names) & set(listed))
+
+
 @contextlib.contextmanager
 def running(session, app):
     session.app = app
@@ -139,12 +162,9 @@ def starts(session, app, generation):
     """A whole start of this package: every built-in runs under this generation's name, with its state."""
     suffix = "" if generation == 1 else f"_g{generation}"
     with running(session, app):
-        listed = modules(session)
-        for b in ("shell", "intents", "local_store"):
-            assert listed[b + suffix]["state"] == "ready", listed
-        until(30, "it starts", lambda: modules(session)["https_fetch" + suffix]["state"] == "ready")
-    assert instances(session) == {b: b + suffix for b in BUILT_INS}, instances(session)
-    assert states(session) == [b + suffix for b in WITH_A_STATE], states(session)
+        until_ready(session, *(b + suffix for b in BUILT_INS))
+    same(instances(session), {b: b + suffix for b in BUILT_INS})
+    same(states(session), [b + suffix for b in WITH_A_STATE])
     assert not os.path.exists(session.dir + "/basecamp-mark-next.cbor")
 
 
@@ -166,7 +186,7 @@ def test():
         before = os.stat(session.dir + "/daemon-config.cbor").st_mtime_ns
         starts(session, glob.glob(app + "-*")[0], 1)
         assert os.stat(session.dir + "/daemon-config.cbor").st_mtime_ns == before, "written again for nothing"
-        assert not logged(session), logged(session)
+        same(logged(session), [])
 
     @step("the number of the stored forms goes with what a session holds")
     def _(session):
@@ -186,7 +206,8 @@ def test():
         for n, app in ((2, package(2)), (3, package(3)), (4, APP)):
             starts(session, app, n)
             assert configuration(session)["runtime"]["shutdown_grace_ms"] == 9000
-            assert sum("Updated to " in line for line in logged(session)) == n - 1, logged(session)
+            log = logged(session)
+            assert sum("Updated to " in line for line in log) == n - 1, log
         assert len(os.listdir(session.dir + "/former-configurations")) == 1
         starts(session, APP, 4)
 
@@ -210,18 +231,15 @@ def test():
             first = modules(session)["shell"]["provider"]["provider"]
             session.ctl("grant", "issue", "--target", holder, "--contract", contract, "--provider", "shell",
                         *(a for one in ("establish-route", "renew-route", "call") for a in ("--action", one)))
-            assert status() == {first: "active"}, status()
+            same(status(), {first: "active"})
         with running(session, package(2)):
             second = modules(session)["shell_g2"]["provider"]["provider"]
             until(30, "the grant goes over", lambda: status() == {first: "revoked", second: "active"}, every=0.5)
-            # The former parts go; only then may the next step be judged.
-            until(30, "the former shell and local_store go", lambda: not {"shell", "local_store"} & set(modules(session)), every=0.5)
-            assert not {"https_fetch", "app_manager_ui_backend"} & set(modules(session)), modules(session).keys()
+            until_gone(session, *RENEWED)   # only then may the next step be judged
             session.ctl("grant", "revoke", grants()[second][1])
         with running(session, package(3)):
-            until(30, "the former shell and local_store go",
-                  lambda: not {"shell_g2", "local_store_g2"} & set(modules(session)), every=0.5)
-            assert status() == {first: "revoked", second: "revoked"}, status()
+            until_gone(session, *(b + "_g2" for b in RENEWED))   # after the grants
+            same(status(), {first: "revoked", second: "revoked"})
 
     def before_set(session):
         with session.start(HOLD="set", HOLD_S=60) as s:
@@ -262,12 +280,12 @@ def test():
                     "--patch-json", json.dumps({"confirm_requesters": sorted([*own, mine])}))
         for n in (2, 3):
             starts(session, package(n), n)
-            assert sorted(value(f"intents_g{n}")) == sorted([f"{b}_g{n}" for b in own] + [mine]), value(f"intents_g{n}")
-            assert permissions(f"app_manager_ui_backend_g{n}") == [], permissions(f"app_manager_ui_backend_g{n}")
-            assert value(f"shell_g{n}", "window_width") == 1111, value(f"shell_g{n}", "window_width")
+            same(sorted(value(f"intents_g{n}")), sorted([f"{b}_g{n}" for b in own] + [mine]))
+            same(permissions(f"app_manager_ui_backend_g{n}"), [])
+            same(value(f"shell_g{n}", "window_width"), 1111)
+            log = logged(session)
             assert any("Kept as it was set: the permission logos-core-nim.host-ambient of app_manager_ui_backend, the setting "
-                       "confirm_requesters of intents, the setting window_width of shell" in line
-                       for line in logged(session)[-4:]), logged(session)
+                       "confirm_requesters of intents, the setting window_width of shell" in line for line in log[-4:]), log
         with running(session, package(3)):   # and that is what the Runtime has
             assert '"permissions":[]' in session.ctl_out("--json", "permissions", "get", "app_manager_ui_backend_g3").replace(" ", ""), session.told
             now = decoded(bytes.fromhex(result(session, "config", "get", "shell_g3")["state"]["current"]["value"]))[0]
@@ -284,14 +302,13 @@ def test():
         session.ctl("schema", "config-decl", "--cddl", cddl, "--root", "intents_config.config", "--out", declaration)
         after_set(session)
         until(10, "nothing runs", lambda: not session.daemons())
-        assert sorted(value("intents_g4")) == sorted(f"{b}_g4" for b in own), value("intents_g4")
-        assert permissions("app_manager_ui_backend_g4") == [] and left_out() == [("intents", "confirm_requesters")], left_out()
+        same(sorted(value("intents_g4")), sorted(f"{b}_g4" for b in own))
+        same((permissions("app_manager_ui_backend_g4"), left_out()), ([], [("intents", "confirm_requesters")]))
         # The next one takes them again. No state has moved yet, so what has one keeps the name that waits for it.
         with running(session, package(5)):
-            listed = modules(session)
-            assert all(listed[i]["state"] == "ready" for i in ("shell_g5", "intents_g4", "local_store_g4")), listed
-        assert states(session) == [b + "_g4" for b in WITH_A_STATE], states(session)
-        assert mine in value("intents_g4") and left_out() == [], (value("intents_g4"), left_out())
+            until_ready(session, "shell_g5", "intents_g4", "local_store_g4")
+        same(states(session), [b + "_g4" for b in WITH_A_STATE])
+        same((mine in value("intents_g4"), left_out()), (True, []))
 
     @step("a value that no start takes keeps nothing else out, and nothing that the person set")
     def _(session):
@@ -310,8 +327,7 @@ def test():
         given = {i["instance"]: i["provided"] for i in result(session, "state", "show")["instances"]}
         assert given["shell"]["status"] == "refused" and given["shell"]["refusal"], given
         with running(session, package(2)):
-            listed = modules(session)
-            assert all(listed[b + "_g2"]["state"] == "ready" for b in ("shell", "intents", "local_store")), listed
+            until_ready(session, "shell_g2", "intents_g2", "local_store_g2")
             assert '"permissions":[]' in session.ctl_out("--json", "permissions", "get", "https_fetch_g2").replace(" ", ""), session.told
         now = shells("shell_g2")
         assert now["window_width"] == 1111 and not [k for k in now if k.startswith("window_h")], now
@@ -372,7 +388,7 @@ def test():
                 session.nothing_left()
                 # The state is where the running name is, and under that one alone.
                 now = instances(session)
-                assert states(session) == [now[b] for b in WITH_A_STATE], (now, states(session))
+                same(states(session), [now[b] for b in WITH_A_STATE])
 
     def marked(session, part):
         """The directories that have what this test put into the part's state."""
@@ -407,8 +423,8 @@ def test():
             session.ctl("daemon", "stop", "--wait")
             session.nothing_left()
             now = instances(session)
-            assert {b: marked(session, b) for b in WITH_A_STATE} == {b: [now[b]] for b in WITH_A_STATE}, (now, states(session))
-            assert states(session) == [now[b] for b in WITH_A_STATE], (now, states(session))
+            same({b: marked(session, b) for b in WITH_A_STATE}, {b: [now[b]] for b in WITH_A_STATE})
+            same(states(session), [now[b] for b in WITH_A_STATE])
 
     @step("logosd refuses the new configuration: the former one is back")
     def _(session):
@@ -471,7 +487,8 @@ def test():
             with session.start() as second:
                 assert second.exit(90) == 0, second.said()
             assert first.exit(90) == 0, first.said()
-        assert len(session.daemons()) == 1 and len(logged(session)) == 1, logged(session)
+        running_now, log = session.daemons(), logged(session)
+        assert len(running_now) == len(log) == 1, (running_now, log)
         session.ctl("daemon", "stop", "--wait")
         session.nothing_left()
 
@@ -489,7 +506,8 @@ def test():
         for app, more, said in ((same, {"REFUSE": "other_version_started"}, 0), (package(8), {}, 0),
                                 (package(8), {"REFUSE": "other_version_started"}, 1)):
             assert runs(session, app, **more) == before
-            assert sum("Another version" in line for line in logged(session)) == said, logged(session)
+            log = logged(session)
+            assert sum("Another version" in line for line in log) == said, log
         root = json.load(open(APP + LINK_META))["contract_root"]
         assert result(session, "call", "basecamp_shell", "--instance", "shell", "--contract", root, "other_version_started",
                       "version=0.8.0") == {"shown": True}

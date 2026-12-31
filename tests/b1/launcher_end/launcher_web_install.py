@@ -18,7 +18,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from launcher_end import APP, WORK, Session, main, processes, step, until   # noqa: E402
 from launcher_own_rules import write   # noqa: E402
 from launcher_own_rules_apps import APPS, FIRST, MORE, NAME, driver   # noqa: E402
-from launcher_renew import MOVES_AGAIN_UNRUN, instances, modules, package, running   # noqa: E402
+from launcher_renew import BUILT_INS, MOVES_AGAIN_UNRUN, instances, modules, package, running, same, until_ready   # noqa: E402
 
 # From the window to the installed app. The Package Manager's pause after a refused route is 1, 2, 4 … 60 s.
 AT_ONCE_S = 12.0
@@ -163,7 +163,7 @@ def test():
     def _(session):
         prepared(session)
         with web_server() as web, running(session, APP):
-            until(20, "it runs", lambda: fetch(session)["state"] == "ready")
+            until_ready(session, *BUILT_INS)
             before = {i: m["state"] for i, m in modules(session).items()}
             hosts = {p for p, (_, c) in processes().items() if "logos-module-host" in c}
             session.ctl("module", "stop", FETCH, "--instance", fetch(session)["instance"])
@@ -176,7 +176,7 @@ def test():
             os.kill(mine.pop(), signal.SIGKILL)
             until(10, "logosd sees it", lambda: fetch(session)["state"] != "ready", every=0.02)
             until(30, "it is back", lambda: fetch(session)["state"] == "ready")
-            assert {i: m["state"] for i, m in modules(session).items()} == before
+            same({i: m["state"] for i, m in modules(session).items()}, before)
             web.catalog(session)
             install(session)
 
