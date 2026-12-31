@@ -204,6 +204,7 @@ private slots:
         QTest::qWait(5000);
         QVERIFY2(heart.longest() < 1000, qPrintable(QStringLiteral("the window stood still for %1 ms").arg(heart.longest())));
         QCOMPARE(s.logosd->asked("start_module"), 1);
+        QCOMPARE(s.logosd->deadlineOf("start_module"), std::uint64_t(30000));   // as long as Basecamp waits
 
         // What it says in the end is on the page, and the window ends while the next start waits.
         s.logosd->setModules({"intents_module", "first_module", "second_module"});

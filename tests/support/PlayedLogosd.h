@@ -35,6 +35,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
+#include <map>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -156,6 +157,12 @@ public:
         std::lock_guard<std::mutex> lock(m_mu);
         return static_cast<int>(std::count(m_asked.begin(), m_asked.end(), what));
     }
+    // How long this may take, as who asked last has said it; 0 when they have not.
+    std::uint64_t deadlineOf(const std::string& what) {
+        std::lock_guard<std::mutex> lock(m_mu);
+        const auto it = m_deadlines.find(what);
+        return it == m_deadlines.end() ? 0u : it->second;
+    }
 
 private:
     static bool readAll(Socket s, std::uint8_t* to, std::size_t n) {
@@ -181,6 +188,8 @@ private:
         {
             std::unique_lock<std::mutex> lock(m_mu);
             m_asked.push_back(what);
+            const Value* deadline = command->find("deadline_ms");
+            m_deadlines[what] = deadline ? deadline->arg() : 0u;
             for (const std::string& m : m_modules)
                 modules.push_back(Value::map({field("instance", Value::text(m)), field("module", Value::text(m)), field("state", Value::text("ready"))}));
             const bool next = std::exchange(m_next, false);
@@ -219,6 +228,7 @@ private:
     std::string m_heldOne;
     std::vector<std::string> m_modules{"basecamp_view"};
     std::vector<std::string> m_asked;
+    std::map<std::string, std::uint64_t> m_deadlines;
     std::thread m_accepts;
     std::vector<std::thread> m_each;
 };

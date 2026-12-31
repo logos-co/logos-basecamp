@@ -1335,11 +1335,9 @@ bool LcnCoreRuntime::loadModule(const QString& name, LoadPolicy /*policy*/) {
     if (!instId.isEmpty()) {
         entries.push_back(Entry{Value::text("instance"), Value::text(instId.toStdString())});
     }
-    const CtlReply rep = DaemonCtlClient(node).rcCallValue(
-        "start_module",
-        Value::map(std::move(entries)),
-        std::nullopt,
-        30000);
+    // logosd serves few connections at a time, so it holds this one no longer than Basecamp waits. The start itself goes on.
+    constexpr int kStartWaitMs = 30000;
+    const CtlReply rep = DaemonCtlClient(node).rcCallValue("start_module", Value::map(std::move(entries)), kStartWaitMs, kStartWaitMs);
     QString why;
     if (!rep.ok) {
         why = QString::fromStdString(rep.error_message);
