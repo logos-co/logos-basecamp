@@ -64,6 +64,7 @@ struct TheWindow {
         qml.write("import QtQuick\nimport QtQuick.Controls.Basic\n" + content);
         qml.close();
         page->setSource(QUrl::fromLocalFile(qml.fileName()));
+        if (page->status() != QQuickWidget::Ready) qFatal("the test's own page does not load; are Qt's QML modules there?");
     }
     template <typename View = AppView>
     View* open(const QString& app)
