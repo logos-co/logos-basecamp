@@ -167,6 +167,10 @@ TrustedDialogsController::TrustedDialogsController(MainUIBackend* backend,
         }
         spec.requestId = plan.value(QStringLiteral("requestId")).toString();
         spec.stoppedModules = plan.value(QStringLiteral("stops")).toStringList();
+        // The Runtime gives a removed instance's data to no other one (RUNTIME, retirement). Whether an app has kept any is not known here.
+        spec.retainedDataNotice = spec.targets.size() > 1
+            ? QStringLiteral("What these apps have kept stays on this computer, but new installs do not get it.")
+            : QStringLiteral("What this app has kept stays on this computer, but a new install does not get it.");
 
         auto* dlg = new TrustedUninstallDialog(spec, m_parentWindow, m_hostTable);
         if (!dlg->isTrusted()) {

@@ -857,7 +857,9 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
     If the text changes one day, the person reads the class and the text as they are.
   - **The words name the way out and what it costs:** uninstall the app and install it again, and the new install starts without what the app has
     kept. A removed instance's data stays on the disk, and the Runtime gives it to no other instance.
+  - **The sheet for removing an app says the same,** for every app: Basecamp does not know which of them has kept something.
 - **Limits:** a module that fails to start and is needed by several apps is tried again by `logosd` for as long as its own limit says. The App
   Manager says the same beside another build of an installed version, and still has no button for it.
-- **Verification:** `failed_start_test` (in `phase5-e2e-test`) with a played `logosd`; the published Storage of the revision before, by hand.
+- **Verification:** `failed_start_test` and `request_end_test` (in `phase5-e2e-test`), the first with a played `logosd`; the published Storage of
+  the revision before, by hand.
 - **Status:** built.

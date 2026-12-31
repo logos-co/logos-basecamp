@@ -590,6 +590,31 @@ private slots:
         QCOMPARE(on, QStringList());
     }
 
+    // The Runtime gives a removed instance's data to no other one. That is said before the yes, and not when modules are only stopped.
+    void aSheetForRemovingSaysWhatANewInstallDoesNotGet_data()
+    {
+        QTest::addColumn<QStringList>("packages");
+        QTest::addColumn<QString>("says");
+        QTest::newRow("one") << QStringList{QStringLiteral("chat_ui")}
+            << QStringLiteral("What this app has kept stays on this computer, but a new install does not get it.");
+        QTest::newRow("several") << QStringList{QStringLiteral("chat_ui"), QStringLiteral("notes_ui")}
+            << QStringLiteral("What these apps have kept stays on this computer, but new installs do not get it.");
+        QTest::newRow("modules are stopped") << QStringList() << QString();
+    }
+    void aSheetForRemovingSaysWhatANewInstallDoesNotGet()
+    {
+        QFETCH(QStringList, packages);
+        QFETCH(QString, says);
+        if (packages.isEmpty())
+            emit m_window->unloadCascadeConfirmationRequested(QStringLiteral("wallet_module"), {QStringLiteral("wallet_ui")});
+        else
+            emit m_window->uninstallPlanRequested({{QStringLiteral("batch"), packages}, {QStringLiteral("multi"), packages.size() > 1}});
+        QTRY_COMPARE(sheets().size(), 1);
+        const auto* notice = sheets().first()->findChild<QLabel*>(QStringLiteral("trustedUninstallRetainedNotice"));
+        QCOMPARE(notice ? notice->text() : QString(), says);
+        QVERIFY(!notice || notice->isVisible());
+    }
+
     // Each plan of an uninstall has its request's id, that for several packages too, which only an app in the shell asks for.
     void aPlanNamesItsRequest_data()
     {
