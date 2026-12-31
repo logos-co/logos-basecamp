@@ -1,0 +1,268 @@
+// What Basecamp stops when an app's view has ended (shell/ViewRun.h), and how an app opens again whose view stands in `error`: over a
+// Runtime that is played, with somebody who starts the view meanwhile [G1501].
+#undef NDEBUG
+#include "../support/PlayedRuntimeControl.h"
+
+#include "ShellRuntimeAdapter.h"
+#include "ViewRun.h"
+#include "lcn/WorkerThreads.h"
+
+#include <QCoreApplication>
+#include <QElapsedTimer>
+#include <QEventLoop>
+#include <QStringList>
+#include <QThread>
+
+#include <cassert>
+#include <iostream>
+#include <memory>
+
+using logos::lcn::lateStop;
+using logos::lcn::LateStop;
+using logos::shell::ShellRuntimeAdapter;
+using logos::shell::ViewRun;
+using Module = played::RuntimeControl::Module;
+
+namespace {
+
+constexpr int kPauseMs = 20;
+QStringList g_log;
+const char* g_case = "";
+
+#define CHECK(is)                                                                                                             \
+    do {                                                                                                                      \
+        if (!(is)) {                                                                                                          \
+            std::cerr << __FILE__ << ":" << __LINE__ << ": " << g_case << ": not so: " #is "\n" << qPrintable(g_log.join('\n')) << "\n"; \
+            ++g_wrong;                                                                                                        \
+        }                                                                                                                     \
+    } while (false)
+int g_wrong = 0;
+
+void runFor(int ms) {
+    QElapsedTimer t;
+    t.start();
+    while (t.elapsed() < ms) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 5);
+        QThread::msleep(1);
+    }
+}
+template <class F>
+bool comes(F&& is, int ms = 5000) {
+    QElapsedTimer t;
+    t.start();
+    while (!is()) {
+        if (t.elapsed() > ms) return false;
+        runFor(1);
+    }
+    return true;
+}
+
+// The shell, with one app whose view ran and was shown.
+struct Shell {
+    played::RuntimeControl runtime;
+    logos::sdk::LazyServiceThread service;
+    std::shared_ptr<logos::sdk::ReleaseSet> releases = std::make_shared<logos::sdk::ReleaseSet>();
+    std::unique_ptr<ShellRuntimeAdapter> adapter;
+    std::unique_ptr<ViewRun> view;
+    int channelsClosed = 0;
+    const QString instance;
+
+    explicit Shell(const char* name, Module at) : runtime(at), instance(QString::fromStdString(at.instance)) {
+        g_case = name;
+        g_log.clear();
+        adapter = std::make_unique<ShellRuntimeAdapter>(logos::sdk::RouteSet::from_raw(&runtime.binding, releases, &service, nullptr),
+                                                        "/nowhere/none.sock", "external", nullptr, true);
+        view = std::make_unique<ViewRun>(adapter.get(), nullptr, kPauseMs);
+    }
+    ~Shell() {
+        view.reset();
+        adapter.reset();
+        assert(logos::lcn::workers::waitAll(5000));
+        releases->sweep_all();
+        service.close();
+    }
+    void shown() {
+        const int lists = runtime.asked("list_modules");
+        view->shown(instance);
+        assert(comes([&] { return runtime.asked("list_modules") == lists + 1; }));
+        runFor(10);
+    }
+    void ends() {
+        view->stopEnded([this]() { ++channelsClosed; });
+        runFor(kPauseMs * (logos::lcn::kMostLooks + 4));
+    }
+};
+
+Module running() {
+    Module m;
+    m.started();
+    return m;
+}
+
+void theRule() {
+    g_case = "the rule";
+    CHECK(lateStop({}, false, 7u) == LateStop::Leave);        // stopped already, or not there
+    CHECK(lateStop({}, true, {}) == LateStop::Leave);
+    CHECK(lateStop(7u, true, 7u) == LateStop::Send);
+    CHECK(lateStop(7u, false, 7u) == LateStop::Send);         // a try of logosd's own
+    CHECK(lateStop(9u, false, 7u) == LateStop::Leave);        // somebody's start
+    CHECK(lateStop(9u, true, 7u) == LateStop::Leave);
+    CHECK(lateStop(9u, true, {}) == LateStop::Send);
+    CHECK(lateStop(9u, false, {}) == LateStop::LookAgain);
+}
+
+void aViewThatFailedIsStopped() {
+    Shell s("a view that failed", running());
+    s.shown();
+    s.runtime.before("list_modules", [](Module& m) { m.comesTo("error"); });
+    s.view->gone();
+    s.ends();
+    CHECK(s.runtime.stops() == 1 && !s.runtime.now().wish);
+    CHECK(s.channelsClosed == 1);
+    CHECK(g_log.filter(QStringLiteral("it is stopped (state error wish 2 ended 2 revision 4 )")).size() == 1);
+}
+
+void logosdsOwnTryIsStoppedToo() {
+    Shell s("logosd tries on", running());
+    s.shown();
+    s.runtime.before("list_modules", [](Module& m) { m.comesTo("error"); m.comesTo("loaded"); });
+    // It goes on while Basecamp's stop is under way: twice too old, then right.
+    for (const char* next : {"ready", "error"}) s.runtime.before("stop_module", [next](Module& m) { m.comesTo(next); });
+    s.view->gone();
+    s.ends();
+    CHECK(s.runtime.asked("stop_module") == 3 && s.runtime.stops() == 1 && !s.runtime.now().wish && s.channelsClosed == 1);
+    CHECK(g_log.filter(QStringLiteral("it is stopped (state loaded")).size() == 1);
+}
+
+void somebodysStartStays(const char* name, const char* rightBefore) {
+    Shell s(name, running());
+    s.shown();
+    s.runtime.before(rightBefore, [](Module& m) { m.stopped(); m.started(); });
+    s.view->gone();
+    s.ends();
+    CHECK(s.runtime.now().state == "ready" && s.runtime.now().wish);
+    CHECK(s.runtime.stops() == 0 && s.channelsClosed == 0);
+    CHECK(g_log.filter(QStringLiteral("it is left as it is")).size() == 1);
+}
+
+void aStoppedViewIsLeft() {
+    Shell s("stopped by command", running());
+    s.shown();
+    s.runtime.before("list_modules", [](Module& m) { m.stopped(); });
+    s.view->gone();
+    s.ends();
+    CHECK(s.runtime.asked("stop_module") == 0 && s.channelsClosed == 0);
+}
+
+// The view ended before the first list came, or that list never came.
+void anUnknownWishGoesByTheState() {
+    for (const bool failed : {true, false}) {
+        Shell s(failed ? "unknown, failed" : "unknown, runs", running());
+        s.runtime.failNext("list_modules");
+        s.shown();
+        if (failed) s.runtime.before("list_modules", [](Module& m) { m.comesTo("error"); });
+        s.view->gone();
+        s.ends();
+        CHECK(s.runtime.stops() == (failed ? 1 : 0));
+        CHECK(s.runtime.asked("list_modules") == 1 + (failed ? 1 : logos::lcn::kMostLooks));
+        CHECK(g_log.filter(QStringLiteral("is not stopped: it runs, and by whose wish")).size() == (failed ? 0 : 1));
+    }
+    // It fails a moment later, and logosd makes no try before Basecamp looks again.
+    Shell s("unknown, fails later", running());
+    s.runtime.failNext("list_modules");
+    s.shown();
+    s.runtime.before("list_modules", [](Module&) {});
+    s.runtime.before("list_modules", [](Module& m) { m.comesTo("error"); });
+    s.view->gone();
+    s.ends();
+    CHECK(s.runtime.stops() == 1 && s.runtime.asked("list_modules") == 3);
+}
+
+// The number of a later run is never taken for that of the view that ended.
+void onlyTheListForItsOwnViewCounts() {
+    Shell s("ended before the first list", running());
+    s.runtime.before("list_modules", [](Module& m) { m.stopped(); m.started(); });
+    s.view->shown(s.instance);
+    s.view->gone();
+    s.ends();
+    CHECK(s.runtime.stops() == 0 && s.runtime.now().wish);
+}
+
+void nothingAfterTheNextViewOrTheEnd() {
+    for (const bool closed : {false, true}) {
+        Shell s(closed ? "closed meanwhile" : "shown again meanwhile", running());
+        s.shown();
+        s.runtime.before("list_modules", [](Module& m) { m.comesTo("error"); });
+        s.view->gone();
+        s.view->stopEnded([&s]() { ++s.channelsClosed; });
+        if (closed) s.view->closed();
+        else s.view->shown(s.instance);
+        runFor(kPauseMs * 10);
+        CHECK(s.runtime.asked("stop_module") == 0 && s.channelsClosed == 0);
+    }
+    Shell s("there again already", running());
+    s.shown();
+    s.view->gone();
+    s.shown();
+    s.ends();
+    CHECK(s.runtime.asked("stop_module") == 0);
+}
+
+void anUnreadableListIsReadAgain() {
+    Shell s("no list at first", running());
+    s.shown();
+    s.runtime.failNext("list_modules");
+    s.runtime.before("list_modules", [](Module& m) { m.comesTo("error"); });
+    s.view->gone();
+    s.ends();
+    CHECK(s.runtime.stops() == 1);
+}
+
+// The person restarts an app whose view stands in `error`. Its old surface sends a stop, and the new one reads the list before that has
+// been carried out: the recovery names a revision that is gone.
+void aRecoveryThatComesTooLateIsAStart() {
+    struct Row { const char* name; std::function<void(Module&)> meanwhile; int recoveries, starts; };
+    const Row rows[] = {
+        {"nothing came between", [](Module&) {}, 1, 0},
+        {"its stop came between", [](Module& m) { m.stopped(); }, 1, 1},
+        {"a try of logosd's failed between", [](Module& m) { m.comesTo("loaded"); m.comesTo("error"); }, 2, 0},
+        {"somebody started it between", [](Module& m) { m.stopped(); m.started(); }, 1, 1},
+    };
+    for (const Row& row : rows) {
+        Module failed = running();
+        failed.comesTo("error");
+        Shell s(row.name, failed);
+        bool listed = false, answered = false, runs = false;
+        s.adapter->refreshModulesAsync([&](bool) { listed = true; });
+        assert(comes([&] { return listed; }));
+        s.runtime.before("recover_module", row.meanwhile);
+        s.adapter->recoverModuleAsync(s.instance, [&](bool ok, const QString&) { answered = true; runs = ok; });
+        CHECK(comes([&] { return answered; }, 2000) && runs);
+        CHECK(s.runtime.now().state == "ready");
+        CHECK(s.runtime.asked("recover_module") == row.recoveries && s.runtime.asked("start_module") == row.starts);
+    }
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    QCoreApplication app(argc, argv);
+    qInstallMessageHandler([](QtMsgType, const QMessageLogContext&, const QString& line) { g_log << line; });
+    theRule();
+    aViewThatFailedIsStopped();
+    logosdsOwnTryIsStoppedToo();
+    somebodysStartStays("started again before the look", "list_modules");
+    somebodysStartStays("started again before the stop", "stop_module");
+    aStoppedViewIsLeft();
+    anUnknownWishGoesByTheState();
+    onlyTheListForItsOwnViewCounts();
+    nothingAfterTheNextViewOrTheEnd();
+    anUnreadableListIsReadAgain();
+    aRecoveryThatComesTooLateIsAStart();
+    if (g_wrong > 0) {
+        std::cerr << "tst_late_stop: " << g_wrong << " WRONG\n";
+        return 1;
+    }
+    std::cout << "tst_late_stop: ALL PASSED\n";
+    return 0;
+}

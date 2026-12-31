@@ -136,6 +136,7 @@ set(LCN_RUNTIME_SOURCES
     lcn/ConsentPromptService.cpp
     lcn/ViewPackageVerifier.h
     lcn/ViewPackageVerifier.cpp
+    lcn/LateStop.h
     lcn/LcnCoreRuntime.h
     lcn/LcnCoreRuntime.cpp
     lcn/OfflineCatalogue.h

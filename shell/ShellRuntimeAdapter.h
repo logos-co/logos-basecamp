@@ -78,6 +78,7 @@ struct ShellModuleRecord {
     QString packageVersion;
     QString providerId;
     std::uint64_t executionRevision = 0;
+    std::optional<std::uint64_t> intentRevision;   // of the wish that it runs; none: nobody has one
     bool running = false;
 };
 
@@ -98,6 +99,8 @@ public:
                             true
 #endif
     );
+    // The same over another way to the Runtime: a played one, in the tests.
+    ShellRuntimeAdapter(logos::sdk::RouteSet routes, std::string ctlSocketPath, std::string nodeMode, QObject* parent, bool useFormBGroup);
     ~ShellRuntimeAdapter() override;
 
     void setUseFormBGroup(bool enabled) noexcept { m_useFormBGroup = enabled; }
@@ -130,10 +133,15 @@ public:
     // A start or a recovery that began and failed is not `ok` either: `error` is then the failure's class, else the Runtime's words.
     void startModuleAsync(const QString& instanceId,
                           std::function<void(bool ok, const QString& error)> onDone = {});
+    // With `onlyAt` it stops what the list has shown with this revision, or nothing: `error` is `kStaleRevision` then (LateStop.h).
     void stopModuleAsync(const QString& instanceId,
-                         std::function<void(bool ok, const QString& error)> onDone = {});
+                         std::function<void(bool ok, const QString& error)> onDone = {},
+                         std::optional<std::uint64_t> onlyAt = std::nullopt);
+    // A recovery names the revision that the list has shown. When that is too old, the list is read again, and what is there then says
+    // whether it takes a recovery or a start: once, and the second answer is the answer [G1501].
     void recoverModuleAsync(const QString& instanceId,
-                            std::function<void(bool ok, const QString& error)> onDone = {});
+                            std::function<void(bool ok, const QString& error)> onDone = {},
+                            bool againIfStale = true);
     // [RUN-0994, RUN-0995, LFB-C4] Queries `get_execution_summary` to determine authoritatively
     // whether `instanceId` is backed by a package (`selection.package.{package, version}`) or is
     // a non-package offline built-in (`pkgName.isEmpty()`). Fails closed on RC/decode error.

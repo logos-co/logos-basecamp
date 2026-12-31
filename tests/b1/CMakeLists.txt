@@ -487,6 +487,30 @@ target_link_libraries(tst_window_end PRIVATE
 )
 add_test(NAME tst_window_end COMMAND tst_window_end)
 
+# 7b. tst_late_stop (what is stopped when an app's view has ended, and an app that opens again: over a Runtime that is played)
+add_executable(tst_late_stop
+    tst_late_stop.cpp
+    ../support/PlayedRuntimeControl.h
+    ../../app/lcn/DaemonCtlClient.cpp
+    ../../app/lcn/LateStop.h
+    ../../app/lcn/WorkerThreads.cpp
+    ../../shell/ShellRoutes.h
+    ../../shell/ShellRoutes.cpp
+    ../../shell/ShellRuntimeAdapter.h
+    ../../shell/ShellRuntimeAdapter.cpp
+    ../../shell/ViewRun.h
+    ../../shell/ViewRun.cpp
+)
+target_include_directories(tst_late_stop PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../app"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../shell"
+)
+target_link_libraries(tst_late_stop PRIVATE Lcn::route_keeper LogosSdk::sdk Qt6::Core)
+if(WIN32)
+    target_link_libraries(tst_late_stop PRIVATE ws2_32 advapi32 bcrypt)
+endif()
+add_test(NAME tst_late_stop COMMAND tst_late_stop)
+
 # 8. tst_shell_routes (what the shell keeps open at its Runtime: over a Runtime that is played)
 if(LCN_ROUTE_KEEPER_TESTS)
     add_executable(tst_shell_routes

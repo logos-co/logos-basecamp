@@ -55,6 +55,7 @@ public:
         delete m_container;
     }
     void stopView() override { ++m_record->stops; }
+    void stopEndedView() override { ++m_record->stops; }
 
     void becomeReady() {
         m_loaded = true;
@@ -214,6 +215,17 @@ private slots:
         QCOMPARE(changed.count(), 1);
         QCOMPARE(shown.count(), 1);   // the window takes the panel away then
         QCOMPARE(shown.first().at(0).value<QWidget*>(), tab);
+    }
+
+    // The same before Basecamp has come to stop the view that ended: the new run is somebody's, and the stop would end it [G1501].
+    void aViewThatIsStartedAgainAtOnceIsNotStopped() {
+        m_surface->becomeReady();
+        m_surface->crash();
+        m_surface->becomeReady();
+        letTheLoopRun();
+        QCOMPARE(m_record->stops, 0);
+        QVERIFY(m_manager->stoppedApps().isEmpty());
+        QCOMPARE(m_manager->surfaceFor(kApp), m_surface.data());
     }
 
     void anOldViewTakesNothingFromTheOneAfterIt_data() {

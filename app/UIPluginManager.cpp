@@ -67,7 +67,8 @@ UIPluginManager::UIPluginManager(CoreModuleManager* coreModuleManager,
                 QPointer<logos::views::IViewSurfaceHost> surface = m_surfaces.value(name);
                 QMetaObject::invokeMethod(this, [this, name, surface] {
                     if (!surface || m_surfaces.value(name) != surface.data()) return;
-                    surface->stopView();
+                    if (!m_stoppedApps.contains(name)) return;   // started again meanwhile, and its view is there
+                    surface->stopEndedView();
                     if (m_coreModuleManager)
                         if (auto* lcn = m_coreModuleManager->lcnRuntime()) lcn->closeAppView(name);
                 }, Qt::QueuedConnection);

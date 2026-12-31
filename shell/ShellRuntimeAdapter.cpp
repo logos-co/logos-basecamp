@@ -1,5 +1,6 @@
 #include "ShellRuntimeAdapter.h"
 
+#include "../app/lcn/LateStop.h"
 #include "../app/lcn/WindowRestart.h"
 #include "../app/lcn/WorkerThreads.h"
 
@@ -50,8 +51,15 @@ ShellRuntimeAdapter::ShellRuntimeAdapter(const logos::sdk::Services& services,
                                          std::string nodeMode,
                                          QObject* parent,
                                          bool useFormBGroup)
+    : ShellRuntimeAdapter(logos::sdk::RouteSet::create(services), std::move(ctlSocketPath), std::move(nodeMode), parent, useFormBGroup) {}
+
+ShellRuntimeAdapter::ShellRuntimeAdapter(logos::sdk::RouteSet routes,
+                                         std::string ctlSocketPath,
+                                         std::string nodeMode,
+                                         QObject* parent,
+                                         bool useFormBGroup)
     : QObject(parent),
-      m_routes(logos::sdk::RouteSet::create(services)),
+      m_routes(std::move(routes)),
       m_ctl(std::move(ctlSocketPath)),
       m_nodeMode(std::move(nodeMode)),
       m_useFormBGroup(useFormBGroup) {}
@@ -239,6 +247,7 @@ void ShellRuntimeAdapter::parseModulesList(std::span<const std::uint8_t> cborByt
             if (const Value* rev = exec->find("revision"); rev && rev->is(Kind::Uint)) {
                 r.executionRevision = rev->arg();
             }
+            if (const Value* wish = exec->find("intent_revision"); wish && wish->is(Kind::Uint)) r.intentRevision = wish->arg();
         }
         r.running = (r.state == QLatin1String("ready") || r.state == QLatin1String("loaded"));
         next.push_back(std::move(r));
@@ -330,7 +339,8 @@ void ShellRuntimeAdapter::answerStart(bool ok, const std::vector<std::uint8_t>& 
 }
 
 void ShellRuntimeAdapter::stopModuleAsync(const QString& instanceId,
-                                          std::function<void(bool ok, const QString& error)> onDone) {
+                                          std::function<void(bool ok, const QString& error)> onDone,
+                                          std::optional<std::uint64_t> onlyAt) {
     QString modName = instanceId;
     QString instId = QString::fromStdString(m_names.present(instanceId.toStdString()));
     if (auto rec = findByInstance(instanceId)) {
@@ -340,23 +350,26 @@ void ShellRuntimeAdapter::stopModuleAsync(const QString& instanceId,
         if (!byMod->module.isEmpty()) modName = byMod->module;
         if (!byMod->instance.isEmpty()) instId = byMod->instance;
     }
-    Value params = Value::map({
+    std::vector<Entry> params{
         Entry{Value::text("instance"), Value::text(instId.toStdString())},
         Entry{Value::text("module"), Value::text(modName.toStdString())},
-    });
-    submitRcCall("stop_module", params,
-                 [instId, modName, onDone = std::move(onDone)](bool ok, std::vector<std::uint8_t>, std::string err) {
+    };
+    if (onlyAt) params.push_back(Entry{Value::text("expected_execution_revision"), Value::uint(*onlyAt)});
+    submitRcCall("stop_module", Value::map(std::move(params)),
+                 [instId, modName, onDone = std::move(onDone)](bool ok, std::vector<std::uint8_t> answer, std::string err) {
                      if (!ok) {
                          qWarning().noquote() << "basecamp_shell: stop_module failed for"
                                               << modName << "(" << instId << "):"
                                               << QString::fromStdString(err);
                      }
-                     if (onDone) onDone(ok, QString::fromStdString(err));
+                     const QString refusal = ok ? readStartAnswer(answer).refusal : QString::fromStdString(err);
+                     if (onDone) onDone(ok && refusal.isEmpty(), refusal);
                  });
 }
 
 void ShellRuntimeAdapter::recoverModuleAsync(const QString& instanceId,
-                                             std::function<void(bool ok, const QString& error)> onDone) {
+                                             std::function<void(bool ok, const QString& error)> onDone,
+                                             bool againIfStale) {
     QString modName = instanceId;
     QString instId = QString::fromStdString(m_names.present(instanceId.toStdString()));
     std::uint64_t execRev = 0;
@@ -379,11 +392,21 @@ void ShellRuntimeAdapter::recoverModuleAsync(const QString& instanceId,
         Entry{Value::text("module"), Value::text(modName.toStdString())},
     });
     submitRcCall("recover_module", params,
-                 [this, instId, modName, onDone = std::move(onDone)](bool ok, std::vector<std::uint8_t> answer, std::string err) {
+                 [this, instId, modName, onDone = std::move(onDone), againIfStale](bool ok, std::vector<std::uint8_t> answer, std::string err) {
                      if (!ok) {
                          qWarning().noquote() << "basecamp_shell: recover_module failed for"
                                               << modName << "(" << instId << "):"
                                               << QString::fromStdString(err);
+                     } else if (againIfStale && readStartAnswer(answer).refusal == QLatin1String(logos::lcn::kStaleRevision)) {
+                         refreshModulesAsync([this, instId, onDone](bool) {
+                             const auto now = findByInstance(instId);
+                             const bool failed = now && now->state == QLatin1String("error") && now->intentRevision;
+                             qInfo().noquote() << "basecamp_shell:" << instId << "has changed meanwhile:"
+                                               << (failed ? "it is recovered as it is now" : "it is started");
+                             if (failed) recoverModuleAsync(instId, onDone, false);
+                             else startModuleAsync(instId, onDone);
+                         });
+                         return;
                      }
                      answerStart(ok, answer, QString::fromStdString(err), instId, onDone);
                  });

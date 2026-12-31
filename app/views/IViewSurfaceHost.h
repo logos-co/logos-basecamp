@@ -101,6 +101,10 @@ public:
     // unload() still ends the rest, and the widget goes with the app.
     virtual void stopView() = 0;
 
+    // The same for a view that has ended by itself or by command, some time after that: a surface whose view may have been started again
+    // by somebody meanwhile leaves that run alone [G1501].
+    virtual void stopEndedView() { stopView(); }
+
 signals:
     void surfaceReady(const QString& appName, QWidget* widget);
     void surfaceFailed(const QString& appName, const QString& error);

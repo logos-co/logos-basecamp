@@ -96,6 +96,8 @@ add_library(basecamp_shell SHARED
     ShellRuntimeAdapter.h
     ShellRuntimeAdapter.cpp
     SharedWindowOpening.h
+    ViewRun.h
+    ViewRun.cpp
     WindowEnd.h
 
     ../app/window.h
@@ -151,6 +153,7 @@ add_library(basecamp_shell SHARED
     ../app/lcn/ConsentPromptService.cpp
     ../app/lcn/ViewPackageVerifier.h
     ../app/lcn/ViewPackageVerifier.cpp
+    ../app/lcn/LateStop.h
     ../app/lcn/LcnCoreRuntime.h
     ../app/lcn/LcnCoreRuntime.cpp
     ../app/lcn/OfflineCatalogue.h

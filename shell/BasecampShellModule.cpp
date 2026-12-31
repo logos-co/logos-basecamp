@@ -1,6 +1,7 @@
 #include "BasecampShellModule.h"
 #include "ShellRuntimeAdapter.h"
 #include "SharedWindowOpening.h"
+#include "ViewRun.h"
 #include "WindowEnd.h"
 
 #include "../app/MainUIBackend.h"
@@ -178,6 +179,7 @@ public:
         : logos::views::IViewSurfaceHost(parent),
           m_formA(formA),
           m_runtime(runtime),
+          m_run(runtime),
           m_onClaimed(std::move(onClaimed)) {}
 
     ~FormASurfaceHost() override {
@@ -233,7 +235,9 @@ public:
 
     void unload() override {
         m_loaded = false;   // first: closing the channel reports the view gone
+        m_run.closed();
         stopView();
+        m_viewInstance.clear();   // the surface's end comes here again, later: that stop would be for whoever has started the view since
         if (m_container) {
             delete m_container;
             m_container = nullptr;
@@ -242,15 +246,22 @@ public:
     }
 
     void stopView() override {
-        if (m_formA && !m_viewModule.isEmpty() && !m_viewInstance.isEmpty()) {
-            m_formA->closeViewChannel(m_viewModule, m_viewInstance);
-        }
+        closeChannel();
         if (m_runtime && !m_viewInstance.isEmpty()) {
             m_runtime->stopModuleAsync(m_viewInstance);
         }
     }
 
+    // The channel is closed by its name, so only once the stop is taken: a view that was started again has one of the same name.
+    void stopEndedView() override { m_run.stopEnded([this]() { closeChannel(); }); }
+
 private:
+    void closeChannel() {
+        if (m_formA && !m_viewModule.isEmpty() && !m_viewInstance.isEmpty()) {
+            m_formA->closeViewChannel(m_viewModule, m_viewInstance);
+        }
+    }
+
     void resolveAndStart() {
         if (!m_runtime || !m_formA) {
             emit surfaceFailed(m_appName, QStringLiteral("Form A runtime stopped"));
@@ -321,6 +332,7 @@ private:
     void onUnmounted(const QString& mod, const QString& inst) {
         if (mod != m_viewModule || inst != m_viewInstance || !m_loaded) return;
         m_loaded = false;
+        m_run.gone();
         if (m_runtime) m_runtime->whenNotQuitting(this, [this] { if (!m_loaded) emit surfaceCrashed(m_appName, 0); });
     }
 
@@ -331,11 +343,13 @@ private:
         m_layout->addWidget(w);
         w->show();
         m_loaded = m_wasLoaded = true;
+        m_run.shown(m_viewInstance);
         emit surfaceReady(m_appName, m_container);
     }
 
     QPointer<logos::views::FormAViewManager> m_formA;
     QPointer<ShellRuntimeAdapter> m_runtime;
+    ViewRun m_run;
     ClaimedViewFn m_onClaimed;
     QString m_appName;
     QString m_backendModule;
@@ -398,6 +412,7 @@ public:
         : logos::views::IViewSurfaceHost(parent),
           m_formB(formB),
           m_runtime(runtime),
+          m_run(runtime),
           m_core(core),
           m_parentWindow(parentWindow),
           m_sheets(sheets),
@@ -459,7 +474,9 @@ public:
             delete m_restartDialog;
             m_restartDialog = nullptr;
         }
+        m_run.closed();
         stopView();
+        m_viewInstance.clear();   // the surface's end comes here again, later: that stop would be for whoever has started the view since
         detachSurfaceSynchronously();
         m_loaded = false;
         if (m_container) {
@@ -474,6 +491,8 @@ public:
             m_runtime->stopModuleAsync(m_viewInstance);
         }
     }
+
+    void stopEndedView() override { m_run.stopEnded(); }
 
 private:
     void resolveAndCheckAdmission() {
@@ -765,6 +784,7 @@ private:
         detachSurfaceSynchronously();
         if (!m_loaded) return;
         m_loaded = false;
+        m_run.gone();
         if (m_runtime) m_runtime->whenNotQuitting(this, [this] { if (!m_loaded) emit surfaceCrashed(m_appName, 0); });
     }
 
@@ -775,11 +795,13 @@ private:
         m_layout->addWidget(w);
         w->show();
         m_loaded = m_wasLoaded = true;
+        m_run.shown(m_viewInstance);
         emit surfaceReady(m_appName, m_container);
     }
 
     QPointer<logos::views::FormBViewManager> m_formB;
     QPointer<ShellRuntimeAdapter> m_runtime;
+    ViewRun m_run;
     logos::lcn::LcnCoreRuntime* m_core = nullptr;
     QPointer<QWidget> m_parentWindow;
     QPointer<logos::dialogs::SheetGate> m_sheets;
