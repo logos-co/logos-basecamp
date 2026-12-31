@@ -225,11 +225,11 @@ LcnCoreRuntime::LcnCoreRuntime(NodeConnectionConfig config)
     keepNames(m_config.names);
     m_pairSource = std::make_shared<CtlViewPairSource>(*m_ctl);
     m_cli->setActivator([this](int timeoutMs, QString* errorOut) {
-        return activateSystemInstance(QLatin1String(kCliInstance), QLatin1String(kCliInstance), m_cliSocketPath,
+        return activateSystemInstance(QLatin1String(kCliInstance), QLatin1String(kCliInstance), m_cli->socketPath(),
                                       timeoutMs, errorOut);
     });
     m_shell->setActivator([this](int timeoutMs, QString* errorOut) {
-        return activateSystemInstance(QLatin1String(kViewModule), QLatin1String(kShellInstance), m_shellSocketPath,
+        return activateSystemInstance(QLatin1String(kViewModule), QLatin1String(kShellInstance), m_shell->socketPath(),
                                       timeoutMs, errorOut);
     });
 }
@@ -1107,7 +1107,10 @@ bool LcnCoreRuntime::canInvokeOperation(const QString& methodName,
 
 bool LcnCoreRuntime::switchNodeMode(const NodeConnectionConfig& newConfig, QString* errorOut) {
     stop();
-    m_ctl->setSocketPath({});   // nobody reads from the logosd that is left; start() says where the new one is
+    // Nobody asks the node that is left any more, or changes anything there; start() says where the new one is.
+    m_ctl->setSocketPath({});
+    m_cli->setSocketPath({});
+    m_shell->setSocketPath({});
     // The development-trust selection is the operator's, made at launch; a switch from the UI
     // keeps it and cannot turn it on.
     const bool devTrust = m_config.allowDevTrust;

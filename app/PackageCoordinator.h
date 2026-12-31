@@ -227,6 +227,8 @@ private:
                       const QVariant& data = QVariant(), std::function<void(bool heard)> heard = {});
     void loadFromMockFixture();
     void readInstalled();
+    // What is installed there is not installed here: it is unknown again until this node has said it.
+    void forgetInstalled();
     // `why`: why there was no answer.
     void takeInstalled(QVariantList installed, const QString& why);
     static void tellInstalledRead(const QList<std::function<void()>>& waiting);
@@ -296,6 +298,7 @@ private:
     bool m_installedUnknown = false;
     bool m_readingInstalled = false;
     bool m_installedAsked = false;   // since the reading that is out began
+    int m_nodesLeft = 0;             // a reading that began before the last one is of the node that was left
     QTimer m_askAgain;   // after a reading that failed, until one succeeds
     QList<std::function<void()>> m_waitingForInstalled;
     bool m_catalogFetched = false;

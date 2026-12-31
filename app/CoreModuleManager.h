@@ -15,6 +15,7 @@
 #include <QVariantMap>
 
 #include <functional>
+#include <optional>
 
 class QTimer;
 
@@ -47,6 +48,8 @@ public:
     bool modulesUnknown() const;
     QString modulesInfoJson() const;
     bool loadModule(const QString& name);
+    // The check of its files and the start itself, both beside the window: a start can take logosd half a minute. Who asks for a
+    // module that is being started so gets the same answer.
     void loadModuleInBackground(const QString& name, std::function<void(bool)> done);
     logos::integrity::Preflight lastRefusal(const QString& name) const;
     void setInstalledModulesRoot(const QString& dir);
@@ -91,6 +94,8 @@ public:
 signals:
     void coreModulesChanged();
     void nodeStatusChanged();
+    // Basecamp left its node for another one, whether or not that one could be reached.
+    void nodeLeft();
     void permissionsChanged();
     void builtInCopySetAside(const QString& name, const QString& from, const QString& to, bool stopped);
 
@@ -101,7 +106,8 @@ private:
     // One reading at a time, load figures and modules, on a thread of its own.
     void readModules();
     void takeStats(const QVariantList& allStats);
-    bool loadPreflighted(const QString& name, const logos::integrity::Preflight& check);
+    // How far the module may be started after the check, which it remembers; nothing where it is refused.
+    std::optional<LoadPolicy> allowedBy(const QString& name, const logos::integrity::Preflight& check);
 
     QString m_installedModulesRoot;
     mutable QMutex m_refusalsMutex;
@@ -112,4 +118,5 @@ private:
     bool m_reading = false;
     bool m_refreshAsked = false;   // since the reading that is out began: that one may be from before the change
     QList<std::function<void()>> m_afterRefresh;
+    QHash<QString, QList<std::function<void(bool)>>> m_starting;   // loadModuleInBackground(): who waits for the start
 };

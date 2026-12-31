@@ -130,6 +130,11 @@ public:
         std::lock_guard<std::mutex> lock(m_mu);
         m_next = m_oneHeld = true;
     }
+    // Only this question waits, each time that it comes.
+    void holdEach(std::string what) {
+        std::lock_guard<std::mutex> lock(m_mu);
+        m_heldOne = std::move(what);
+    }
     void setModules(std::vector<std::string> modules) {
         std::lock_guard<std::mutex> lock(m_mu);
         m_modules = std::move(modules);
@@ -138,6 +143,7 @@ public:
         {
             std::lock_guard<std::mutex> lock(m_mu);
             m_held = m_oneHeld = false;
+            m_heldOne.clear();
         }
         m_let.notify_all();
     }
@@ -178,7 +184,7 @@ private:
             for (const std::string& m : m_modules)
                 modules.push_back(Value::map({field("instance", Value::text(m)), field("module", Value::text(m)), field("state", Value::text("ready"))}));
             const bool next = std::exchange(m_next, false);
-            m_let.wait(lock, [this, next] { return !m_held && !(next && m_oneHeld); });
+            m_let.wait(lock, [this, next, &what] { return !m_held && !(next && m_oneHeld) && m_heldOne != what; });
         }
         Value result = Value::map({});
         if (what == "daemon-info") {
@@ -210,6 +216,7 @@ private:
     std::mutex m_mu;
     std::condition_variable m_let;
     bool m_held = false, m_next = false, m_oneHeld = false;
+    std::string m_heldOne;
     std::vector<std::string> m_modules{"basecamp_view"};
     std::vector<std::string> m_asked;
     std::thread m_accepts;

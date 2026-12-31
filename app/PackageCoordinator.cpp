@@ -64,6 +64,8 @@ PackageCoordinator::PackageCoordinator(CoreModuleManager* coreModuleManager,
     m_askAgain.setSingleShot(true);
     m_askAgain.setInterval(kAskAgainMs);
     connect(&m_askAgain, &QTimer::timeout, this, &PackageCoordinator::readInstalled);
+    if (m_coreModuleManager)
+        connect(m_coreModuleManager, &CoreModuleManager::nodeLeft, this, &PackageCoordinator::forgetInstalled);
 }
 
 PackageCoordinator::~PackageCoordinator() = default;
@@ -567,6 +569,14 @@ void PackageCoordinator::whenInstalledRead(std::function<void()> then)
     readInstalled();
 }
 
+void PackageCoordinator::forgetInstalled()
+{
+    ++m_nodesLeft;
+    if (std::exchange(m_dependencyDataReady, false)) emit dependencyDataReadyChanged();
+    applyInstalledInventory({}, {}, /*read=*/false);
+    refresh();
+}
+
 void PackageCoordinator::tellInstalledRead(const QList<std::function<void()>>& waiting)
 {
     for (const auto& then : waiting) then();
@@ -594,8 +604,13 @@ void PackageCoordinator::readInstalled()
             lcn->refreshModules();   // takeInstalled() goes by both lists
             return why->isEmpty();
         },
-        [this, packages, waiting](bool, const QString& why) {
+        [this, packages, waiting, node = m_nodesLeft](bool, const QString& why) {
             m_readingInstalled = false;
+            if (node != m_nodesLeft) {   // who waits, waits for what this node says
+                m_waitingForInstalled = waiting + m_waitingForInstalled;
+                readInstalled();
+                return;
+            }
             takeInstalled(*packages, why);
             tellInstalledRead(waiting);
             if (m_installedAsked) readInstalled();
@@ -689,8 +704,9 @@ void PackageCoordinator::takeInstalled(QVariantList installed, const QString& wh
     bool read = true;
 
     if (auto* lcn = m_coreModuleManager ? m_coreModuleManager->lcnRuntime() : nullptr) {
-        // No answer is not "nothing is installed": what was known stays. A node without a Package Manager has no packages.
-        read = why.isEmpty() || !lcn->hasPackageManager();
+        // No answer is not "nothing is installed": what was known stays. A node without a Package Manager has no packages, once it has
+        // answered: before that its settings may not even have been read.
+        read = why.isEmpty() || (lcn->hasAnswered() && !lcn->hasPackageManager());
         if (!read) {
             qWarning().noquote() << "PackageCoordinator: the installed packages could not be read, and are asked for again:" << why;
             installed = m_installedPackagesCache;

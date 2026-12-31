@@ -147,26 +147,33 @@ bool CoreModuleManager::modulesUnknown() const
 
 bool CoreModuleManager::loadModule(const QString& name)
 {
-    return loadPreflighted(name, logos::integrity::preflight(*m_core, name, m_installedModulesRoot));
+    const auto policy = allowedBy(name, logos::integrity::preflight(*m_core, name, m_installedModulesRoot));
+    return policy && m_core->loadModule(name, *policy);
 }
 
 void CoreModuleManager::loadModuleInBackground(const QString& name, std::function<void(bool)> done)
 {
-    if (m_installedModulesRoot.isEmpty()) {
-        const bool loaded = loadModule(name);
-        if (done) done(loaded);
-        return;
-    }
-    logos::integrity::preflightInBackground(
-        modulesInfoJson(), name, m_installedModulesRoot, this,
-        [this, name, done](const logos::integrity::Preflight& check) {
-            const bool loaded = loadPreflighted(name, check);
-            if (done) done(loaded);
-        });
+    auto& waiting = m_starting[name];
+    waiting.append(std::move(done));
+    if (waiting.size() > 1) return;
+    const auto ended = [this, name](bool loaded) {
+        for (const auto& told : m_starting.take(name))
+            if (told) told(loaded);
+    };
+    const auto start = [this, name, ended](const logos::integrity::Preflight& check) {
+        const auto policy = allowedBy(name, check);
+        if (!policy) return ended(false);
+        if (!lcnRuntime()) return ended(m_core->loadModule(name, *policy));   // a played one, which answers at once
+        // Not `this`: the window may be gone before logosd answers. main() keeps the core until such a thread has ended.
+        logos::lcn::runOffThread(
+            this, [core = m_core, name, policy = *policy](QString*) { return core->loadModule(name, policy); },
+            [ended](bool loaded, const QString&) { ended(loaded); });
+    };
+    if (m_installedModulesRoot.isEmpty()) return start({});
+    logos::integrity::preflightInBackground(modulesInfoJson(), name, m_installedModulesRoot, this, start);
 }
 
-bool CoreModuleManager::loadPreflighted(const QString& name,
-                                        const logos::integrity::Preflight& check)
+std::optional<LoadPolicy> CoreModuleManager::allowedBy(const QString& name, const logos::integrity::Preflight& check)
 {
     {
         QMutexLocker lock(&m_refusalsMutex);
@@ -177,14 +184,14 @@ bool CoreModuleManager::loadPreflighted(const QString& name,
     }
     if (!check.refusal.isEmpty()) {
         qWarning().noquote() << "Refusing to load" << name << "-" << check.refusal;
-        return false;
+        return std::nullopt;
     }
     if (!check.withoutOptional.isEmpty()) {
         qWarning().noquote() << "Loading" << name << "without its optional dependencies -"
                              << check.withoutOptional;
-        return m_core->loadModule(name, LoadPolicy::RequiredDeps);
+        return LoadPolicy::RequiredDeps;
     }
-    return m_core->loadModule(name, LoadPolicy::RequiredAndOptional);
+    return LoadPolicy::RequiredAndOptional;
 }
 
 logos::integrity::Preflight CoreModuleManager::lastRefusal(const QString& name) const
@@ -456,6 +463,7 @@ bool CoreModuleManager::switchNodeMode(const logos::lcn::NodeConnectionConfig& c
         return false;
     }
     const bool ok = lcn->switchNodeMode(config, errorOut);
+    emit nodeLeft();
     emit nodeStatusChanged();
     if (ok) {
         emit coreModulesChanged();
