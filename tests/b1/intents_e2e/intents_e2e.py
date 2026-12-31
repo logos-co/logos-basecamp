@@ -1323,6 +1323,26 @@ def test():
     def _():
         starts_again(SHIPPED_VIEW)
 
+    if not FORM_B:   # else the view is a part of the window's process
+        @step("a view that is stopped and started while the window is busy stays")
+        def _():
+            time.sleep(3)   # the window has it, and knows by which start it runs
+            window = shell_process()
+            os.kill(window, signal.SIGSTOP)
+            try:
+                must("module", "stop", SHIPPED_VIEW)
+                until(20, "the view has ended", lambda: shipped_state() == "unloaded", every=0.1)
+                start = threading.Thread(target=ctl, args=("module", "start", SHIPPED_VIEW))   # its answer may wait for the window
+                start.start()
+                until(20, "the view is started again", lambda: shipped_state() in ("loaded", "ready"), every=0.05)
+            finally:
+                os.kill(window, signal.SIGCONT)
+            start.join()
+            time.sleep(8)   # the window hears now that the first one has ended
+            assert runs(SHIPPED_VIEW), f"it was stopped with the first one: {[m for m in modules().values() if m['module'] == SHIPPED_VIEW]}"
+            said = [l for l in shell_log().splitlines() if "the view" in l and "has ended:" in l]
+            print("".join(f"   {l}\n" for l in said), end="")
+
     @step("Package Manager: install, and a sheet that is closed; then yes")
     def _():
         ask(PACKAGES, "request_install", PROBE_APP, "Install", version="1.0.0")
