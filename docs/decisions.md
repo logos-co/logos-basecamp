@@ -702,10 +702,7 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
     "Try again". A new Quit ends it. While Basecamp quits, the X takes the window away without asking, and nothing opens. What `logosd` said
     meanwhile is not lost: the shell takes it once the Quit has failed.
     Nobody notices that question: with an app open the window was gone in under 0.1 s, with it and without it (Linux, eight times each).
-    *Known limit:* a `logosd` that stands still just after it has answered `daemon-info`. The window then stands still too, without painting,
-    until `logosd` goes on, and the Quit is carried out then: core's host side waits without a time limit for the answer to the call that
-    prepares the stop of an app, on the window's thread. When `logosd` stands still only after the answer to that preparing call, the stop has no
-    end on this side: the window takes no further Quit and shows no sheet (by reading).
+    A `logosd` that stands still just after that answer is G1512's.
   - **A window that comes back so does not take the keys.** It can be many seconds after the Quit, and the person may be typing in another program,
     where Return means something else than "Keep open". When Basecamp is not the program in front, its window comes without the keys and asks
     to be looked at, as the system does that: a button in the taskbar that blinks, an icon in the Dock that jumps. On Linux
@@ -1030,3 +1027,31 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
 - **`scripts/download-check.py`:** after a failure at its end it says that nobody knows whether the setting for servers on this machine is still
   there. It said that it was, also when it had never been written.
 - **Verification:** `request_end_test`, `confirmation_queue_test`. The lock has no test: no check here runs with a thread sanitizer.
+
+### G1512: No call of the shell holds the window
+- **Kind:** IMPL · **Specs:** none.
+- **Why:** while `logosd` stood still, the window stopped painting and took no click, and a Quit was carried out whenever `logosd` went on. In the
+  binding of a module's host these wait for `logosd`'s answer without a limit (G1493): to prepare a call, **to release it**, to subscribe and to
+  end a subscription. So do the destructors of the SDK's objects. The shell did all of it on the window's thread.
+- **Decision.**
+  - **One thread of the shell makes all its calls and subscriptions at Runtime Control** (`RuntimeLane`), in the order in which they were asked for,
+    so that the stop of an app still comes before its next start. The SDK's objects never leave that thread; the window holds numbers.
+  - **Every call ends on this side.** `logosd` has 30 seconds from the click, as before, and two more go by for its own word that it took too long.
+    Then the caller hears "logosd did not answer", once. What was not sent by then is never sent. Nor is a call with less than two seconds left.
+  - **What was sent is cancelled, and that does not undo it.** `logosd` may have begun with it. So the words never say that nothing was done, and
+    the list of the modules that is read next shows what is so.
+  - **A Quit gives its stops 10 seconds together.** Then it asks `daemon-info` once more, for at most 5 seconds. With an answer it goes on: an app that
+    stops slowly does not keep Basecamp from quitting, and the end of `logosd`, or of the window's group, ends it. Without one the Quit is given
+    up as in G1483. The stops that were not sent never are, the others are cancelled, and `shutdown_runtime` was not sent at all.
+  - **The route to `intents_module`.** Calls on it stay where they were: their prepare and release ask nobody. Its end asks: the SDK gives the route back,
+    and prepares its `close_route`, on the thread that closes it. The shell closes it when `intents_module` was made anew, and at its own end. The lane does
+    that now. A subscription on the route waits for that module's word when it ends, so those end on a worker thread, whoever lets go of them last.
+- **Limits:**
+  - When the shell ends, it waits for the operation that runs and for the ends of what is open, the route's too. `logosd` asks it to end and so answers; a
+    `logosd` that is gone is answered for by the binding. When the process ends for another reason while `logosd` stands still, that wait has no limit, as before.
+  - On a `logosd` that somebody else started, whose calls wait while its `daemon-info` is answered: where the view of an app is a process of its own, a
+    view whose stop was not sent goes on after Basecamp's end.
+- **Not done:** core's own limit for these waits is G1493. The SDK's `MODULE-KIT.md` tells a program with a window to use the calls that do not wait for
+  an answer, and does not say that preparing and releasing one does.
+- **Verification:** `tst_runtime_lane` and `tst_shell_routes` (in `b1-unit-tests`), over a played Runtime of which each operation can be held. They cannot
+  show that the real `logosd` answers `daemon-info` while it stops an app slowly.

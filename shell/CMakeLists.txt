@@ -91,6 +91,9 @@ add_library(basecamp_shell SHARED
     ../contracts/generated/basecamp_shell_module.cpp
     BasecampShellModule.h
     BasecampShellModule.cpp
+    Mailbox.h
+    RuntimeLane.h
+    RuntimeLane.cpp
     ShellRoutes.h
     ShellRoutes.cpp
     ShellRuntimeAdapter.h

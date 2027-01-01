@@ -54,6 +54,19 @@ struct ControlEvents {
     int refuse = 0;  // so many subscriptions from now
     logos_error_code_t code = LOGOS_ERR_NOT_READY;
 
+    // An event on a route waits for its module's word when it is subscribed, and when it ends, alone or with the route: none comes while these
+    // are held.
+    std::atomic<bool> holdBegins{false}, holdEnds{false};
+    std::atomic<int> beginsHeld{0}, endsHeld{0};
+    static void wait(const std::atomic<bool>& held, std::atomic<int>& here)
+    {
+        ++here;
+        for (int i = 0; i < 10000 && held; ++i) QThread::msleep(1);
+        --here;
+    }
+    decltype(logos_runtime_control_vtable_t::materialize_route) materialize = nullptr;
+    logos_route_vtable_t played{}, route{};
+
     static inline ControlEvents* now = nullptr;
 
     void put(logos_runtime_control_vtable_t& vt)
@@ -74,6 +87,26 @@ struct ControlEvents {
             const std::lock_guard<std::mutex> lock(now->mu);
             now->subs.erase(id);
             return mock::status(LOGOS_OK);
+        };
+        materialize = vt.materialize_route;
+        vt.materialize_route = [](const logos_runtime_control_binding_t* b, const char* name, const std::uint8_t root[32],
+                                  const std::uint8_t* schema, std::size_t len, logos_route_handle_t* out) {
+            const logos_result_t is = now->materialize(b, name, root, schema, len, out);
+            now->played = now->route = *out->vtable;
+            now->route.subscribe = [](logos_route_handle_t* r, const char* event, logos_event_handler_t h, void* ud, logos_subscription_id_t* id) {
+                wait(now->holdBegins, now->beginsHeld);
+                return now->played.subscribe(r, event, h, ud, id);
+            };
+            now->route.unsubscribe = [](logos_route_handle_t* r, logos_subscription_id_t id) {
+                wait(now->holdEnds, now->endsHeld);
+                return now->played.unsubscribe(r, id);
+            };
+            now->route.release = [](logos_route_handle_t* r) {
+                wait(now->holdEnds, now->endsHeld);
+                now->played.release(r);
+            };
+            out->vtable = &now->route;
+            return is;
         };
         vt.observe_subscription_end = [](const logos_runtime_control_binding_t*, logos_subscription_end_handler_t cb,
                                          void* ud) {
@@ -137,6 +170,7 @@ struct Shell {
 
 struct Kept {
     Shell shell;
+    RuntimeLane lane{shell.routes};
     std::unique_ptr<KeptRoute> route;
     int opened = 0;
     int down = 0;
@@ -151,7 +185,7 @@ struct Kept {
         options.always = true;
         options.clock = [this]() -> std::uint64_t { return shell.runtime.now; };
         options.tick = std::chrono::milliseconds(2);
-        route = std::make_unique<KeptRoute>(shell.routes, std::move(req), std::vector<std::string>{kAsked, kDone},
+        route = std::make_unique<KeptRoute>(lane, shell.routes, std::move(req), std::vector<std::string>{kAsked, kDone},
                                             std::move(options));
         QObject::connect(route.get(), &KeptRoute::opened, route.get(), [this]() { ++opened; });
         QObject::connect(route.get(), &KeptRoute::down, route.get(), [this](const QString&) { ++down; });
@@ -236,6 +270,38 @@ void testARefusedSubscriptionIsNoRoute()
     assert(k.shell.runtime.subscriptions(now, kAsked) == 1 && k.shell.runtime.subscriptions(now, kDone) == 1);
 }
 
+// The module stands still while the subscriptions on its route end, or the route: seen from the window's thread, which so is not in that wait.
+void testTheWindowGoesOnWhileTheModuleStandsStill()
+{
+    {
+        Kept k;   // one of its events ends alone, so the other one is ended too
+        k.start();
+        assert(comes([&] { return k.opened == 1; }));
+        k.shell.control.holdEnds = true;
+        k.shell.runtime.end_subscription(1, kDone, LOGOS_ERR_TRANSPORT);
+        assert(comes([&] { return k.shell.control.endsHeld == 1; }));
+        assert(!k.route->route());
+        k.shell.control.holdEnds = false;
+        k.pass(3'000);
+        assert(comes([&] { return k.opened == 2; }));
+    }
+    for (const bool before : {false, true}) {   // the route goes, once before the shell has heard of its subscriptions
+        Kept k;
+        k.shell.control.holdBegins = before;
+        k.start();
+        assert(comes([&] { return before ? k.shell.control.beginsHeld == 1 : k.opened == 1; }));
+        k.shell.control.holdBegins = false;
+        assert(logos::lcn::workers::waitAll(5000));
+        k.shell.control.holdEnds = true;
+        k.route.reset();
+        assert(k.opened == (before ? 0 : 1));
+        assert(comes([&] { return k.shell.control.endsHeld == 1; }));
+        k.shell.control.holdEnds = false;
+        k.lane.close();
+        assert(k.shell.runtime.released(1));
+    }
+}
+
 // Quitting waits for no answer.
 void testItClosesWhileNobodyAnswers()
 {
@@ -264,8 +330,22 @@ void testItClosesWhileNobodyAnswers()
 void testRuntimeEventsAreSubscribedAgain()
 {
     Shell s;
+    RuntimeLane lane(s.routes);
+    std::vector<std::size_t> first;
+    const auto keep = [&](std::size_t taken, std::size_t of) { first = {taken, of}; };
+    {   // All taken at once: nothing was missed. And with the object they are gone.
+        RuntimeEvents events(lane);
+        int missed = 0;
+        QObject::connect(&events, &RuntimeEvents::missed, &events, [&]() { ++missed; });
+        QObject::connect(&events, &RuntimeEvents::subscribed, &events, keep);
+        events.subscribe({"one", "two"});
+        assert(comes([&] { return first == std::vector<std::size_t>{2, 2}; }));
+        assert(missed == 0 && s.control.count("one") == 1 && s.control.count("two") == 1);
+    }
+    assert(comes([&] { return s.control.count("one") == 0 && s.control.count("two") == 0; }));
+
     std::vector<std::uint64_t> pauses;
-    RuntimeEvents events(s.routes, nullptr, [&](std::uint64_t ms) {
+    RuntimeEvents events(lane, nullptr, [&](std::uint64_t ms) {
         pauses.push_back(ms);
         return std::uint64_t{1};
     });
@@ -277,8 +357,10 @@ void testRuntimeEventsAreSubscribedAgain()
         ++heard;
     });
     s.control.refuse = 3;
-    assert(events.subscribe({"one", "two"}) == 0);
+    QObject::connect(&events, &RuntimeEvents::subscribed, &events, keep);
+    events.subscribe({"one", "two"});
     assert(comes([&] { return missed == 2; }));
+    assert((first == std::vector<std::size_t>{0, 2}));
     assert(s.control.count("one") == 1 && s.control.count("two") == 1);
     assert((pauses == std::vector<std::uint64_t>{1000, 1000, 2000}));
 
@@ -318,6 +400,7 @@ int main(int argc, char** argv)
     testARequestReachesTheShellAfterTheValidity();
     testANewRouteAfterTheModule();
     testARefusedSubscriptionIsNoRoute();
+    testTheWindowGoesOnWhileTheModuleStandsStill();
     testItClosesWhileNobodyAnswers();
     testRuntimeEventsAreSubscribedAgain();
     std::cout << "tst_shell_routes: ALL PASSED\n";

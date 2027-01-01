@@ -4,7 +4,7 @@
 //
 // Threading & lifecycle invariants:
 //   - NEVER invokes synchronous Runtime Control inside `_MODULE_init` (`H-25`) or on Qt's GUI thread!
-//   - Uses `S1` `logos::sdk::RouteSet` (`prepare_rc_raw`, `subscribe_rc_raw`) for all Runtime
+//   - Uses `S1` `logos::sdk::RouteSet` (`prepare_rc_raw`, `subscribe_rc_raw`), on a thread of its own (RuntimeLane.h), for all Runtime
 //     Control calls (`get_self`, `list_modules`, `start_module`, `stop_module`, `recover_module`)
 //     and live subscriptions (`module_state_changed`, `inventory_changed`, `execution_state_changed`).
 //   - Marshals all completions onto the Qt GUI thread via `QMetaObject::invokeMethod(..., Qt::QueuedConnection)`
@@ -21,6 +21,7 @@
 //       - External/Remote mode Form A: leaves `logosd` running and sends `stop_module("shell")`
 //         over `logosctl.sock` (`B1-C1` non-reserved instance ID `"shell"`).
 
+#include "RuntimeLane.h"
 #include "ShellRoutes.h"
 #include "../app/interfaces/InstanceNames.h"
 #include "../app/lcn/DaemonCtlClient.h"
@@ -32,6 +33,7 @@
 #include <QObject>
 #include <QString>
 #include <QStringList>
+#include <QTimer>
 
 #include <atomic>
 #include <functional>
@@ -39,6 +41,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -67,6 +70,12 @@ struct StartAnswer {
     QString refusal;   // a refusal that has a code of its own; empty: none
 };
 StartAnswer readStartAnswer(std::span<const std::uint8_t> answer);
+
+struct AdapterLimits {
+    LaneLimits calls;
+    int quitStopsMs = 10000;   // for all the stops of a Quit together
+    int quitLooksMs = 5000;    // for logosd's word that it answers, when they have taken longer
+};
 
 struct ShellModuleRecord {
     QString instance;
@@ -100,7 +109,8 @@ public:
 #endif
     );
     // The same over another way to the Runtime: a played one, in the tests.
-    ShellRuntimeAdapter(logos::sdk::RouteSet routes, std::string ctlSocketPath, std::string nodeMode, QObject* parent, bool useFormBGroup);
+    ShellRuntimeAdapter(logos::sdk::RouteSet routes, std::string ctlSocketPath, std::string nodeMode, QObject* parent, bool useFormBGroup,
+                        AdapterLimits limits = {});
     ~ShellRuntimeAdapter() override;
 
     void setUseFormBGroup(bool enabled) noexcept { m_useFormBGroup = enabled; }
@@ -134,9 +144,9 @@ public:
     void startModuleAsync(const QString& instanceId,
                           std::function<void(bool ok, const QString& error)> onDone = {});
     // With `onlyAt` it stops what the list has shown with this revision, or nothing: `error` is `kStaleRevision` then (LateStop.h).
-    void stopModuleAsync(const QString& instanceId,
-                         std::function<void(bool ok, const QString& error)> onDone = {},
-                         std::optional<std::uint64_t> onlyAt = std::nullopt);
+    RuntimeLane::Number stopModuleAsync(const QString& instanceId,
+                                        std::function<void(bool ok, const QString& error)> onDone = {},
+                                        std::optional<std::uint64_t> onlyAt = std::nullopt);
     // A recovery names the revision that the list has shown. When that is too old, the list is read again, and what is there then says
     // whether it takes a recovery or a start: once, and the second answer is the answer [G1501].
     void recoverModuleAsync(const QString& instanceId,
@@ -184,6 +194,7 @@ public:
     //   3. External/Remote Form B -> leaves `logosd` running and sends `stop-group("ui")`.
     //   4. External/Remote Form A -> leaves `logosd` running and sends `stop_module("shell")`.
     // One at a time. quitFailed() tells of one that logosd refused or did not answer, and the next one is asked for again.
+    // The stops have a time together. After it the Quit goes on without them if logosd still answers, and is given up if not [G1512].
     void requestQuit(const QStringList& openViewInstances);
     // At once, or, while Basecamp quits, when that has failed.
     void whenNotQuitting(QObject* who, std::function<void()> then);
@@ -197,19 +208,24 @@ signals:
     void intentsEventReceived(const QString& eventName);
 
 private:
-    void submitRcCall(const std::string& method,
-                      const logos::sdk::cbor::Value& params,
-                      std::function<void(bool ok, std::vector<std::uint8_t> respCbor, std::string err)> onGui);
+    // `onGui` is told once, later, and not after shutdown().
+    RuntimeLane::Number submitRcCall(const std::string& method,
+                                     const logos::sdk::cbor::Value& params,
+                                     std::function<void(bool ok, std::vector<std::uint8_t> respCbor, std::string err)> onGui);
     void startSubscriptions();
     void openIntentsRoute();
     void answerStart(bool ok, const std::vector<std::uint8_t>& answer, const QString& error, const QString& instance,
                      const std::function<void(bool ok, const QString& error)>& onDone);
     void parseModulesList(std::span<const std::uint8_t> cborBytes);
+    void askWhetherItAnswers(int mostMs, std::function<void(bool answers)> then);
     void stopViewsAndQuit(const QStringList& openViewInstances);
+    void quitWithoutTheStops();
     void finishQuitOffThread();
     void giveUpTheQuit();
 
+    const AdapterLimits m_limits;
     logos::sdk::RouteSet m_routes;
+    RuntimeLane m_lane{m_routes, m_limits.calls};
     logos::lcn::DaemonCtlClient m_ctl;
     std::string m_nodeMode;
     bool m_useFormBGroup = false;
@@ -217,6 +233,8 @@ private:
     logos::lcn::StartGuard m_startGuard;
     std::atomic<bool> m_shuttingDown{false};
     std::atomic<bool> m_quitInProgress{false};
+    std::set<RuntimeLane::Number> m_quitStops;   // of the Quit that is under way, not answered yet
+    QTimer m_quitLimit;
 
     mutable std::mutex m_mu;
     std::string m_localRuntimeId;
@@ -227,7 +245,7 @@ private:
     std::vector<std::string> m_intentsEvents;
     std::unique_ptr<KeptRoute> m_intents;
     std::mutex m_callsMu;
-    std::vector<std::shared_ptr<logos::sdk::PreparedCall>> m_inFlightCalls;
+    std::vector<std::shared_ptr<logos::sdk::PreparedCall>> m_inFlightCalls;   // over the route to intents_module
 };
 
 }  // namespace logos::shell

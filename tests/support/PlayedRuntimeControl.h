@@ -7,13 +7,16 @@
 #include <logos/sdk/consumer.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <thread>
 #include <utility>
@@ -53,10 +56,16 @@ public:
         m_vtable.call = [](const logos_runtime_control_binding_t*, const char*, const std::uint8_t*, std::size_t, std::uint8_t**, std::size_t*) {
             return result(LOGOS_ERR_MODULE);
         };
-        m_vtable.subscribe = [](const logos_runtime_control_binding_t*, const char*, logos_event_handler_t, void*, logos_subscription_id_t*) {
-            return result(LOGOS_ERR_NOT_READY);
+        m_vtable.subscribe = [](const logos_runtime_control_binding_t* b, const char*, logos_event_handler_t, void*, logos_subscription_id_t* out) {
+            static std::atomic<logos_subscription_id_t> last{0};
+            static_cast<RuntimeControl*>(b->state)->goesInto("subscribe");
+            *out = ++last;
+            return result(LOGOS_OK);
         };
-        m_vtable.unsubscribe = [](const logos_runtime_control_binding_t*, logos_subscription_id_t) { return result(LOGOS_OK); };
+        m_vtable.unsubscribe = [](const logos_runtime_control_binding_t* b, logos_subscription_id_t) {
+            static_cast<RuntimeControl*>(b->state)->goesInto("unsubscribe");
+            return result(LOGOS_OK);
+        };
         m_vtable.materialize_route = [](const logos_runtime_control_binding_t*, const char*, const std::uint8_t[32], const std::uint8_t*,
                                         std::size_t, logos_route_handle_t*) { return result(LOGOS_ERR_NOT_READY); };
         m_vtable.connect_remote = [](const logos_runtime_control_binding_t*, const std::uint8_t*, std::size_t, const std::uint8_t[32],
@@ -70,6 +79,7 @@ public:
                                    const logos_async_options_t*, const logos_async_callbacks_t* cb, logos_async_call_t* out) {
             auto call = std::make_shared<Call>();
             call->to = static_cast<RuntimeControl*>(b->state);
+            call->to->goesInto("prepare");
             call->method = method;
             if (len > 0) call->params.assign(params, params + len);
             call->cb = *cb;
@@ -82,8 +92,10 @@ public:
         {
             const std::lock_guard<std::mutex> lock(m_mu);
             m_ends = true;
+            m_held.clear();
         }
         m_cv.notify_all();
+        m_let.notify_all();
         m_thread.join();
     }
     RuntimeControl(const RuntimeControl&) = delete;
@@ -108,6 +120,36 @@ public:
     int asked(const std::string& method) {
         const std::lock_guard<std::mutex> lock(m_mu);
         return static_cast<int>(std::count(m_asked.begin(), m_asked.end(), method));
+    }
+    // logosd stands still: from now on this operation of the binding does not return ("prepare", "release", "subscribe", "unsubscribe"),
+    // or, with "answers", what was submitted gets no answer.
+    void hold(const std::string& what) {
+        const std::lock_guard<std::mutex> lock(m_mu);
+        m_held.insert(what);
+    }
+    void letGo(const std::string& what = {}) {   // all of it, or this
+        {
+            const std::lock_guard<std::mutex> lock(m_mu);
+            if (what.empty()) m_held.clear();
+            else m_held.erase(what);
+        }
+        m_let.notify_all();
+        m_cv.notify_all();
+    }
+    // The threads that wait in the operation that is held.
+    int waiting() {
+        const std::lock_guard<std::mutex> lock(m_mu);
+        return m_waiting;
+    }
+    // How often an operation of the binding was called, "submit" and "cancel" too.
+    int called(const std::string& what) {
+        const std::lock_guard<std::mutex> lock(m_mu);
+        return m_called[what];
+    }
+    // All the questions, in the order in which they came.
+    std::vector<std::string> asked() {
+        const std::lock_guard<std::mutex> lock(m_mu);
+        return m_asked;
     }
     // The stops that were taken, not the refused ones.
     int stops() {
@@ -144,6 +186,7 @@ private:
             [](logos_async_call_t* c) { of(c)->to->post(of(c), true); },
             [](logos_async_call_t* c) {
                 RuntimeControl& to = *of(c)->to;
+                to.goesInto("release");
                 {
                     std::unique_lock<std::mutex> lock(to.m_mu);
                     of(c)->released = true;
@@ -155,9 +198,17 @@ private:
             }};
         return &vt;
     }
+    void goesInto(const std::string& what) {
+        std::unique_lock<std::mutex> lock(m_mu);
+        ++m_called[what];
+        ++m_waiting;
+        m_let.wait(lock, [&]() { return !m_held.contains(what); });
+        --m_waiting;
+    }
     void post(std::shared_ptr<Call> call, bool cancelled) {
         {
             const std::lock_guard<std::mutex> lock(m_mu);
+            ++m_called[cancelled ? "cancel" : "submit"];
             m_calls.push_back({std::move(call), cancelled});
         }
         m_cv.notify_all();
@@ -165,7 +216,7 @@ private:
     void run() {
         std::unique_lock<std::mutex> lock(m_mu);
         while (true) {
-            m_cv.wait(lock, [this]() { return m_ends || !m_calls.empty(); });
+            m_cv.wait(lock, [this]() { return m_ends || (!m_calls.empty() && !m_held.contains("answers")); });
             if (m_calls.empty()) return;
             const auto [call, cancelled] = std::move(m_calls.front());
             m_calls.pop_front();
@@ -233,7 +284,10 @@ private:
 
     Module m_module;
     std::mutex m_mu;
-    std::condition_variable m_cv, m_idle;
+    std::condition_variable m_cv, m_idle, m_let;
+    std::set<std::string> m_held;
+    std::map<std::string, int> m_called;
+    int m_waiting = 0;
     std::deque<std::pair<std::shared_ptr<Call>, bool>> m_calls;
     std::vector<Happens> m_before;
     std::vector<std::string> m_failing, m_asked;

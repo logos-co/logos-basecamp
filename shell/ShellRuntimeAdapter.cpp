@@ -57,12 +57,17 @@ ShellRuntimeAdapter::ShellRuntimeAdapter(logos::sdk::RouteSet routes,
                                          std::string ctlSocketPath,
                                          std::string nodeMode,
                                          QObject* parent,
-                                         bool useFormBGroup)
+                                         bool useFormBGroup,
+                                         AdapterLimits limits)
     : QObject(parent),
+      m_limits(limits),
       m_routes(std::move(routes)),
       m_ctl(std::move(ctlSocketPath)),
       m_nodeMode(std::move(nodeMode)),
-      m_useFormBGroup(useFormBGroup) {}
+      m_useFormBGroup(useFormBGroup) {
+    m_quitLimit.setSingleShot(true);
+    connect(&m_quitLimit, &QTimer::timeout, this, &ShellRuntimeAdapter::quitWithoutTheStops);
+}
 
 ShellRuntimeAdapter::~ShellRuntimeAdapter() {
     shutdown();
@@ -102,8 +107,10 @@ void ShellRuntimeAdapter::startAsyncDiscovery() {
 void ShellRuntimeAdapter::shutdown() {
     if (m_shuttingDown.exchange(true, std::memory_order_acq_rel)) return;
 
+    m_quitLimit.stop();
     m_intents.reset();
     m_events.reset();
+    m_lane.close();
 
     {
         std::lock_guard<std::mutex> lock(m_callsMu);
@@ -124,77 +131,19 @@ std::string ShellRuntimeAdapter::localRuntimeId() const {
     return m_localRuntimeId;
 }
 
-void ShellRuntimeAdapter::submitRcCall(
+RuntimeLane::Number ShellRuntimeAdapter::submitRcCall(
     const std::string& method,
     const Value& params,
     std::function<void(bool ok, std::vector<std::uint8_t> respCbor, std::string err)> onGui) {
     if (m_shuttingDown.load(std::memory_order_acquire)) {
         if (onGui) onGui(false, {}, "shell adapter shutting down");
-        return;
+        return 0;
     }
-
-    const std::vector<std::uint8_t> reqBytes = logos::sdk::cbor::encode(params);
-    QPointer<ShellRuntimeAdapter> self(this);
-    auto callHolder = std::make_shared<std::shared_ptr<logos::sdk::PreparedCall>>();
-
-    auto cb = logos::sdk::CompletionCallback(
-        [self, onGui = std::move(onGui), callHolder](logos::sdk::Result<std::vector<std::uint8_t>> res) mutable {
-            // Never wait on GUI thread inside Runtime completion callback (`SPEC INTERFACE l.2041`).
-            const bool ok = res.has_value();
-            std::vector<std::uint8_t> bytes;
-            std::string err;
-            if (ok) {
-                bytes = std::move(*res);
-            } else {
-                err = res.error().message.value_or(std::string{});
-                if (err.empty()) err = "runtime control call failed";
-            }
-            if (!self) return;
-            QMetaObject::invokeMethod(
-                self.data(),
-                [self, onGui = std::move(onGui), callHolder, ok,
-                 bytes = std::move(bytes), err = std::move(err)]() mutable {
-                    if (self && callHolder && *callHolder) {
-                        std::lock_guard<std::mutex> lock(self->m_callsMu);
-                        auto& v = self->m_inFlightCalls;
-                        v.erase(std::remove(v.begin(), v.end(), *callHolder), v.end());
-                        (*callHolder)->release();
-                    }
-                    if (self && onGui && !self->m_shuttingDown.load(std::memory_order_acquire)) {
-                        onGui(ok, std::move(bytes), std::move(err));
-                    }
-                },
-                Qt::QueuedConnection);
-        });
-
-    auto prepared = m_routes.prepare_rc_raw(method, reqBytes, std::uint64_t{30000}, std::move(cb), false);
-    if (!prepared) {
-        const std::string err = prepared.error().message.value_or("prepare_rc_raw failed");
-        std::fprintf(stderr, "basecamp_shell: prepare_rc_raw(%s) failed: %s\n", method.c_str(), err.c_str());
-        std::fflush(stderr);
-        if (onGui) onGui(false, {}, err);
-        return;
-    }
-
-    auto sp = std::make_shared<logos::sdk::PreparedCall>(std::move(*prepared));
-    *callHolder = sp;
-    {
-        std::lock_guard<std::mutex> lock(m_callsMu);
-        m_inFlightCalls.push_back(sp);
-    }
-
-    if (auto subRes = sp->submit(); !subRes) {
-        {
-            std::lock_guard<std::mutex> lock(m_callsMu);
-            auto& v = m_inFlightCalls;
-            v.erase(std::remove(v.begin(), v.end(), sp), v.end());
-        }
-        sp->release();
-        const std::string err = subRes.error().message.value_or("submit failed");
-        std::fprintf(stderr, "basecamp_shell: submit(%s) failed: %s\n", method.c_str(), err.c_str());
-        std::fflush(stderr);
-        if (onGui) onGui(false, {}, err);
-    }
+    return m_lane.call(method, logos::sdk::cbor::encode(params), [onGui = std::move(onGui)](const logos::sdk::Result<RuntimeLane::Bytes>& said) {
+        if (!onGui) return;
+        if (said) onGui(true, *said, {});
+        else onGui(false, {}, said.error().message.value_or("runtime control call failed"));
+    });
 }
 
 void ShellRuntimeAdapter::startSubscriptions() {
@@ -203,7 +152,7 @@ void ShellRuntimeAdapter::startSubscriptions() {
         "logos.runtime_control.inventory_changed_event",
         "logos.runtime_control.execution_state_changed_event",
     };
-    m_events = std::make_unique<RuntimeEvents>(m_routes);
+    m_events = std::make_unique<RuntimeEvents>(m_lane);
     connect(m_events.get(), &RuntimeEvents::received, this, [this](const std::vector<std::uint8_t>& payload) {
         if (auto dec = logos::sdk::cbor::decode(payload); dec && dec->is(Kind::Map)) {
             const QString inst = QString::fromStdString(textField(*dec, "instance"));
@@ -213,9 +162,11 @@ void ShellRuntimeAdapter::startSubscriptions() {
         refreshModulesAsync();
     });
     connect(m_events.get(), &RuntimeEvents::missed, this, [this]() { refreshModulesAsync(); });
-    const std::size_t taken = m_events->subscribe(events);
     // Always written, so that a test which looks for a refusal's line knows that it would see it.
-    qInfo().noquote() << "basecamp_shell: subscribed to" << taken << "of" << events.size() << "Runtime Control events";
+    connect(m_events.get(), &RuntimeEvents::subscribed, this, [](std::size_t taken, std::size_t of) {
+        qInfo().noquote() << "basecamp_shell: subscribed to" << taken << "of" << of << "Runtime Control events";
+    });
+    m_events->subscribe(events);
 }
 
 void ShellRuntimeAdapter::parseModulesList(std::span<const std::uint8_t> cborBytes) {
@@ -338,9 +289,9 @@ void ShellRuntimeAdapter::answerStart(bool ok, const std::vector<std::uint8_t>& 
     });
 }
 
-void ShellRuntimeAdapter::stopModuleAsync(const QString& instanceId,
-                                          std::function<void(bool ok, const QString& error)> onDone,
-                                          std::optional<std::uint64_t> onlyAt) {
+RuntimeLane::Number ShellRuntimeAdapter::stopModuleAsync(const QString& instanceId,
+                                                         std::function<void(bool ok, const QString& error)> onDone,
+                                                         std::optional<std::uint64_t> onlyAt) {
     QString modName = instanceId;
     QString instId = QString::fromStdString(m_names.present(instanceId.toStdString()));
     if (auto rec = findByInstance(instanceId)) {
@@ -355,7 +306,7 @@ void ShellRuntimeAdapter::stopModuleAsync(const QString& instanceId,
         Entry{Value::text("module"), Value::text(modName.toStdString())},
     };
     if (onlyAt) params.push_back(Entry{Value::text("expected_execution_revision"), Value::uint(*onlyAt)});
-    submitRcCall("stop_module", Value::map(std::move(params)),
+    return submitRcCall("stop_module", Value::map(std::move(params)),
                  [instId, modName, onDone = std::move(onDone)](bool ok, std::vector<std::uint8_t> answer, std::string err) {
                      if (!ok) {
                          qWarning().noquote() << "basecamp_shell: stop_module failed for"
@@ -562,17 +513,22 @@ bool executeQuitAction(QuitAction action, logos::lcn::DaemonCtlClient& ctl, cons
 void ShellRuntimeAdapter::requestQuit(const QStringList& openViewInstances) {
     if (m_quitInProgress.exchange(true, std::memory_order_acq_rel)) return;
 
-    // logosd does what it was sent whenever it comes to it: a Quit too, long after the person has read that Basecamp could not quit, and the
-    // stop of an app waits for it without an end. So it gets neither before it has answered a question that changes nothing [G1483].
+    // logosd does what it was sent whenever it comes to it: a Quit too, long after the person has read that Basecamp could not quit. So it
+    // gets neither that nor the stop of an app before it has answered a question that changes nothing [G1483].
+    askWhetherItAnswers(15000, [this, openViewInstances](bool answers) {
+        if (answers) stopViewsAndQuit(openViewInstances);
+        else giveUpTheQuit();
+    });
+}
+
+void ShellRuntimeAdapter::askWhetherItAnswers(int mostMs, std::function<void(bool answers)> then) {
     QPointer<ShellRuntimeAdapter> self(this);
-    logos::lcn::workers::start([self, sock = m_ctl.socketPath(), openViewInstances]() {
+    logos::lcn::workers::start([self, sock = m_ctl.socketPath(), mostMs, then = std::move(then)]() {
         const Value question = Value::map({Entry{Value::text("op"), Value::text("daemon-info")}});
         const logos::lcn::DaemonCtlClient ctl(sock);
-        const bool answers = askWhenFree([&](int leftMs) { return ctl.roundTrip(question, leftMs); }, 15000).ok;
-        QMetaObject::invokeMethod(qApp, [self, answers, openViewInstances]() {
-            if (!self) return;
-            if (answers) self->stopViewsAndQuit(openViewInstances);
-            else self->giveUpTheQuit();
+        const bool answers = askWhenFree([&](int leftMs) { return ctl.roundTrip(question, leftMs); }, mostMs).ok;
+        QMetaObject::invokeMethod(qApp, [self, answers, then]() {
+            if (self && !self->m_shuttingDown.load(std::memory_order_acquire)) then(answers);
         }, Qt::QueuedConnection);
     });
 }
@@ -584,16 +540,32 @@ void ShellRuntimeAdapter::stopViewsAndQuit(const QStringList& openViewInstances)
         finishQuitOffThread();
         return;
     }
-
-    auto remaining = std::make_shared<std::atomic<int>>(static_cast<int>(openViewInstances.size()));
-    QPointer<ShellRuntimeAdapter> self(this);
     for (const QString& inst : openViewInstances) {
-        stopModuleAsync(inst, [self, remaining](bool, const QString&) {
-            if (remaining->fetch_sub(1, std::memory_order_acq_rel) == 1 && self) {
-                self->finishQuitOffThread();
-            }
+        const auto number = std::make_shared<RuntimeLane::Number>(0);
+        *number = stopModuleAsync(inst, [this, number](bool, const QString&) {
+            if (m_quitStops.erase(*number) == 0 || !m_quitStops.empty()) return;   // of a Quit that is over, or not the last
+            m_quitLimit.stop();
+            finishQuitOffThread();
         });
+        m_quitStops.insert(*number);
     }
+    m_quitLimit.start(m_limits.quitStopsMs);
+}
+
+// An app that stops slowly does not keep Basecamp from quitting: the end of logosd, or of the window's group, ends it. But a logosd that
+// stands still would quit Basecamp whenever it goes on.
+void ShellRuntimeAdapter::quitWithoutTheStops() {
+    const std::set<RuntimeLane::Number> late = std::exchange(m_quitStops, {});
+    std::vector<RuntimeLane::Number> sent;
+    for (const RuntimeLane::Number stop : late)
+        if (!m_lane.takeBack(stop)) sent.push_back(stop);
+    askWhetherItAnswers(m_limits.quitLooksMs, [this, sent](bool answers) {
+        qWarning().noquote() << "basecamp_shell: the apps did not stop in time;"
+                             << (answers ? "Basecamp quits without waiting for them" : "logosd does not answer, so Basecamp does not quit");
+        if (answers) return finishQuitOffThread();
+        for (const RuntimeLane::Number stop : sent) m_lane.giveUp(stop);
+        giveUpTheQuit();
+    });
 }
 
 void ShellRuntimeAdapter::finishQuitOffThread() {
@@ -830,7 +802,7 @@ void ShellRuntimeAdapter::openIntentsRoute() {
     m_intentsRequest->provider = std::move(wanted);
     KeptRoute::Options options;
     options.always = true;
-    m_intents = std::make_unique<KeptRoute>(m_routes, *m_intentsRequest, m_intentsEvents, std::move(options));
+    m_intents = std::make_unique<KeptRoute>(m_lane, m_routes, *m_intentsRequest, m_intentsEvents, std::move(options));
     connect(m_intents.get(), &KeptRoute::opened, this, &ShellRuntimeAdapter::intentsRouteOpened);
     connect(m_intents.get(), &KeptRoute::received, this, [this](const QString& event) {
         emit intentsEventReceived(event.section(QLatin1Char('.'), -1));

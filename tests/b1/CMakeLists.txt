@@ -184,6 +184,9 @@ add_executable(tst_own_rules_news
     ../../app/lcn/OwnRulesFiles.cpp
     ../../app/lcn/OwnRulesNews.cpp
     ../../app/lcn/WorkerThreads.cpp
+    ../../shell/Mailbox.h
+    ../../shell/RuntimeLane.h
+    ../../shell/RuntimeLane.cpp
     ../../shell/ShellRoutes.h
     ../../shell/ShellRoutes.cpp
     ../../shell/ShellRuntimeAdapter.h
@@ -444,6 +447,9 @@ add_executable(tst_form_b_trusted_dialog
     ../../app/lcn/DaemonCtlClient.cpp
     ../../app/lcn/WorkerThreads.h
     ../../app/lcn/WorkerThreads.cpp
+    ../../shell/Mailbox.h
+    ../../shell/RuntimeLane.h
+    ../../shell/RuntimeLane.cpp
     ../../shell/ShellRoutes.h
     ../../shell/ShellRoutes.cpp
     ../../shell/ShellRuntimeAdapter.h
@@ -499,6 +505,9 @@ add_executable(tst_late_stop
     ../../app/lcn/DaemonCtlClient.cpp
     ../../app/lcn/LateStop.h
     ../../app/lcn/WorkerThreads.cpp
+    ../../shell/Mailbox.h
+    ../../shell/RuntimeLane.h
+    ../../shell/RuntimeLane.cpp
     ../../shell/ShellRoutes.h
     ../../shell/ShellRoutes.cpp
     ../../shell/ShellRuntimeAdapter.h
@@ -516,10 +525,38 @@ if(WIN32)
 endif()
 add_test(NAME tst_late_stop COMMAND tst_late_stop)
 
+# 7c. tst_runtime_lane (the shell's calls while logosd stands still: over a Runtime and a logosd that are played)
+add_executable(tst_runtime_lane
+    tst_runtime_lane.cpp
+    ../support/PlayedLogosd.h
+    ../support/PlayedRuntimeControl.h
+    ../../app/lcn/DaemonCtlClient.cpp
+    ../../app/lcn/WorkerThreads.cpp
+    ../../shell/Mailbox.h
+    ../../shell/RuntimeLane.h
+    ../../shell/RuntimeLane.cpp
+    ../../shell/ShellRoutes.h
+    ../../shell/ShellRoutes.cpp
+    ../../shell/ShellRuntimeAdapter.h
+    ../../shell/ShellRuntimeAdapter.cpp
+)
+target_include_directories(tst_runtime_lane PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../app"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../shell"
+)
+target_link_libraries(tst_runtime_lane PRIVATE Lcn::route_keeper LogosSdk::sdk Qt6::Core)
+if(WIN32)
+    target_link_libraries(tst_runtime_lane PRIVATE ws2_32 advapi32 bcrypt)
+endif()
+add_test(NAME tst_runtime_lane COMMAND tst_runtime_lane)
+
 # 8. tst_shell_routes (what the shell keeps open at its Runtime: over a Runtime that is played)
 if(LCN_ROUTE_KEEPER_TESTS)
     add_executable(tst_shell_routes
         tst_shell_routes.cpp
+        ../../shell/Mailbox.h
+        ../../shell/RuntimeLane.h
+        ../../shell/RuntimeLane.cpp
         ../../shell/ShellRoutes.h
         ../../shell/ShellRoutes.cpp
         ../../app/lcn/WorkerThreads.h

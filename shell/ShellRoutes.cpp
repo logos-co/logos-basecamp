@@ -19,11 +19,23 @@ QString text(const Failure& why)
     return QString::fromStdString(why.message.value_or("no reason given"));
 }
 
+// The end of a subscription waits for the word of the route's module, and that one may stand still. So they never end on the window's thread,
+// whoever lets go of them last [G1512].
+std::shared_ptr<std::vector<logos::sdk::Subscription>> subsThatEndElsewhere()
+{
+    namespace workers = logos::lcn::workers;
+    return {new std::vector<logos::sdk::Subscription>, [](std::vector<logos::sdk::Subscription>* all) {
+        if (all->empty() || !workers::onGuiThread()) delete all;
+        else workers::start([all]() { delete all; });
+    }};
+}
+
 }  // namespace
 
-KeptRoute::KeptRoute(const logos::sdk::RouteSet& set, logos::sdk::RouteRequest request,
+KeptRoute::KeptRoute(RuntimeLane& lane, const logos::sdk::RouteSet& set, logos::sdk::RouteRequest request,
                      std::vector<std::string> events, Options options, QObject* parent)
     : QObject(parent)
+    , m_lane(lane)
     , m_events(std::move(events))
     , m_here(std::make_shared<Mailbox<KeptRoute>>(this))
 {
@@ -36,7 +48,7 @@ KeptRoute::KeptRoute(const logos::sdk::RouteSet& set, logos::sdk::RouteRequest r
             const logos::sdk::NonBlockingThreadGuard neverWaits;
             r.m_opening = 0;
             r.m_route = {};
-            r.m_subs.clear();
+            r.m_subs.reset();
         });
     };
     told.down = [here = m_here](const Failure& why) {
@@ -55,7 +67,7 @@ void KeptRoute::listen(const Opening& opening)
         const auto failed = [weak, number = opening.number](Failure why) {
             if (const auto keeper = weak.lock()) keeper->failed(number, std::move(why));
         };
-        const auto subs = std::make_shared<std::vector<logos::sdk::Subscription>>();
+        const auto subs = subsThatEndElsewhere();
         for (const std::string& event : events) {
             auto sub = opening.route.subscribe_raw(
                 event,
@@ -71,7 +83,7 @@ void KeptRoute::listen(const Opening& opening)
         }
         here->post([opening, subs](KeptRoute& r) {
             if (r.m_opening != opening.number) return;  // over already
-            r.m_subs = std::move(*subs);
+            r.m_subs = subs;
             r.m_route = opening.route;
             r.m_keeper->serves(opening.number);
             emit r.opened();
@@ -79,60 +91,47 @@ void KeptRoute::listen(const Opening& opening)
     });
 }
 
+// On the lane: a route is given back, and its `close_route` prepared, on the thread that closes it, and both wait.
 void KeptRoute::close()
 {
     m_here->close();
-    const std::shared_ptr<RouteKeeper> keeper = std::exchange(m_keeper, nullptr);
-    if (!keeper) return;
-    const logos::sdk::NonBlockingThreadGuard neverWaits;
-    keeper->close();
+    if (!m_keeper) return;
     m_opening = 0;
-    m_subs.clear();
     m_route = {};
+    m_lane.later([keeper = std::exchange(m_keeper, nullptr), subs = std::exchange(m_subs, nullptr)]() { keeper->close(); });
 }
 
-RuntimeEvents::RuntimeEvents(const logos::sdk::RouteSet& set, QObject* parent, Pause pause)
+RuntimeEvents::RuntimeEvents(RuntimeLane& lane, QObject* parent, Pause pause)
     : QObject(parent)
-    , m_set(set)
+    , m_lane(lane)
     , m_pause(std::move(pause))
-    , m_here(std::make_shared<Mailbox<RuntimeEvents>>(this))
 {
 }
 
-std::size_t RuntimeEvents::subscribe(const std::vector<std::string>& events)
+void RuntimeEvents::subscribe(const std::vector<std::string>& events)
 {
-    for (const std::string& event : events) m_all.push_back(One{event, {}, 0, 0});
-    std::size_t taken = 0;
-    for (std::size_t i = 0; i < m_all.size(); ++i) taken += take(i) ? 1 : 0;
-    return taken;
+    for (const std::string& event : events) m_all.push_back(One{event});
+    for (std::size_t i = 0; i < m_all.size(); ++i) take(i, true);
 }
 
-bool RuntimeEvents::take(std::size_t i)
+void RuntimeEvents::take(std::size_t i, bool isFirst)
 {
-    One& one = m_all[i];
-    const std::uint64_t number = ++one.number;
-    auto sub = m_set.subscribe_rc_raw(
-        one.event,
-        [here = m_here, i, number](std::vector<std::uint8_t> payload) {
-            here->post([i, number, payload = std::move(payload)](RuntimeEvents& all) {
-                if (all.m_all.empty() || all.m_all[i].number != number) return;
-                all.m_all[i].tries = 0;
-                emit all.received(payload);
-            });
-        },
-        [here = m_here, i, number](ErrorCode code) {
-            here->post([i, number, code](RuntimeEvents& all) {
-                if (!all.m_all.empty() && all.m_all[i].number == number) {
-                    all.again(i, Failure(code, "it ended"), Pauses::use_failed(code));
-                }
-            });
-        });
-    if (!sub) {
-        again(i, sub.error(), Pauses::open_refused(sub.error().code));
-        return false;
-    }
-    one.sub = std::move(*sub);
-    return true;
+    RuntimeLane::Listener told;
+    told.taken = [this, i, isFirst](const logos::sdk::Result<void>& is) {
+        if (is) ++m_taken;
+        else again(i, is.error(), Pauses::open_refused(is.error().code));
+        if (!isFirst) {
+            if (is) emit missed();
+        } else if (++m_answers == m_all.size()) {
+            emit subscribed(m_taken, m_all.size());
+        }
+    };
+    told.heard = [this, i](const RuntimeLane::Bytes& payload) {
+        m_all[i].tries = 0;
+        emit received(payload);
+    };
+    told.ended = [this, i](ErrorCode code) { again(i, Failure(code, "it ended"), Pauses::use_failed(code)); };
+    m_all[i].sub = m_lane.subscribe(m_all[i].event, std::move(told));
 }
 
 // An end is another word than a refusal: the Runtime and the SDK end a subscription with MODULE_ERROR when more events
@@ -140,7 +139,7 @@ bool RuntimeEvents::take(std::size_t i)
 void RuntimeEvents::again(std::size_t i, const Failure& why, Pauses::After after)
 {
     One& one = m_all[i];
-    one.sub = {};
+    one.sub = 0;
     const std::uint64_t ms = after == Pauses::After::Later ? Pauses::later(one.tries) : Pauses::denied(one.tries);
     qWarning().noquote() << "basecamp_shell: subscribe_rc" << QString::fromStdString(one.event)
                          << "failed:" << text(why)
@@ -148,14 +147,14 @@ void RuntimeEvents::again(std::size_t i, const Failure& why, Pauses::After after
                                                            : QStringLiteral("; tried again in %1 ms").arg(ms));
     if (after == Pauses::After::Never) return;
     ++one.tries;
-    QTimer::singleShot(static_cast<int>(m_pause ? m_pause(ms) : ms), this, [this, i, number = one.number]() {
-        if (!m_all.empty() && m_all[i].number == number && take(i)) emit missed();
+    QTimer::singleShot(static_cast<int>(m_pause ? m_pause(ms) : ms), this, [this, i]() {
+        if (!m_all.empty()) take(i, false);
     });
 }
 
 void RuntimeEvents::close()
 {
-    m_here->close();
+    for (const One& one : m_all) m_lane.unsubscribe(one.sub);
     m_all.clear();
 }
 

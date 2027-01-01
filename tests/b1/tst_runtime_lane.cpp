@@ -1,0 +1,336 @@
+// No call of the shell holds the window while logosd stands still (shell/RuntimeLane.h), over a Runtime and a logosd that are played [G1512].
+#include "../support/PlayedLogosd.h"
+#include "../support/PlayedRuntimeControl.h"
+
+#include "ShellRuntimeAdapter.h"
+#include "lcn/WorkerThreads.h"
+
+#include <QEventLoop>
+#include <QStringList>
+#include <QTemporaryDir>
+
+#include <iostream>
+#include <memory>
+
+using logos::shell::AdapterLimits;
+using logos::shell::ShellRuntimeAdapter;
+using std::chrono::milliseconds;
+using Module = played::RuntimeControl::Module;
+
+namespace {
+
+int g_wrong = 0;
+const char* g_case = "";
+#define CHECK(is)                                                                                                       \
+    do {                                                                                                                \
+        if (!(is)) {                                                                                                    \
+            std::cerr << __FILE__ << ":" << __LINE__ << ": " << g_case << ": not so: " #is "\n";                        \
+            ++g_wrong;                                                                                                  \
+        }                                                                                                               \
+    } while (false)
+
+void runFor(int ms) {
+    QElapsedTimer t;
+    t.start();
+    while (t.elapsed() < ms) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 5);
+        QThread::msleep(1);
+    }
+}
+template <class F>
+bool comes(F&& is, int ms = 5000) {
+    QElapsedTimer t;
+    t.start();
+    while (!is()) {
+        if (t.elapsed() > ms) return false;
+        runFor(1);
+    }
+    return true;
+}
+
+const QString kView = QStringLiteral("m-0123-2");
+const QString kNoAnswer = QStringLiteral("logosd did not answer");
+
+AdapterLimits within(int answerMs, int graceMs = 50, int leastMs = 1) {
+    AdapterLimits limits;
+    limits.calls = {milliseconds(answerMs), milliseconds(graceMs), milliseconds(leastMs)};
+    limits.quitStopsMs = 1000;
+    limits.quitLooksMs = 1500;
+    return limits;
+}
+
+struct Shell {
+    played::RuntimeControl runtime;
+    logos::sdk::LazyServiceThread service;
+    std::shared_ptr<logos::sdk::ReleaseSet> releases = std::make_shared<logos::sdk::ReleaseSet>();
+    std::unique_ptr<ShellRuntimeAdapter> adapter;
+    std::thread watch;
+    std::atomic<bool> over{false};
+
+    explicit Shell(const char* name, AdapterLimits limits = within(60'000), const std::string& socket = "/nowhere/none.sock")
+        : runtime(running()) {
+        g_case = name;
+        adapter = std::make_unique<ShellRuntimeAdapter>(logos::sdk::RouteSet::from_raw(&runtime.binding, releases, &service, nullptr),
+                                                        socket, "managed", nullptr, true, limits);
+        // The window's thread may hang in what it should never wait for. Then the test goes on and says so.
+        watch = std::thread([this] {
+            for (int i = 0; i < 1000 && !over; ++i) std::this_thread::sleep_for(milliseconds(10));
+            if (!over) runtime.letGo();
+        });
+    }
+    ~Shell() {
+        runtime.letGo();
+        adapter.reset();
+        over = true;
+        watch.join();
+        CHECK(runtime.called("release") == runtime.called("prepare"));
+        CHECK(runtime.called("unsubscribe") == runtime.called("subscribe"));
+        assert(logos::lcn::workers::waitAll(20000));
+        releases->sweep_all();
+        service.close();
+    }
+    static Module running() {
+        Module m;
+        m.started();
+        return m;
+    }
+    void stop(QStringList& heard) {
+        adapter->stopModuleAsync(kView, [&heard](bool ok, const QString& why) { heard.append(ok ? QStringLiteral("stopped") : why); });
+    }
+    // What was asked for before has gone through the lane: this was asked for last, and is answered.
+    void through() {
+        bool is = false;
+        adapter->refreshModulesAsync([&is](bool) { is = true; });
+        CHECK(comes([&is] { return is; }));
+    }
+};
+
+// The window's thread sees that the operation is held: so it does not wait in it itself.
+void theWindowGoesOn() {
+    for (const char* held : {"prepare", "release", "subscribe"}) {
+        Shell s(held);
+        bool listed = false;
+        s.runtime.hold(held);
+        if (held == std::string("subscribe")) s.adapter->startAsyncDiscovery();
+        else s.adapter->refreshModulesAsync([&listed](bool ok) { listed = ok; });
+        CHECK(comes([&s] { return s.runtime.waiting() == 1; }));
+        // An answer that is there is heard, whatever its release waits for.
+        CHECK(held != std::string("release") || comes([&listed] { return listed; }));
+        s.runtime.letGo();
+        s.through();
+    }
+}
+
+// What nobody waits for any more is not done later.
+void whatWasNotSentNeverIs() {
+    Shell s("not sent", within(1000));
+    QStringList heard;
+    s.runtime.hold("prepare");
+    for (int i = 0; i < 3; ++i) s.stop(heard);
+    CHECK(comes([&heard] { return heard.size() == 3; }));
+    CHECK(s.runtime.waiting() == 1);
+    s.runtime.letGo();
+    s.through();
+    CHECK(heard == QStringList({kNoAnswer, kNoAnswer, kNoAnswer}));
+    CHECK(s.runtime.asked("stop_module") == 0 && s.runtime.called("prepare") == 2);   // the one that was held, and the list
+    CHECK(s.runtime.called("submit") == 1);
+}
+
+// What was sent is cancelled, and its late answer changes nothing.
+void whatWasSentIsCancelled() {
+    Shell s("sent", within(1000));
+    QStringList heard;
+    s.runtime.hold("answers");
+    s.stop(heard);
+    CHECK(comes([&heard] { return !heard.isEmpty(); }));
+    CHECK(comes([&s] { return s.runtime.called("release") == 1; }));
+    CHECK(s.runtime.called("submit") == 1 && s.runtime.called("cancel") == 1);
+    s.runtime.letGo();
+    s.through();
+    CHECK(heard == QStringList{kNoAnswer});
+}
+
+// An answer in time is the answer, and nothing is cancelled after it.
+void anAnswerInTime() {
+    Shell s("in time", within(1000));
+    QStringList heard;
+    s.stop(heard);
+    CHECK(comes([&heard] { return !heard.isEmpty(); }));
+    runFor(1100);
+    CHECK(heard == QStringList{QStringLiteral("stopped")} && s.runtime.called("cancel") == 0);
+}
+
+// With hardly any of its time left a call is not sent.
+void aCallThatCameTooLateInTheLane() {
+    Shell s("too late", within(60'000, 50, 58'000));
+    QStringList first, second;
+    s.runtime.hold("prepare");
+    s.stop(first);
+    CHECK(comes([&s] { return s.runtime.waiting() == 1; }));
+    s.stop(second);
+    runFor(2200);
+    s.runtime.letGo();
+    CHECK(comes([&] { return !first.isEmpty() && !second.isEmpty(); }));
+    CHECK(first == QStringList{QStringLiteral("stopped")} && second == QStringList{kNoAnswer});
+    CHECK(s.runtime.called("prepare") == 1);
+}
+
+// A view that is closed and opened again: its stop comes before its start, also when both have to wait for another call.
+void theOrderStays() {
+    Shell s("the order");
+    s.runtime.hold("prepare");
+    QStringList heard;
+    s.adapter->refreshModulesAsync([](bool) {});
+    CHECK(comes([&s] { return s.runtime.waiting() == 1; }));
+    s.stop(heard);
+    s.adapter->startModuleAsync(kView, [&heard](bool ok, const QString&) { heard.append(ok ? QStringLiteral("started") : QString()); });
+    s.runtime.letGo();
+    CHECK(comes([&heard] { return heard.size() == 2; }));
+    CHECK(heard == QStringList({QStringLiteral("stopped"), QStringLiteral("started")}));
+    auto asked = s.runtime.asked();
+    std::erase(asked, "list_modules");
+    CHECK(asked == std::vector<std::string>({"stop_module", "start_module"}));
+}
+
+// The Runtime Control events are subscribed on the lane too, and a list that is asked for afterwards comes after them.
+void theEventsComeFirst() {
+    Shell s("the events");
+    s.adapter->startAsyncDiscovery();
+    s.through();
+    CHECK(s.runtime.called("subscribe") == 3);
+}
+
+struct Quit {
+    QTemporaryDir tmp;
+    QString socket;
+    std::unique_ptr<played::Logosd> logosd;
+    std::unique_ptr<Shell> shell;
+    int failed = 0;
+
+    explicit Quit(const char* name) {
+#if !defined(_WIN32)
+        ::chmod(tmp.path().toUtf8().constData(), 0700);
+#endif
+        socket = tmp.path() + QStringLiteral("/ctl.sock");
+        logosd = std::make_unique<played::Logosd>(socket);
+        shell = std::make_unique<Shell>(name, within(60'000), QDir::toNativeSeparators(socket).toStdString());
+        QObject::connect(shell->adapter.get(), &ShellRuntimeAdapter::quitFailed, [this] { ++failed; });
+    }
+    ~Quit() {
+        logosd->letAnswer();
+        shell.reset();
+    }
+    bool isSent() { return logosd->asked("shutdown_runtime") > 0; }
+};
+
+// logosd stands still right after it has answered the Quit's first question: the Quit is given up and nothing of it is done later, and the
+// next one works.
+void aQuitWhileLogosdStandsStill() {
+    for (const bool sent : {false, true}) {
+        Quit q(sent ? "a Quit, its stop sent" : "a Quit, its stops not sent");
+        auto& runtime = q.shell->runtime;
+        runtime.hold(sent ? "answers" : "prepare");
+        q.shell->adapter->requestQuit({kView, kView});
+        CHECK(comes([&] { return sent ? runtime.called("submit") == 2 : runtime.waiting() == 1; }));
+        q.logosd->holdEach("daemon-info");
+        CHECK(comes([&q] { return q.failed == 1; }));
+        CHECK(!q.shell->adapter->quitRequested() && !q.isSent());
+        CHECK(comes([&] { return runtime.called("cancel") == (sent ? 2 : 0); }));
+        q.logosd->letAnswer();
+        runtime.letGo();
+        q.shell->through();
+        CHECK(runtime.asked("stop_module") == 0 && !q.isSent() && q.failed == 1);
+
+        q.shell->adapter->requestQuit({kView});
+        CHECK(comes([&q] { return q.isSent() || q.failed > 1; }));
+        CHECK(q.failed == 1 && runtime.asked("stop_module") == 1);
+    }
+}
+
+// One app stops slowly while logosd answers: the Quit goes on without it, once. The end of logosd ends the app. (That the real logosd
+// answers `daemon-info` during a slow stop is not shown here.)
+void aQuitDoesNotWaitForASlowStop() {
+    Quit q("a slow stop");
+    auto& runtime = q.shell->runtime;
+    runtime.hold("answers");
+    q.shell->adapter->requestQuit({kView});
+    CHECK(comes([&q] { return q.isSent(); }));
+    CHECK(q.logosd->asked("daemon-info") == 2 && runtime.called("cancel") == 0);
+    runtime.letGo();
+    q.shell->through();
+    runFor(300);
+    CHECK(q.logosd->asked("shutdown_runtime") == 1 && q.failed == 0);
+}
+
+// The apps stop in time: the Quit goes on at once, and once only.
+void aQuitWhoseAppsStopInTime() {
+    Quit q("a quick stop");
+    q.shell->adapter->requestQuit({kView, kView});
+    CHECK(comes([&q] { return q.isSent(); }, 900));
+    runFor(1300);   // past the limit for the stops
+    CHECK(q.logosd->asked("shutdown_runtime") == 1 && q.logosd->asked("daemon-info") == 1 && q.failed == 0);
+}
+
+// The shell ends while an operation is held, and while a release waits behind one. Shell's own end checks that nothing is left at the Runtime.
+void theShellEnds() {
+    for (const char* held : {"prepare", "release", "subscribe", "unsubscribe", "a release behind a prepare"}) {
+        Shell s(held);
+        const std::string what = held;
+        const bool behind = what == "a release behind a prepare";
+        int heard = 0;
+        if (behind) {
+            s.runtime.hold("answers");
+            s.adapter->stopModuleAsync(kView, [&heard](bool, const QString&) { ++heard; });
+            CHECK(comes([&s] { return s.runtime.called("submit") == 1; }));
+            s.runtime.hold("prepare");
+            s.adapter->refreshModulesAsync([&heard](bool) { ++heard; });
+            CHECK(comes([&s] { return s.runtime.waiting() == 1; }));
+            s.runtime.letGo("answers");
+            CHECK(comes([&heard] { return heard == 1; }));
+            CHECK(s.runtime.called("release") == 0);
+        } else {
+            s.runtime.hold(what);
+            s.adapter->startAsyncDiscovery();
+            CHECK(comes([&] { return what == "unsubscribe" ? s.runtime.called("subscribe") == 3 : s.runtime.waiting() == 1; }));
+        }
+        // What waits behind the one that is held is not done any more, and a call that is being prepared is not sent.
+        const bool isHeld = s.runtime.waiting() == 1;
+        if (isHeld) s.adapter->startModuleAsync(kView, [&heard](bool, const QString&) { ++heard; });
+        const auto done = [&s] { return std::vector<int>{s.runtime.called("prepare"), s.runtime.called("submit"), s.runtime.called("subscribe")}; };
+        const std::vector<int> doneBefore = done();
+        const int before = heard;
+        std::thread later([&s] {
+            std::this_thread::sleep_for(milliseconds(200));
+            s.runtime.letGo();
+        });
+        s.adapter.reset();
+        CHECK(!isHeld || done() == doneBefore);
+        CHECK(heard == before);
+        later.join();
+        runFor(20);
+        CHECK(heard == before);   // no word after the end
+    }
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    QCoreApplication app(argc, argv);
+    theWindowGoesOn();
+    whatWasNotSentNeverIs();
+    whatWasSentIsCancelled();
+    anAnswerInTime();
+    aCallThatCameTooLateInTheLane();
+    theOrderStays();
+    theEventsComeFirst();
+    aQuitWhileLogosdStandsStill();
+    aQuitDoesNotWaitForASlowStop();
+    aQuitWhoseAppsStopInTime();
+    theShellEnds();
+    if (g_wrong > 0) {
+        std::cerr << "tst_runtime_lane: " << g_wrong << " WRONG\n";
+        return 1;
+    }
+    std::cout << "tst_runtime_lane: ALL PASSED\n";
+    return 0;
+}
