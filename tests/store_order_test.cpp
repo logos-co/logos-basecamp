@@ -151,7 +151,7 @@ struct FakeNode {
             if (--madeBy == 0) otherInstance = true;
             const TakeAnswer a = takes.empty() ? TakeAnswer{} : takes.front();
             if (!takes.empty()) takes.erase(takes.begin());
-            if (a.is == TakeAnswer::Is::Moved) live.insert(p.take->module, a.instance);
+            if (!a.instance.isEmpty()) live.insert(p.take->module, a.instance);
             return a;
         };
         if (!modules.isEmpty())
@@ -1009,6 +1009,7 @@ InstallPlan planWith(const KeptState& state) {
 TakeAnswer moved(bool isOwed = false) { return {.is = TakeAnswer::Is::Moved, .instance = QStringLiteral("m-new"), .isOwed = isOwed}; }
 TakeAnswer notAllowed(const char* code) { return {.is = TakeAnswer::Is::NotAllowed, .refusal = KeptRefusal{QLatin1String(code), {}}}; }
 TakeAnswer failed(bool notNow = false) { return {.is = TakeAnswer::Is::Failed, .notNow = notNow, .why = QStringLiteral("the store is full")}; }
+TakeAnswer unfinished(const char* why = "its view was not made") { return {.is = TakeAnswer::Is::Unfinished, .instance = QStringLiteral("m-new"), .why = QLatin1String(why)}; }
 const TakeAnswer kNoAnswer{};
 
 const QStringList kSetUp{"list chat_ui@1.2.0", "install chat_ui@1.2.0", "pin chat_ui_backend chat_ui@1.2.0"};
@@ -1045,13 +1046,14 @@ void TestStoreOrder::whatTheAppStoredComesIntoTheNewInstance() {
 void TestStoreOrder::aStateThatCannotBeTakenTakesBackTheInstall() {
     const std::vector<std::pair<std::vector<TakeAnswer>, QString>> cases{
         {{notAllowed("other-publisher")}, "chat_ui was not set up. What chat_ui stored before cannot be used by this install: it was installed from another publisher key."},
-        {{kNoAnswer, notAllowed("no-state")}, "chat_ui was not set up. What chat_ui stored before cannot be used by this install: it does not fit this package."},
+        {{kNoAnswer, notAllowed("no-state")}, "chat_ui was not set up. What chat_ui stored before cannot be used by this install: it is no longer there."},
         {{failed()}, "chat_ui was not set up: the store is full"},
         {{failed(true)}, "chat_ui was not set up. Try again in a moment."},
         {{kNoAnswer, failed()}, "chat_ui was not set up: the store is full"}};
     for (const auto& [answers, toPerson] : cases) {
         FakeNode n;
         n.takes = answers;
+        n.unreadableAfterCreate = answers.size() == 1;   // the only request tells what came of it
         const InstallOutcome o = runApprovedInstall(n.ops(), planWith(kept("m-old")));
         QVERIFY(!o.ok && o.removedAgain && !o.startUnconfirmed);
         QStringList wanted = kSetUp;
@@ -1063,16 +1065,16 @@ void TestStoreOrder::aStateThatCannotBeTakenTakesBackTheInstall() {
     }
 }
 
-// logosd may have moved the data, also where it answers an error: then the package must not go from under the instance that has them.
+// logosd may have moved the data: then the package must not go from under the instance that has them. An error speaks only of its own question.
 void TestStoreOrder::aMoveThatIsNotKnownToHaveFailedKeepsEverything() {
     struct Case { std::vector<TakeAnswer> answers; int madeBy; bool unreadable; bool ok; };
     const std::vector<Case> cases{
         {{kNoAnswer, kNoAnswer}, 0, false, false},
         {{kNoAnswer, failed(true)}, 0, false, false},   // the first one is under way
-        {{failed(), failed()}, 1, false, false},        // moved, and it cannot be finished
-        {{failed(), failed()}, 0, true, false},         // whether there is an instance cannot be told
+        {{kNoAnswer, failed()}, 1, false, false},       // the first one made the instance
+        {{kNoAnswer, failed()}, 0, true, false},        // whether there is an instance cannot be told
         {{kNoAnswer, moved()}, 1, false, true},
-        {{failed(), moved()}, 1, false, true}};
+        {{unfinished(), moved()}, 1, false, true}};
     for (const Case& c : cases) {
         FakeNode n;
         n.takes = c.answers;
@@ -1099,6 +1101,19 @@ void TestStoreOrder::aFailureAfterAMoveTakesBackTheInstanceAndNotTheData() {
     QVERIFY(!o.ok && o.removedAgain);
     QCOMPARE(n.calls, kSetUp + (QStringList{kTake, "configure chat_ui_backend m-new", "stop m-new", "unconfigure chat_ui_backend", "revoke m-new chat_ui",
                                             "unpin chat_ui_backend", "retire m-new", "remove chat_ui@1.2.0"}));
+    // logosd gave it the state and could not finish it, twice. What the second answer is does not matter then: the instance is there.
+    for (const TakeAnswer& second : {unfinished(), unfinished("/var/lib/node/x is full"), kNoAnswer, failed(), failed(true), notAllowed("no-state")}) {
+        FakeNode half;
+        half.shared = true;
+        half.takes = {unfinished(), second};
+        const InstallOutcome p = runApprovedInstall(half.ops(), planWith(kept("m-old")));
+        QVERIFY(!p.ok && p.removedAgain && !p.startUnconfirmed);
+        QCOMPARE(half.calls, kSetUp + (QStringList{kTake, kTake, "stop m-new", "unconfigure chat_ui_backend", "revoke m-new chat_ui",
+                                                   "unpin chat_ui_backend", "retire m-new", "remove chat_ui@1.2.0"}));
+        QCOMPARE(noticeOf(p).message, QLatin1String(second.why.startsWith(QLatin1Char('/')) ? "chat_ui was not set up: <local path> is full"
+                                                                                           : "chat_ui was not set up: its view was not made"));
+        QCOMPARE(p.message, QStringLiteral("chat_ui 1.2.0 was not set up."));
+    }
 }
 
 void TestStoreOrder::onlyAStateThatTheSheetOfferedIsTaken() {

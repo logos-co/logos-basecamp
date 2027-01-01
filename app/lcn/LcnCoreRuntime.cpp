@@ -2864,10 +2864,13 @@ StoreOps LcnCoreRuntime::storeOps() const {
         if (!ctl || !plan.take) return failed;
         TakeRequest request{plan.take->instance, plan.take->module, plan.package, plan.version, {}, plan.approved.valueRoot};
         request.placement = QString::fromStdString(pinPlacement(plan.take->module, *verifiedViews, b1Mode));
-        const CtlReply rep = ctl->roundTrip(takeCommand(request), 120000);
+        // The Package Manager's handoff alone may take as long as a start may, 120 s, and the grants and the view come after it.
+        const CtlReply rep = ctl->roundTrip(takeCommand(request), 180000);
         if (rep.ok) {
             const TakeAnswer answer = takeAnswerFrom(rep.result_cbor);
             if (answer.isOwed) qInfo().noquote() << "LcnCoreRuntime: what" << plan.package << "stored is in place at its next start";
+            if (answer.is == TakeAnswer::Is::Unfinished)
+                qWarning().noquote() << "LcnCoreRuntime: what" << plan.package << "stored is in" << answer.instance << "- not finished:" << answer.why;
             return answer;
         }
         qWarning().noquote() << "LcnCoreRuntime: upgrade-instance for" << plan.package << "from" << plan.take->instance << "-" << ctlReason(rep);

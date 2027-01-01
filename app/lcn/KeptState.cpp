@@ -116,6 +116,9 @@ TakeAnswer takeAnswerFrom(std::span<const std::uint8_t> result) {
     if (answer == QLatin1String("moved") && !out.instance.isEmpty()) {
         out.is = TakeAnswer::Is::Moved;
         out.isOwed = isTrue(*dec, "directory_owed");
+    } else if (answer == QLatin1String("unfinished") && !out.instance.isEmpty()) {
+        out.is = TakeAnswer::Is::Unfinished;
+        out.why = textOf(*dec, "reason");
     } else if (answer == QLatin1String("not-allowed")) {
         out.is = TakeAnswer::Is::NotAllowed;
         out.refusal = refusalIn(*dec).value_or(KeptRefusal{});
@@ -137,6 +140,7 @@ QString whyNotUsed(const QString& package, const KeptRefusal& refusal) {
     QString why = QStringLiteral("it does not fit this package.");
     if (refusal.code == QLatin1String("other-publisher")) why = QStringLiteral("it was installed from another publisher key.");
     else if (refusal.code == QLatin1String("being-moved")) why = QStringLiteral("another install of the app is still taking it over.");
+    else if (refusal.code == QLatin1String("no-state")) why = QStringLiteral("it is no longer there.");
     else if (refusal.code == QLatin1String("floor") && !refusal.version.isEmpty())
         why = QStringLiteral("version %1, which is newer, has used it.").arg(refusal.version);
     return QStringLiteral("What %1 stored before cannot be used by this install: %2").arg(package, why);

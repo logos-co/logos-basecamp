@@ -63,13 +63,15 @@ struct TakeRequest {
 logos::sdk::cbor::Value takeCommand(const TakeRequest& request);
 
 struct TakeAnswer {
-    enum class Is { Moved, NotAllowed, NotKnown, Failed };
+    // Unfinished: the new instance has the state, but something after that failed; the same request again, or logosd's next start, finishes
+    // it. Failed: this request changed nothing, which tells nothing of one before it that got no answer.
+    enum class Is { Moved, Unfinished, NotAllowed, NotKnown, Failed };
     Is is = Is::NotKnown;
-    QString instance;            // Moved
+    QString instance;            // Moved, Unfinished
     bool isOwed = false;         // Moved: the directory is not in place yet, and the instance's next start puts it there
     std::optional<KeptRefusal> refusal;   // NotAllowed
     bool notNow = false;         // Failed: NOT_READY
-    QString why;                 // Failed
+    QString why;                 // Failed, Unfinished
 };
 // `upgrade-instance`'s result. An answer that is not known here is NotKnown: everything is kept, and it is asked again.
 TakeAnswer takeAnswerFrom(std::span<const std::uint8_t> result);

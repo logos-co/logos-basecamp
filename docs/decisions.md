@@ -969,9 +969,14 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
     placement. When `logosd` says that nothing was changed, the install goes back whole. **Never an empty app in place of the one with the
     data.**
   - **What is not known is asked once more, and then everything stays.** That is no answer, "not known", and every answer that this version
-    does not know. `logosd` finds out with the same request what came of the first one.
-  - **After an error the module's instances decide,** since an error also stands for a state that has moved and an instance that could not be
-    finished. There was no instance before. Without one nothing was changed. With one the state may have moved, and everything stays.
+    does not know. `logosd` finds out with the same request what came of the first one. It has 180 s for each: the package's handoff alone may
+    take as long as a start may.
+  - **An error says only that its own request changed nothing.** As the answer to the first request it takes the install back. As the answer to
+    the second it tells nothing of the first: then the module's instances decide. There was none before, so without one nothing was changed, and
+    with one the state may have moved and everything stays.
+  - **"Unfinished" is asked once more, and then the install goes back whole.** The new instance has the state, and a later step of `logosd`'s
+    failed. Its next start would finish that step, but not the shell's own, which come after it. The instance is retired like any other, and its
+    state is on offer again at the next install.
   - **If `logosd` cannot say what it keeps, the sheet says that,** and the app starts empty when the person goes on.
   - **Without `kept_states` in `daemon-info` all is as before:** nothing is asked, and the sheets and a failed start say that a new install
     starts without the data.

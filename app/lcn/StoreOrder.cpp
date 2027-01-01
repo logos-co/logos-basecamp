@@ -456,30 +456,30 @@ InstallOutcome runApprovedInstall(const StoreOps& ops, const InstallPlan& plan,
         undo();
         return said;
     };
-    // What the app stored before comes into the instance that logosd makes of `mod` [G1505 in logosd]. True: it did. False: nothing was
-    // changed, and `said` tells why. None: that is not known, also after it was asked twice.
+    // What the app stored before comes into the instance that logosd makes of `mod` [G1505 in logosd]. True: it did. False: it is not set up,
+    // and `said` tells why; an `instance` then has the state and could not be finished. None: that is not known, also after it was asked twice.
     auto takeKept = [&](const QString& mod, QString* instance, QString* said) -> std::optional<bool> {
         for (bool isAgain = false;; isAgain = true) {
             const TakeAnswer a = ops.take ? ops.take(plan) : TakeAnswer{.is = TakeAnswer::Is::Failed, .why = QStringLiteral("not available")};
-            if (a.is == TakeAnswer::Is::Moved) {
-                *instance = a.instance;
-                return true;
-            }
-            if (a.is == TakeAnswer::Is::NotAllowed) {
+            if (a.is == TakeAnswer::Is::Moved || a.is == TakeAnswer::Is::Unfinished) *instance = a.instance;
+            if (a.is == TakeAnswer::Is::Moved) return true;
+            if (a.is == TakeAnswer::Is::Unfinished) *said = QStringLiteral(": ") + a.why;
+            const bool isThere = !instance->isEmpty();
+            if (a.is == TakeAnswer::Is::NotAllowed && !isThere) {
                 *said = QStringLiteral(". ") + whyNotUsed(plan.package, a.refusal.value_or(KeptRefusal{}));
                 return false;
             }
-            // An error also stands for a move that was made and could not be finished. There was no instance before, so one that is there
-            // now has the data. And "not now", when the first question got no answer: that one may be under way.
-            if (a.is == TakeAnswer::Is::Failed && !(a.notNow && isAgain)) {
+            if (a.is == TakeAnswer::Is::Failed && !isThere) {
+                // It changed nothing, and that is all it says. After a question without an answer, that one may be under way ("not now"), or
+                // have made the instance: there was none before.
                 QString listErr;
-                const auto there = ops.hasInstance(mod, &listErr);
-                if (there && !*there) {
+                const std::optional<bool> made = !isAgain ? false : a.notNow ? std::nullopt : ops.hasInstance(mod, &listErr);
+                if (made && !*made) {
                     *said = a.notNow ? QStringLiteral(". Try again in a moment.") : QStringLiteral(": ") + a.why;
                     return false;
                 }
             }
-            if (isAgain) return std::nullopt;
+            if (isAgain) return isThere ? std::optional<bool>(false) : std::nullopt;
         }
     };
     for (const QString& mod : targetModules) {
@@ -493,6 +493,8 @@ InstallOutcome runApprovedInstall(const StoreOps& ops, const InstallPlan& plan,
                                                                      "Nothing was removed.").arg(plan.package, plan.version));
             }
             if (!*isTaken) {
+                // logosd's next start would finish its own part of it, and not the steps below. Retired, it leaves the state for the next install.
+                if (!instance.isEmpty()) createdInstances.insert(mod, instance);
                 out.toPerson = withWayOut(withoutPaths(notMade(QStringLiteral("%1 was not set up%2").arg(plan.package, said))));
                 return fail(QStringLiteral("failed"), QStringLiteral("%1 %2 was not set up.").arg(plan.package, plan.version));
             }

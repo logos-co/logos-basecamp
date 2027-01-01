@@ -140,13 +140,18 @@ private slots:
         QVERIFY(moved.is == Is::Moved && !moved.isOwed);
         QCOMPARE(moved.instance, QString("i-2"));
         QVERIFY(taken({field("answer", Value::text("moved")), field("instance", Value::text("i-2")), field("directory_owed", Value::boolean(true))}).isOwed);
+        const auto partly = taken({field("answer", Value::text("unfinished")), field("instance", Value::text("i-2")), field("reason", Value::text("no grant"))});
+        QVERIFY(partly.is == Is::Unfinished);
+        QCOMPARE(partly.instance, QString("i-2"));
+        QCOMPARE(partly.why, QString("no grant"));
         const auto no = taken({field("answer", Value::text("not-allowed")), refused("being-moved", {field("to", Value::text("i-3"))})});
         QVERIFY(no.is == Is::NotAllowed);
         QCOMPARE(no.refusal->code, QString("being-moved"));
         QVERIFY(taken({field("answer", Value::text("not-allowed"))}).refusal.has_value());
         // All that is not known here is not known: nothing is taken back for it.
         QVERIFY(taken({field("answer", Value::text("not-known"))}).is == Is::NotKnown);
-        QVERIFY(taken({field("answer", Value::text("unfinished")), field("instance", Value::text("i-2"))}).is == Is::NotKnown);
+        QVERIFY(taken({field("answer", Value::text("unfinished")), field("reason", Value::text("no grant"))}).is == Is::NotKnown);
+        QVERIFY(taken({field("answer", Value::text("moved-in-part")), field("instance", Value::text("i-2"))}).is == Is::NotKnown);
         QVERIFY(taken({field("answer", Value::text("moved"))}).is == Is::NotKnown);
         QVERIFY(taken({field("answer", Value::text("allowed")), field("from", Value::text("i-1"))}).is == Is::NotKnown);
         QVERIFY(takeAnswerFrom({}).is == Is::NotKnown);
@@ -182,7 +187,8 @@ private slots:
                  QString("What half_app stored before cannot be used by this install: it was installed from another publisher key."));
         QCOMPARE(whyNotUsed("half_app", {"floor", "5.0.0"}),
                  QString("What half_app stored before cannot be used by this install: version 5.0.0, which is newer, has used it."));
-        for (const char* code : {"floor", "other-package", "no-state", "brand-new", ""})
+        QCOMPARE(whyNotUsed("half_app", {"no-state", {}}), QString("What half_app stored before cannot be used by this install: it is no longer there."));
+        for (const char* code : {"floor", "other-package", "brand-new", ""})
             QCOMPARE(whyNotUsed("half_app", {code, {}}), QString("What half_app stored before cannot be used by this install: it does not fit this package."));
     }
 };

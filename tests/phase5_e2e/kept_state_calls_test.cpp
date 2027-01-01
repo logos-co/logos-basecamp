@@ -128,6 +128,10 @@ private slots:
         a = ops.take(plan);
         QVERIFY(a.is == Is::NotAllowed);
         QCOMPARE(a.refusal->code, QStringLiteral("no-state"));
+        m_logosd->nextMove(answered({field("answer", Value::text("unfinished")), field("instance", Value::text("m-moved")), field("reason", Value::text("no grant"))}));
+        a = ops.take(plan);
+        QVERIFY(a.is == Is::Unfinished);
+        QCOMPARE(a.why, QStringLiteral("no grant"));
         m_logosd->nextMove(answered({field("answer", Value::text("not-known"))}));
         QVERIFY(ops.take(plan).is == Is::NotKnown);
         // logosd may have done it: a connection that ends tells nothing, nor does a logosd that is gone.
