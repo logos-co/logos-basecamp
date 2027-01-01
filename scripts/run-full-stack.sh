@@ -462,6 +462,8 @@ check_node_app() {
   ctl_out "$ctl" --session-dir "$SESS" module stop blockchain_module --instance blockchain >/dev/null
   answer=$(app refresh_overview) || answer=null
   state=$(app get_view_state) || state=null
+  # The stop has answered while the module was still stopping, and a start is refused until that is over.
+  ctl_out "$ctl" --session-dir "$SESS" --timeout 90s module wait blockchain_module --instance blockchain --state unloaded >/dev/null
   ctl_out "$ctl" --session-dir "$SESS" module start blockchain_module --instance blockchain >/dev/null
   ctl_out "$ctl" --session-dir "$SESS" --timeout 90s module wait blockchain_module --instance blockchain --state ready >/dev/null
   "$JQ" -ne --argjson r "$answer" --argjson s "$state" '$r.failure != null and $s.sync_mode == "offline"' >/dev/null \

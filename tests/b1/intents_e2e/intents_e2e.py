@@ -157,9 +157,11 @@ def runs(module):
     return any(m["module"] == module and m["state"] == "ready" for m in modules().values())
 
 
-def starts_again(module):
-    """By command, after a stop. `must` fails for a start that a later stop ended [G1500]."""
-    answer = must("module", "start", module)
+def starts_again(module, *which):
+    """By command, after a stop. A stop answers while the module is still `stopping`, and core refuses a start before that is over.
+    `must` fails for a start that a later stop ended [G1500]."""
+    until(20, module + " has ended", lambda: all(m["state"] != "stopping" for m in modules().values() if m["module"] == module))
+    answer = must("module", "start", module, *which)
     until(30, lambda: f"{module} runs again; the start answered {answer}, and now: {[m for m in modules().values() if m['module'] == module]}",
           lambda: runs(module), every=0.2)
 
@@ -1406,8 +1408,7 @@ def test():
         ended = until(10, "the backend's process ends", lambda: set(programs) - processes(), every=0.3)
         assert [programs[pid] for pid in ended] == ["logos-module-host"], (ended, programs)
         assert ready() == had - {backend}, had ^ ready()
-        must("module", "start", PROBE, "--instance", backend)
-        until(30, "the probe runs", lambda: runs(PROBE), every=0.5)
+        starts_again(PROBE, "--instance", backend)
 
     @step("an upgrade is refused at once, without a sheet")
     def _():
@@ -1743,7 +1744,6 @@ def test():
 
         link("basecamp://app/app_manager_ui")
         must("module", "stop", PROBE_VIEW)
-        until(10, "it is stopped", lambda: not runs(PROBE_VIEW), every=0.3)
         starts_again(PROBE_VIEW)
         time.sleep(1)
         assert WINDOWS or not person.has_a_mark(), "a mark, and nobody waits"
