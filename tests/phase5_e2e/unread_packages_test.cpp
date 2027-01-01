@@ -196,6 +196,16 @@ private slots:
         QVERIFY2(heard.contains(says), qUtf8Printable(heard));
         nothingWent(s);
     }
+    // logosd answers such a retirement with "ok" and an error in it, and the instance stays: it is asked once more, at the revision of then.
+    void anInstanceThatChangesMeanwhileIsRetiredAllTheSame() {
+        Shell s;
+        s.has({"2.1.0"}, {"half_module"}, "half_module");
+        s.logosd->beforeNext("retire_module", "half_module", /*byCommand=*/false);
+        QCOMPARE(s.uninstalls({"half_app"}), QStringLiteral("done"));
+        QCOMPARE(s.logosd->asked("retire_module"), 2);
+        QVERIFY(s.logosd->retired() == std::vector<std::string>{"m-1"});
+        QVERIFY(s.lcnCall->removals() == std::vector<std::string>{"half_app 2.1.0"});
+    }
     void beforeTheListIsReadNothingIsTouched() {
         Shell s;
         s.logosd->addInstance("m-1", "half_app");

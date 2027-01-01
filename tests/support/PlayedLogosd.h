@@ -150,10 +150,10 @@ public:
         m_modules = std::move(modules);
     }
     // An instance that the Package Manager made, which does not run. It is called otherwise than its module. That it came with a package is
-    // not in the Runtime's list (`module_record` has no such field), so it is not in this one.
-    void addInstance(const std::string& instance, const std::string& module) {
+    // not in the Runtime's list (`module_record` has no such field), so it is not in this one: only its execution summary says it.
+    void addInstance(const std::string& instance, const std::string& module, const std::string& package = {}, const std::string& version = {}) {
         std::lock_guard<std::mutex> lock(m_mu);
-        m_made.push_back({instance, module});
+        m_made.push_back({instance, module, package, version});
     }
     void setState(std::string state) {
         std::lock_guard<std::mutex> lock(m_mu);
@@ -305,17 +305,27 @@ private:
         const auto asked = logos::sdk::cbor::decode(params->data());
         const std::string instance(asked->find("target")->find("module_instance_id")->text_view());
         std::lock_guard<std::mutex> lock(m_mu);
-        const auto made = std::find_if(m_made.begin(), m_made.end(), [&](const auto& m) { return m.first == instance; });
+        const auto made = std::find_if(m_made.begin(), m_made.end(), [&](const auto& m) { return m.instance == instance; });
         if (made == m_made.end()) return Value::map({});
-        const Run& run = m_runs[made->second];
+        if (m_between && m_between(what)) m_between = {};
+        const Run& run = m_runs[made->module];
         if (what == "retire_module") {
-            assert(asked->find("expected_execution_revision")->arg() == run.revision);
+            if (asked->find("expected_execution_revision")->arg() != run.revision)
+                return Value::map({field("error", Value::map({field("code", Value::text("stale-revision")),
+                                                               field("current_revision", Value::uint(run.revision))}))});
             m_retired.push_back(instance);
             m_made.erase(made);
             return Value::map({});
         }
-        return Value::map({field("execution", Value::map({field("intent", Value::text(run.wish ? "requested" : "stopped")),
-                                                          field("revision", Value::uint(run.revision))}))});
+        const bool isStopped = std::find(m_stopped.begin(), m_stopped.end(), instance) != m_stopped.end();
+        std::vector<Entry> says{field("execution", Value::map({field("intent", Value::text(run.wish ? "requested" : isStopped ? "stopped" : "uninitialized")),
+                                                               field("revision", Value::uint(run.revision))})),
+                                field("realization", Value::text(run.wish ? "current" : "absent")),
+                                field("state", Value::text(run.wish ? "ready" : "unloaded"))};
+        if (!made->package.empty())
+            says.push_back(field("selection", Value::map({field("package", Value::map({field("package", Value::text(made->package)),
+                                                                                        field("version", Value::text(made->version))}))})));
+        return Value::map(std::move(says));
     }
     bool isRefused(const Value& params) {
         const auto asked = logos::sdk::cbor::decode(params.data());
@@ -346,9 +356,9 @@ private:
             m_deadlines[what] = deadline ? std::int64_t(deadline->arg()) : 0;
             for (const std::string& m : m_modules)
                 modules.push_back(Value::map({field("instance", Value::text(m)), field("module", Value::text(m)), field("state", Value::text(m_state))}));
-            for (const auto& [instance, module] : m_made)
-                modules.push_back(Value::map({field("instance", Value::text(instance)), field("mode", Value::text("direct")),
-                                              field("module", Value::text(module)), field("state", Value::text("unloaded"))}));
+            for (const Made& m : m_made)
+                modules.push_back(Value::map({field("instance", Value::text(m.instance)), field("mode", Value::text("direct")),
+                                              field("module", Value::text(m.module)), field("state", Value::text("unloaded"))}));
             const bool next = std::exchange(m_next, false);
             m_let.wait(lock, [this, next, &what] { return !m_held && !(next && m_oneHeld) && m_heldOne != what; });
         }
@@ -367,7 +377,7 @@ private:
             std::lock_guard<std::mutex> lock(m_mu);
             const auto move = std::exchange(m_move, {});
             if (move) instead = move->first;
-            if (!move || move->second) m_made.push_back({"m-moved", std::string(command->find("module")->text_view())});
+            if (!move || move->second) m_made.push_back({"m-moved", std::string(command->find("module")->text_view()), {}, {}});
             result = Value::map({field("answer", Value::text("moved")), field("instance", Value::text("m-moved"))});
         } else if (what == "list_modules") {
             result = Value::map({field("modules", Value::array(std::move(modules)))});
@@ -406,7 +416,10 @@ private:
     std::string m_heldOne;
     std::vector<std::string> m_modules{"basecamp_view"};
     std::string m_state = "ready";   // of each of them
-    std::vector<std::pair<std::string, std::string>> m_made;
+    struct Made {
+        std::string instance, module, package, version;
+    };
+    std::vector<Made> m_made;
     std::string m_refused;
     std::atomic<std::uint64_t> m_refusedWith{8u};
     std::string m_silent;

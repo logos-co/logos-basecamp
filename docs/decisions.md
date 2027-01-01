@@ -934,6 +934,9 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
   - **Needed in any version counts.** The Package Manager refuses only the removal of the very version that is needed. But the instances go by
     the names of their modules, so the uninstall of a free version would take the instance that runs the needed one.
   - **A built-in app is no package,** whatever its own file says. It is refused as before, but it is not closed any more.
+  - **A retirement that the Runtime refused is no retirement.** It answers a call at an old revision (`stale-revision`) with a result that has an
+    `error`, and the instance stays. The shell took that for done and went on to remove the package. It reads the revision again now and
+    tries again, as after each other failure, and where that does not help the package stays.
   - **Of several packages that go together, one that needs another goes before it.**
   - **Of two installed versions the highest goes,** as with the apps that the shell shows. The Runtime's list does not say which version an
     instance came from. So the instances that go are those of the modules that this version declares, whichever version they run.

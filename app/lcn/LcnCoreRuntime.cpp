@@ -341,6 +341,53 @@ logos::lcn::ModulePageFetch modulePagesOf(const DaemonCtlClient* ctl, int timeou
     };
 }
 
+QString ctlReason(const CtlReply& rep) {
+    if (!rep.error_message.empty()) return QString::fromStdString(rep.error_message);
+    if (!rep.error_reason.empty()) return QString::fromStdString(rep.error_reason);
+    return QStringLiteral("logosd gave no reason");
+}
+
+// What the Runtime `here` says of one of its instances, all of it in one reading. Empty, with `err`, when it does not.
+QVariantMap executionSummary(const DaemonCtlClient* ctl, const QString& here, const QString& instance, QString* err) {
+    if (!ctl || here.isEmpty()) {
+        setErr(err, kNoAnswerYet);
+        return {};
+    }
+    const Value target = Value::map({
+        Entry{Value::text("module_instance_id"), Value::text(instance.toStdString())},
+        Entry{Value::text("runtime_instance_id"), Value::text(here.toStdString())},
+    });
+    const CtlReply rep = ctl->rcCallValue("get_execution_summary", Value::map({Entry{Value::text("target"), target}}), std::nullopt, 5000);
+    const QVariantMap says = rep.ok ? decodeCborMapToVariant(rep.result_cbor) : QVariantMap();
+    if (!executionNumber(says, "revision")) {
+        setErr(err, rep.ok ? QStringLiteral("the Runtime's answer on %1 cannot be read").arg(instance) : ctlReason(rep));
+        return {};
+    }
+    return says;
+}
+
+// `retire_module_request` requires `target: { runtime_instance_id, module_instance_id }` and `expected_execution_revision` ([P2-C1]).
+// An instance that has changed since that revision stays: the answer to this has an `error`, and is no failure of the call.
+bool retireInstance(const DaemonCtlClient& ctl, const QString& here, const QString& instance, std::uint64_t revision, QString* err) {
+    const CtlReply rep = ctl.rcCallValue(
+        "retire_module",
+        Value::map({
+            Entry{Value::text("expected_execution_revision"), Value::uint(revision)},
+            Entry{Value::text("target"),
+                  Value::map({
+                      Entry{Value::text("module_instance_id"), Value::text(instance.toStdString())},
+                      Entry{Value::text("runtime_instance_id"), Value::text(here.toStdString())},
+                  })},
+        }));
+    const QVariantMap refused = rep.ok ? decodeCborMapToVariant(rep.result_cbor).value(QStringLiteral("error")).toMap() : QVariantMap();
+    const QString refusal = refused.value(QStringLiteral("code")).toString();
+    if (rep.ok && refusal.isEmpty()) return true;
+    setErr(err, !rep.ok                                   ? ctlReason(rep)
+                : refusal == QLatin1String(kStaleRevision) ? QStringLiteral("it has changed meanwhile")
+                                                          : refusal);
+    return false;
+}
+
 }  // namespace
 
 LcnCoreRuntime::LcnCoreRuntime(NodeConnectionConfig config)
@@ -1413,25 +1460,7 @@ QString LcnCoreRuntime::resolveModuleNameFor(const QString& instanceOrModule) co
 }
 
 std::optional<std::uint64_t> LcnCoreRuntime::queryExecutionRevision(const QString& instance) const {
-    const QString here = runtimeInstanceId();
-    if (!m_ctl || here.isEmpty() || instance.isEmpty()) return std::nullopt;
-    const Value target = Value::map({
-        Entry{Value::text("module_instance_id"), Value::text(instance.toStdString())},
-        Entry{Value::text("runtime_instance_id"), Value::text(here.toStdString())},
-    });
-    const CtlReply rep = m_ctl->rcCallValue(
-        "get_execution_summary",
-        Value::map({Entry{Value::text("target"), target}}),
-        std::nullopt,
-        5000);
-    if (!rep.ok) return std::nullopt;
-    auto dec = logos::sdk::cbor::decode(rep.result_cbor);
-    if (!dec || !dec->is(Kind::Map)) return std::nullopt;
-    const Value* exec = dec->find("execution");
-    if (!exec || !exec->is(Kind::Map)) return std::nullopt;
-    const Value* rev = exec->find("revision");
-    if (!rev || !rev->is(Kind::Uint)) return std::nullopt;
-    return rev->arg();
+    return instance.isEmpty() ? std::nullopt : executionNumber(executionSummary(m_ctl.get(), runtimeInstanceId(), instance, nullptr), "revision");
 }
 
 bool LcnCoreRuntime::loadModule(const QString& name, LoadPolicy /*policy*/) {
@@ -2343,44 +2372,18 @@ logos::lcn::UninstallOps LcnCoreRuntime::uninstallOps() const {
         if (err) *err = QString::fromStdString(e);
         return false;
     };
-    auto reasonOf = [](const CtlReply& rep) {
-        if (!rep.error_message.empty()) return QString::fromStdString(rep.error_message);
-        if (!rep.error_reason.empty()) return QString::fromStdString(rep.error_reason);
-        return QStringLiteral("logosd gave no reason");
-    };
-    ops.clearPin = [this, reasonOf](const QString& module, QString* err) {
+    ops.clearPin = [this](const QString& module, QString* err) {
         if (!m_ctl) return true;
         const CtlReply rep = m_ctl->clearPackagePin(module.toStdString());
         if (rep.ok) return true;
-        if (err) *err = reasonOf(rep);
+        if (err) *err = ctlReason(rep);
         return false;
     };
-    ops.retire = [this, reasonOf](const QString& instance, QString* err) {
+    ops.retire = [this](const QString& instance, QString* err) {
         const QString here = runtimeInstanceId();
-        if (!m_ctl || here.isEmpty()) {
-            setErr(err, kNoAnswerYet);
-            return false;
-        }
-        // `retire_module_request` requires `target: { runtime_instance_id, module_instance_id }` and
-        // `expected_execution_revision` ([P2-C1]); read again on each try.
-        const std::optional<std::uint64_t> execRev = queryExecutionRevision(instance);
-        if (!execRev) {
-            if (err) *err = QStringLiteral("its execution revision could not be read");
-            return false;
-        }
-        const CtlReply rep = m_ctl->rcCallValue(
-            "retire_module",
-            Value::map({
-                Entry{Value::text("expected_execution_revision"), Value::uint(*execRev)},
-                Entry{Value::text("target"),
-                      Value::map({
-                          Entry{Value::text("module_instance_id"), Value::text(instance.toStdString())},
-                          Entry{Value::text("runtime_instance_id"), Value::text(here.toStdString())},
-                      })},
-            }));
-        if (rep.ok) return true;
-        if (err) *err = reasonOf(rep);
-        return false;
+        // Read again on each try.
+        const auto revision = executionNumber(executionSummary(m_ctl.get(), here, instance, err), "revision");
+        return revision && retireInstance(*m_ctl, here, instance, *revision, err);
     };
     ops.revokeGrant = [this](const QString& grantId, QString* err) {
         // revokeGrant()'s call: `logosctl grant revoke` through lcn_call (G728).
@@ -2405,12 +2408,6 @@ logos::lcn::UninstallOps LcnCoreRuntime::uninstallOps() const {
 // ── The shell's store step (Fable's (b); StoreOrder.h) ─────────────────────
 
 namespace {
-
-QString ctlReason(const CtlReply& rep) {
-    if (!rep.error_message.empty()) return QString::fromStdString(rep.error_message);
-    if (!rep.error_reason.empty()) return QString::fromStdString(rep.error_reason);
-    return QStringLiteral("logosd gave no reason");
-}
 
 // The contracts of this package's shell and intents_module that an app's backend may be granted.
 struct BuiltInContracts {
