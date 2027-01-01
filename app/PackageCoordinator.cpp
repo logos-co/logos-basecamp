@@ -592,28 +592,29 @@ void PackageCoordinator::readInstalled()
     const auto waiting = std::exchange(m_waitingForInstalled, {});
     auto* lcn = m_coreModuleManager ? m_coreModuleManager->lcnRuntime() : nullptr;
     if (!lcn) {
-        takeInstalled({}, {});
+        takeInstalled({}, {}, false);
         tellInstalledRead(waiting);
         return;
     }
     m_readingInstalled = true;
     if (!m_dependencyDataReady && !std::exchange(m_installedUnknown, true)) emit installedUnknownChanged();
     auto packages = std::make_shared<QVariantList>();
+    auto modulesRead = std::make_shared<bool>(false);
     logos::lcn::runOffThread(
         this,
-        [lcn, packages](QString* why) {
+        [lcn, packages, modulesRead](QString* why) {
             *packages = lcn->listInstalledPackages(why);
-            lcn->refreshModules();   // takeInstalled() goes by both lists
+            *modulesRead = lcn->readModules();   // takeInstalled() goes by both lists
             return why->isEmpty();
         },
-        [this, packages, waiting, node = m_nodesLeft](bool, const QString& why) {
+        [this, packages, modulesRead, waiting, node = m_nodesLeft](bool, const QString& why) {
             m_readingInstalled = false;
             if (node != m_nodesLeft) {   // who waits, waits for what this node says
                 m_waitingForInstalled = waiting + m_waitingForInstalled;
                 readInstalled();
                 return;
             }
-            takeInstalled(*packages, why);
+            takeInstalled(*packages, why, *modulesRead);
             tellInstalledRead(waiting);
             if (m_installedAsked) readInstalled();
         });
@@ -700,10 +701,11 @@ void PackageCoordinator::loadFromMockFixture()
     }
 }
 
-void PackageCoordinator::takeInstalled(QVariantList installed, const QString& why)
+void PackageCoordinator::takeInstalled(QVariantList installed, const QString& why, bool modulesRead)
 {
     QVariantList uiPlugins;
     bool read = true;
+    m_unfinished.clear();
 
     if (auto* lcn = m_coreModuleManager ? m_coreModuleManager->lcnRuntime() : nullptr) {
         // No answer is not "nothing is installed": what was known stays. A node without a Package Manager has no packages, once it has
@@ -753,6 +755,7 @@ void PackageCoordinator::takeInstalled(QVariantList installed, const QString& wh
             // Locate `<view_module>/view.cbor` among installed artifacts and validate via
             // `lcn_view_kit_core` (`O_NOFOLLOW` + `validateViewResourceFolder` + `QmlChecker`).
             std::optional<logos::lcn::ValidatedQ5ViewMeta> verifiedView;
+            QString viewNotMade;
             for (const QVariant& av : pkg.value(QStringLiteral("artifacts")).toList()) {
                 const QVariantMap art = av.toMap();
                 const QString localPath = art.value(QStringLiteral("local_path")).toString();
@@ -764,7 +767,8 @@ void PackageCoordinator::takeInstalled(QVariantList installed, const QString& wh
                 if (!pkgModules.contains(viewMod)) continue;
                 // Join with Runtime Control `list_modules` when live records are available:
                 // only expose a Q5 view whose module has an instance in the Runtime.
-                if (!rcModules.isEmpty() && !rcModules.contains(viewMod)) continue;
+                const bool isMade = rcModules.isEmpty() || rcModules.contains(viewMod);
+                if (!isMade && !(read && modulesRead)) continue;   // it may have been made since
 
                 std::string viewErr;
                 auto meta = logos::lcn::ViewPackageVerifier::inspectVerifiedViewFolder(
@@ -774,10 +778,18 @@ void PackageCoordinator::takeInstalled(QVariantList installed, const QString& wh
                                          << pkgName << viewMod << ":" << QString::fromStdString(viewErr);
                     continue;
                 }
+                if (!isMade) {
+                    viewNotMade = viewMod;
+                    continue;
+                }
                 verifiedView = std::move(*meta);
                 break;
             }
-            if (!verifiedView) continue;
+            if (!verifiedView) {
+                // Of two versions the first record is the highest, as everywhere here.
+                if (!viewNotMade.isEmpty() && !m_unfinished.contains(pkgName)) m_unfinished.insert(pkgName, {pkgVersion, viewNotMade});
+                continue;
+            }
 
             // Pair with the package's backend module if declared (preferring `*_backend`).
             const QString viewModName = QString::fromStdString(verifiedView->viewModule);
@@ -812,6 +824,7 @@ void PackageCoordinator::takeInstalled(QVariantList installed, const QString& wh
             info.insert(QStringLiteral("isQ5View"), true);
 
             seenUi.insert(pkgName);
+            m_unfinished.remove(pkgName);
             uiPlugins.append(info);
         }
 

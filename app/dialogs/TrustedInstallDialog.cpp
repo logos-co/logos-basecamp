@@ -62,6 +62,8 @@ TrustedInstallDialog::TrustedInstallDialog(const InstallDialogSpec& spec,
         if (spec.upgradeModeKind == 1) verb = QStringLiteral("Downgrade");
         else if (spec.upgradeModeKind == 2) verb = QStringLiteral("Reinstall");
         else verb = QStringLiteral("Upgrade");
+    } else if (spec.finishesSetup) {
+        verb = QStringLiteral("Set Up");
     }
     setWindowTitle(QStringLiteral("Logos Basecamp — %1 Package?").arg(verb));
     setMinimumWidth(480);
@@ -70,15 +72,19 @@ TrustedInstallDialog::TrustedInstallDialog(const InstallDialogSpec& spec,
     root->setSpacing(10);
     root->setContentsMargins(16, 16, 16, 16);
 
+    const QString what = spec.finishesSetup ? QStringLiteral("Finish setting up") : verb;
     const QString heading = spec.version.isEmpty()
-        ? QStringLiteral("%1 package \"%2\"?").arg(verb, spec.packageName)
-        : QStringLiteral("%1 package \"%2\" (v%3)?").arg(verb, spec.packageName, spec.version);
+        ? QStringLiteral("%1 package \"%2\"?").arg(what, spec.packageName)
+        : QStringLiteral("%1 package \"%2\" (v%3)?").arg(what, spec.packageName, spec.version);
     auto* headingLbl = makePlainLabel(heading, this, "trustedInstallHeading");
     QFont hf = headingLbl->font();
     hf.setBold(true);
     hf.setPointSize(hf.pointSize() + 1);
     headingLbl->setFont(hf);
     root->addWidget(headingLbl);
+    if (spec.finishesSetup)
+        root->addWidget(makePlainLabel(QStringLiteral("This app is installed, but its setup stopped before the end. It opens once it is set up."),
+                                       this, "trustedInstallStopped"));
 
     // Authenticated requester provenance (kept apart from consumer authority, SPEC BCP l.387).
     if (!spec.requesterName.isEmpty()) {

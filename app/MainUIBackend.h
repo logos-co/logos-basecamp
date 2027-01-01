@@ -344,6 +344,8 @@ public slots:
     logos::lcn::KeptOffer keptOf(const QString& requestId) const;
     void chooseKept(const QString& requestId, const QString& instance);
     bool givesKeptStatesBack() const;
+    // The shell's own request, to finish the setup of an app that is installed already (finishSettingUp). Not for QML.
+    bool finishesSetup(const QString& requestId) const { return m_settingUp.contains(requestId); }
 
     // Launches an installed app, or asks App Manager for it — delegated to
     // PackageCoordinator.
@@ -635,6 +637,13 @@ private:
                          std::function<void()> orElse);
     void showPackageDetailsFallback(const QString& packageName);
     int beginAppLaunch(const QString& dispatchId, const QVariantMap& params);
+    bool isKnownApp(const QString& appName) const;
+    void launchApp(const QString& appName);
+    // For an app whose install stopped in between (PackageCoordinator::unfinished): the install sheet once more, then the order, then the app
+    // opens. The shell asks for it itself, so no app hears of it (G1507). False: it is not one, or not now, since an install under way passes
+    // through the same.
+    bool finishSettingUp(const QString& appName);
+    void sayNotSetUp(const QString& appName, const QString& why);
 
     // A link named an app that is not installed. Raises the SHELL's install
     // offer if the catalog knows the name, and does nothing at all if it does
@@ -700,6 +709,7 @@ private:
     std::shared_ptr<logos::lcn::StoreOrderRunner> m_storeOrder;
     // intents_module's confirm_install requests, whose approval is the store step (routeAnswer).
     QSet<QString> m_storeOrdered;
+    QHash<QString, QString> m_settingUp;   // the shell's own requests (finishSettingUp), each with its app
     OfflineCatalogueController* m_offlineCatalogue = nullptr;
     std::unique_ptr<ShellIntentEndpoint> m_shellEndpoint;
     std::unique_ptr<ShellIntentChooser>  m_intentChooser;

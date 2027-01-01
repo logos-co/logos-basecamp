@@ -516,7 +516,7 @@ def sheets(word):
 def answer(word, what):
     window = until(20, f"the sheet to {word.lower()}", lambda: sheets(word))[-1]
     keys = {"no": ["space"],                                     # Cancel has the focus, or "Not now"
-            "yes": ["Tab", "space"] if word in ("Install", RESTART) else ["shift+Tab", "space"]}
+            "yes": ["Tab", "space"] if word in ("Install", "Set Up", RESTART) else ["shift+Tab", "space"]}
     if what == "closed":
         person.close(window)
     elif what == "no":
@@ -1449,6 +1449,36 @@ def test():
             until(30, name + " is not installed", lambda: not row(manager, name)["installed"], every=0.5)
         if FORM_B:
             assert window_group()["runtime_admissions"] == [], "still trusted with the window"
+
+    @step("an app whose install stopped in between: opening it asks to finish the setup, and then it opens; it can be uninstalled as well")
+    def _():
+        # After its package, and after the instance of its own program: by command, as an install leaves it that ended there.
+        def stopped_after(*made):
+            must("package", "install", PROBE_APP, "1.0.0")
+            for module in made:
+                must("module", "create", module, "--package", PROBE_APP + "@1.0.0", "--placement", "process" if WINDOWS else "sandbox")
+
+        def there():
+            return sorted(m["module"] for m in modules().values() if m["module"] in (PROBE, PROBE_VIEW))
+
+        for made in [], [PROBE]:
+            stopped_after(*made)
+            link("basecamp://app/" + PROBE_APP)
+            answer("Set Up", "no")
+            time.sleep(2)
+            assert there() == made, there()
+            link("basecamp://app/" + PROBE_APP)
+            answer("Set Up", "yes")
+            until(60, PROBE_APP + " opens", lambda: runs(PROBE) and runs(PROBE_VIEW), every=0.5)
+            assert there() == [PROBE, PROBE_VIEW], there()
+            assert not person.find("Couldn.t"), "a notice"
+            uninstall(PROBE_APP)
+            until(60, PROBE_APP + " is gone", lambda: not there(), every=0.5)
+        for made in [], [PROBE]:
+            stopped_after(*made)
+            until(30, "Package Manager knows it", lambda: row(PACKAGES, PROBE_APP)["installed"], every=0.5)
+            uninstall(PROBE_APP)
+            assert not there(), there()
 
     if not WINDOWS:   # the person has no mouse there
         @step("App Manager's page: Install in an app's details, and once it is there Uninstall in the same details")

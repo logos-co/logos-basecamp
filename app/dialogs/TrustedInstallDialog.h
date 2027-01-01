@@ -28,6 +28,7 @@ namespace logos::dialogs {
 struct InstallDialogSpec {
     bool isUpgrade = false;
     int upgradeModeKind = 0;  // 0=Upgrade, 1=Downgrade, 2=Reinstall
+    bool finishesSetup = false;   // it is installed, and its install stopped in between (G1507)
     QString packageName;
     QString version;
     QString requestId;

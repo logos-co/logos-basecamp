@@ -275,6 +275,8 @@ ChangeNotice uncheckedBeforeChange(const QString& package, bool install);
 std::optional<ChangeNotice> madeButNotHeard(const QString& package, bool install, bool made, bool taken);
 // `toPerson` with its title, which does not say that the app is not set up where that is not known.
 std::optional<ChangeNotice> onlyForThePerson(const InstallOutcome& outcome);
+// The same for a request of the shell's own, whose end no app hears: why the app is not set up. Nullopt when it is.
+std::optional<ChangeNotice> toldWhole(const InstallOutcome& outcome);
 
 // What the shell does with the person's answer to a confirmation (Fable's smaller points on
 // 70b4d0a, the first). A confirm_install from intents_module is "store-ordered": the approval is

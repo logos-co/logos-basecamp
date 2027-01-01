@@ -5,6 +5,7 @@
 
 #include "MainUIBackend.h"
 #include "PackageCoordinator.h"
+#include "ShellIntents.h"
 #include "ShellSections.h"
 #include "UIPluginManager.h"
 #include "UIPluginPresenter.h"
@@ -92,6 +93,18 @@ public:
             {QStringLiteral("candidate_providers"), QJsonArray()},
             {QStringLiteral("package_name"), package},
             {QStringLiteral("version"), QStringLiteral("1.2.0")}});
+    }
+
+    // An app's "Open", or a link.
+    void launch(const QString& handle, const QString& app)
+    {
+        open.append(QJsonObject{
+            {QStringLiteral("handle"), handle},
+            {QStringLiteral("kind"), QStringLiteral("general")},
+            {QStringLiteral("intent"), ShellIntents::kAppLaunchIntent},
+            {QStringLiteral("requester"), QStringLiteral("app_manager_ui")},
+            {QStringLiteral("candidate_providers"), QJsonArray{QStringLiteral("basecamp_shell")}},
+            {QStringLiteral("params"), QJsonObject{{ShellIntents::kAppLaunchParam, app}}}});
     }
 
     IntentsModuleHost::Call call()
@@ -812,6 +825,134 @@ private slots:
         const QString said = words(shown<TrustedNoticeDialog>().first());
         QVERIFY2(said.contains(QStringLiteral("Couldn't Set Up App"))
                      && said.contains(QStringLiteral("What chat_ui stored before cannot be used by this install: it was installed from another publisher key.")), qUtf8Printable(said));
+    }
+
+    // An app whose install stopped in between is asked for once more when it is opened, and set up as it is installed [G1507]. The catalogue
+    // does not have it any more. logosd and the Package Manager are played.
+    void anAppWhoseInstallStoppedIsFinishedWhenItIsOpened()
+    {
+        using played::Value;
+        using played::field;
+        cleanup();
+        QTemporaryDir dir(QDir::tempPath() + QStringLiteral("/hi-XXXXXX"));
+        played::makeSession(dir.path(), /*packageManager=*/true, /*views=*/false);
+        played::Logosd logosd(dir.path() + QStringLiteral("/run/logosctl.sock"));
+        logosd.setModules({"intents_module"});
+        played::LcnCall packages(dir.path() + QStringLiteral("/run/lcn_call.sock"));
+        packages.works = true;
+        const QString folder = dir.filePath(QStringLiteral("a/chat_ui_view"));
+        QVERIFY(QDir().mkpath(folder));
+        const auto put = [&folder](const char* name, const QByteArray& bytes) {
+            QFile f(folder + QLatin1Char('/') + QLatin1String(name));
+            return f.open(QIODevice::WriteOnly) && f.write(bytes) == bytes.size();
+        };
+        const auto meta = logos::sdk::cbor::encode(Value::map({field("entry", Value::text("Main.qml")), field("title", Value::text("Chat")),
+                                                               field("format", Value::uint(1u)), field("stub_format", Value::uint(1u))}));
+        QVERIFY(put("Main.qml", "import QtQuick\nItem {}\n") &&
+                put("view.cbor", QByteArray(reinterpret_cast<const char*>(meta.data()), qsizetype(meta.size()))));
+        const auto module = [](const char* name) { return QJsonObject{{QStringLiteral("module"), QLatin1String(name)}}; };
+        const QJsonObject record{
+            {QStringLiteral("identity"), QJsonObject{{QStringLiteral("package"), QStringLiteral("chat_ui")}, {QStringLiteral("version"), QStringLiteral("1.2.0")}}},
+            {QStringLiteral("signer"), QJsonObject{{QStringLiteral("profile"), QStringLiteral("p")}, {QStringLiteral("public_key"), QString(96, QLatin1Char('a'))}}},
+            {QStringLiteral("manifest_commitment"),
+             QJsonObject{{QStringLiteral("commitment_model"), QStringLiteral("m")}, {QStringLiteral("hash_profile"), QStringLiteral("h")},
+                         {QStringLiteral("hash_suite"), QStringLiteral("s")}, {QStringLiteral("value_root"), QString(64, QLatin1Char('1'))}}},
+            {QStringLiteral("modules"), QJsonArray{module("chat_ui_backend"), module("chat_ui_view")}},
+            {QStringLiteral("artifacts"), QJsonArray{QJsonObject{{QStringLiteral("local_path"), folder + QStringLiteral("/view.cbor")}}}}};
+        packages.setInstalled(QJsonDocument(QJsonArray{record}).toJson(QJsonDocument::Compact), {});
+        logos::lcn::NodeConnectionConfig c;
+        c.mode = logos::lcn::NodeConnectionMode::ExternalLocal;
+        c.sessionDir = dir.path();
+        logos::lcn::LcnCoreRuntime core(std::move(c));
+        core.start();
+        QVERIFY(core.hasAnswered());
+        const auto closed = qScopeGuard([&] {
+            cleanup();
+            (void)logos::lcn::workers::waitAll(60000);
+            open(&m_core);   // for the test's own cleanup()
+        });
+        open(&core);
+        if (QTest::currentTestFailed()) return;
+        auto* plugins = m_window->findChild<UIPluginManager*>();
+        QVERIFY(plugins);
+        const auto opened = [plugins] { return plugins->currentVisibleApp() == QLatin1String("chat_ui"); };
+
+        // Who asked hears the same as for each app, whatever the person does.
+        int asked = 0;
+        const auto launched = [&] {
+            const QString handle = QStringLiteral("l%1").arg(++asked);
+            plugins->setWorkspaceApp(QStringLiteral("another_app"));
+            m_module->launch(handle, QStringLiteral("chat_ui"));
+            look();
+            QElapsedTimer waited;
+            waited.start();
+            QTRY_VERIFY_WITH_TIMEOUT(m_module->answers.size() == asked && m_module->answers.last().first() == handle, 20000);
+            QVERIFY2(waited.elapsed() >= 350, qPrintable(QString::number(waited.elapsed())));
+            QVERIFY2(m_module->answers.last().at(1).contains(QStringLiteral("\"ok\":true")), qUtf8Printable(m_module->answers.last().at(1)));
+            m_module->end(handle);
+        };
+
+        launched();
+        QTRY_COMPARE_WITH_TIMEOUT(sheets().size(), 1, 20000);
+        auto* sheet = qobject_cast<TrustedInstallDialog*>(sheets().first());
+        QVERIFY(sheet && !opened());
+        const auto text = [&sheet](const char* name) {
+            const auto* label = sheet->findChild<QLabel*>(QLatin1String(name));
+            return label && label->isVisible() ? label->text() : QString();
+        };
+        QCOMPARE(text("trustedInstallHeading"), QStringLiteral("Finish setting up package \"chat_ui\" (v1.2.0)?"));
+        QVERIFY(text("trustedInstallStopped").startsWith(QStringLiteral("This app is installed, but its setup stopped")));
+        QVERIFY(!text("trustedInstallSigner").isEmpty());   // as at each install
+        QCOMPARE(text("trustedInstallRequester"), QString());
+        QCOMPARE(yes(sheet)->text(), QStringLiteral("Set Up"));
+        launched();   // once more, by somebody who is in a hurry
+        QTest::qWait(500);
+        QCOMPARE(sheets().size(), 1);
+        QVERIFY(!opened() && shown<TrustedNoticeDialog>().isEmpty());
+
+        // A no is the person's own, and not the last word.
+        sheet->cancelButton()->click();
+        QTRY_COMPARE(sheets().size(), 0);
+        QTest::qWait(200);
+        QVERIFY(shown<TrustedNoticeDialog>().isEmpty());
+        launched();
+        QTRY_COMPARE_WITH_TIMEOUT(sheets().size(), 1, 20000);
+
+        // After a yes the order runs, over what is installed. Here it cannot end well, and the person hears it, once.
+        yes(sheets().first())->click();
+        QTRY_COMPARE_WITH_TIMEOUT(shown<TrustedNoticeDialog>().size(), 1, 20000);
+        const QString said = words(shown<TrustedNoticeDialog>().first());
+        QVERIFY2(said.contains(QStringLiteral("Couldn't Set Up App")) && said.contains(QStringLiteral("chat_ui 1.2.0")), qUtf8Printable(said));
+        shown<TrustedNoticeDialog>().first()->reject();
+        QTest::qWait(300);
+        QVERIFY(sheets().isEmpty() && shown<TrustedNoticeDialog>().isEmpty());
+        QVERIFY(packages.removals().empty());   // it was there before
+        QCOMPARE(m_module->answers.size(), asked);
+
+        // Under another question an install may be on its way, and this app is then not one that stopped.
+        m_module->ask(QStringLiteral("h1"), kUninstall, QStringLiteral("notes_ui"));
+        look();
+        QTRY_COMPARE(sheets().size(), 1);
+        launched();
+        QTRY_VERIFY_WITH_TIMEOUT(opened(), 20000);
+        QCOMPARE(packageOf(sheets().value(0)), QStringLiteral("notes_ui"));
+        QCOMPARE(sheets().size(), 1);
+        m_module->end(QStringLiteral("h1"));
+        look();
+        QTRY_COMPARE(sheets().size(), 0);
+
+        // The Runtime's list cannot be read: it is not known that the view was not made.
+        logosd.noAnswerTo("list_modules", /*isDone=*/false, 1000);
+        launched();
+        QTRY_VERIFY_WITH_TIMEOUT(opened(), 20000);
+        QVERIFY(sheets().isEmpty());
+        logosd.noAnswerTo("list_modules", /*isDone=*/false, 0);
+
+        // Somebody has set it up meanwhile.
+        logosd.addInstance("m-1", "chat_ui_view");
+        launched();
+        QTRY_VERIFY_WITH_TIMEOUT(opened(), 20000);
+        QVERIFY(sheets().isEmpty());
     }
 
     // Each plan of an uninstall has its request's id, that for several packages too, which only an app in the shell asks for.

@@ -179,6 +179,7 @@ public:
     QString registerModuleFile(const QString& path) override;
     QString modulesInfoJson() const override;
     void refreshModules() override;   // any thread
+    bool readModules() const;   // the same; false: the list was not read, and is the one from before
     QVariantList allStats() const override;   // any thread
 
     // ── Extended LCN Runtime Surface ─────────────────────────────────────
@@ -338,6 +339,10 @@ public:
     std::optional<PackageInspection> inspectPackage(const QString& package, const QString& version,
                                                     const std::optional<PackageSource>& source = std::nullopt,
                                                     QString* errorOut = nullptr, int timeoutMs = 60000) const;
+    // The same of what is installed, to set it up: by the Package Manager's record, so it needs no catalogue. `view` is its view module;
+    // a record does not say which of them it is. Blocking.
+    std::optional<PackageInspection> inspectInstalled(const QString& package, const QString& version, const QString& view,
+                                                      QString* errorOut = nullptr) const;
     // What an install of it can offer of what the app stored before (KeptState.h). Blocking.
     KeptOffer keptFor(const QString& package, const QString& version, const PackageInspection& seen) const;
     // The store step's calls on this node: lcn_call for the Package Manager's writes,
@@ -393,7 +398,7 @@ private:
     // Any thread. The window's thread, the one that starts an app's dependencies and the ones that read beside the window all
     // do this, and one answer can overtake another: the list whose reading began last stays, so that a list from before a
     // start or a stop never covers the one from after it.
-    void refreshCacheInternal() const;
+    void refreshCacheInternal() const { readModules(); }
     void keepRows(std::vector<ModuleRecordInfo> rows, std::uint64_t reading) const;
     void forgetRows();   // another logosd: what is still on its way from the last one is dropped as well
     ModuleRows freshRows() const;

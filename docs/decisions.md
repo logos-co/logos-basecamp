@@ -948,12 +948,24 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
     in it, since a stopped instance could not be told from one that ran.
   - **With a `logosd` that gives back what an app stored (G1508) it is refused as well,** until that says whether an instance has taken something
     over: the new install would begin empty.
-- **Limits:** an app whose install stopped in between still cannot be opened or finished from the shell, unless somebody asks for the same
-  install again. After an uninstall of the higher of two versions, the lower one is installed without an instance. That another package needs
+  - **Who opens such an app is asked to finish its setup.** It is installed, its view is verified, and the view's module has no instance. The shell
+    learns that from the Package Manager's list and the Runtime's, both read at that moment, since an app's launch of a name that the shell does
+    not know reads them again first. Where one of them cannot be read nobody is asked. The sheet is the install sheet, with the publisher's key
+    and "Set Up" for the yes; after that the order runs and the app opens. A no says nothing, and the next opening asks again. Why a setup failed
+    the person reads in a notice.
+  - **It goes by what is installed, and not by the catalogue.** The package's commitment, its signer and its modules come from the Package
+    Manager's record. So it works without a network, and for an app that the catalogue does not have any more or has in another build.
+  - **The shell asks for it itself.** No app hears that there was a sheet: whoever asked for the launch is answered after the same 400 ms as for
+    each other name, before the lists are there.
+- **Limits:** an app that asks for the launch again and again brings the sheet back as often, as with the sheet of each request. An install that
+  stopped after the view's instance, and before the end, has an app that is shown and does not open; its way on is the uninstall. After an
+  uninstall of the higher of two versions, the lower one is installed without an instance. That another package needs
   this one is said after the person's yes and not in the sheet: said before it, each app that asks could learn what is installed. Of two
   versions neither can be uninstalled while another package needs one of them.
 - **Verification:** `unread_packages_test` (in `phase5-e2e-test`) with a played `logosd` and `lcn_call`, `uninstall_order_test` (in
   `unit-tests`). Both are red with the uninstall of before.
+  `store_order_test` and `kept_state_calls_test` have the install over what is left, and `request_end_test` the sheet that an opening brings. With
+  a real `logosd`: the step of `intents-e2e-test` with an app whose install stopped in between.
 - **Status:** built. Not run on Linux and Windows yet.
 
 ### G1508: An install takes what the app stored before, if the person wants it

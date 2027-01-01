@@ -39,8 +39,10 @@ public:
 
     // Before the sheet: what `package@version` (from `source` when given) is now. `done(ok, error)`
     // once it is known; not at all if forget(id) came first. The install uses the same source.
+    // `inspect`, where it is given, looks at it in place of the runner's own.
     void prepare(const QString& id, const QString& package, const QString& version,
-                 const std::optional<PackageSource>& source, std::function<void(bool ok, const QString& error)> done);
+                 const std::optional<PackageSource>& source, std::function<void(bool ok, const QString& error)> done,
+                 Inspect inspect = {});
     // Whether an inspection is on the way.
     bool preparing() const { return !m_preparing.isEmpty(); }
     // Inspected and waiting for the person's answer.

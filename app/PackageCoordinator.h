@@ -68,6 +68,11 @@ public:
     // installed" is not known then.
     bool installedUnknown() const { return m_installedUnknown; }
 
+    // An installed app whose install stopped in between: its view was never made in the Runtime, so it cannot be opened, and it is shown
+    // nowhere as an app (G1507). By the last reading of both lists; where one could not be read there is none.
+    struct Unfinished { QString version, viewModule; };   // no version: it is not one
+    Unfinished unfinished(const QString& package) const { return m_unfinished.value(package); }
+
     using IntentResponder = std::function<void(const QString& requestId, bool ok, const QString& error,
                                                const QVariant& data, std::function<void(bool heard)> heard)>;
     void setIntentResponder(IntentResponder responder) { m_intentResponder = std::move(responder); }
@@ -227,8 +232,8 @@ private:
     void readInstalled();
     // What is installed there is not installed here: it is unknown again until this node has said it.
     void forgetInstalled();
-    // `why`: why there was no answer.
-    void takeInstalled(QVariantList installed, const QString& why);
+    // `why`: why there was no answer. `modulesRead`: the Runtime's list is one of now too.
+    void takeInstalled(QVariantList installed, const QString& why, bool modulesRead);
     static void tellInstalledRead(const QList<std::function<void()>>& waiting);
     void catalogRead(const QString& why);
     void setAppsLoading(bool loading);
@@ -289,6 +294,7 @@ private:
     QMap<QString, QStringList> m_dependentsByModule;
     QMap<QString, QStringList> m_dependenciesByModule;
     QVariantList m_installedPackagesCache;
+    QHash<QString, Unfinished> m_unfinished;
     QHash<QString, QString> m_installedVersionByName;
     QHash<QString, QString> m_installedHashByName;
     QStringList m_lastRequestedTargets;

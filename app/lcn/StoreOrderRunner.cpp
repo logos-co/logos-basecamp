@@ -23,14 +23,14 @@ void StoreOrderRunner::post(std::function<void()> fn) const {
 
 void StoreOrderRunner::prepare(const QString& id, const QString& package, const QString& version,
                                const std::optional<PackageSource>& source,
-                               std::function<void(bool, const QString&)> done) {
-    if (id.isEmpty() || package.isEmpty() || version.isEmpty() || !m_inspect) {
+                               std::function<void(bool, const QString&)> done, Inspect inspect) {
+    if (!inspect) inspect = m_inspect;
+    if (id.isEmpty() || package.isEmpty() || version.isEmpty() || !inspect) {
         post([done]() { done(false, QStringLiteral("bad_request")); });
         return;
     }
     m_preparing.insert(id);
     m_plans.remove(id);
-    Inspect inspect = m_inspect;
     m_executor([this, ctx = m_context, inspect, id, package, version, source, done]() {
         QString err;
         const auto seen = inspect(package, version, source, &err);

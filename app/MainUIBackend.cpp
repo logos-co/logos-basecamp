@@ -649,6 +649,7 @@ void MainUIBackend::wireIntents()
                 if (route == logos::lcn::ConfirmRoute::FailClosed) {
                     // Approved, and no inspected plan to install: fail closed, never a plain approval.
                     qWarning().noquote() << "Approval of" << requestId << "has no inspected plan; answered failed";
+                    if (finishesSetup(requestId)) sayNotSetUp(m_settingUp.value(requestId), QStringLiteral("Open it to try again."));
                     answerShellIntent(requestId, false, QVariant(), QStringLiteral("failed"),
                                       [this, requestId, heard](bool taken) {
                                           m_confirmations->answered(requestId, false, QVariant());
@@ -667,7 +668,8 @@ void MainUIBackend::wireIntents()
                             if (!o.ok)
                                 qWarning().noquote() << "Store step for" << requestId << "failed:" << o.message << o.toPerson;
                             // The app that asked hears only that it failed.
-                            if (const auto n = logos::lcn::onlyForThePerson(o)) emit self->startupNoticeRequested(n->title, package, n->message);
+                            if (const auto n = self->finishesSetup(requestId) ? logos::lcn::toldWhole(o) : logos::lcn::onlyForThePerson(o))
+                                emit self->startupNoticeRequested(n->title, package, n->message);
                             const QVariant result = o.ok
                                 ? QVariant(QVariantMap{{QStringLiteral("module"), o.module},
                                                        {QStringLiteral("instance"), o.instance}})
@@ -1253,6 +1255,11 @@ bool MainUIBackend::answerShellIntent(const QString& requestId, bool ok, const Q
     // The node's failure text (the Package Manager's, lcn_call's, logosd's) never takes a local
     // path to the requester (Fable's smaller point on 70b4d0a).
     const QString shown = logos::lcn::withoutPaths(error);
+    if (const QString app = m_settingUp.take(requestId); !app.isEmpty()) {   // why not was said where it happened
+        if (heard) heard(true);
+        if (ok) m_packageCoordinator->whenInstalledRead([this, app]() { launchApp(app); });
+        return true;
+    }
     if (m_intentsHost && m_intentsHost->ownsShellDelivery(requestId))
         return m_intentsHost->respondShell(requestId, ok, flat, shown, std::move(heard));
     // The apps' own broker has codes alone.
@@ -1545,19 +1552,12 @@ int MainUIBackend::beginAppLaunch(const QString& dispatchId,
     // onAppLauncherClicked/activateApp already no-op on a name they do not
     // recognise, so trying first and asking questions after is both simpler and
     // strictly harder to break.
-    const bool known = m_uiPluginManager
-                    && m_uiPluginManager->uiPluginMetadataSnapshot().contains(appName);
-
-    const int appSection = m_uiPluginManager ? m_uiPluginManager->sectionOfApp(appName) : -1;
-    if (appSection >= 0) {
-        setCurrentActiveSectionIndex(appSection);
-    } else if (!appName.isEmpty() && m_intentPresenter) {
-        m_intentPresenter->ensureAppLoaded(appName);
-        m_intentPresenter->presentApp(appName);
-
-        if (!known)
-            offerInstallForUnknownApp(appName);
-    }
+    //
+    // One that is not known may be new, or its install stopped in between: the lists are read again first.
+    if (appName.isEmpty() || !m_packageCoordinator || isKnownApp(appName))
+        launchApp(appName);
+    else
+        m_packageCoordinator->whenInstalledRead([this, appName]() { if (!finishSettingUp(appName)) launchApp(appName); });
 
     constexpr int kLaunchAnswerFloorMs = 400;
     QTimer::singleShot(kLaunchAnswerFloorMs, this, [this, dispatchId]() {
@@ -1565,6 +1565,65 @@ int MainUIBackend::beginAppLaunch(const QString& dispatchId,
     });
 
     return 1;
+}
+
+bool MainUIBackend::isKnownApp(const QString& appName) const
+{
+    return m_uiPluginManager && (m_uiPluginManager->sectionOfApp(appName) >= 0 || m_uiPluginManager->uiPluginMetadataSnapshot().contains(appName));
+}
+
+void MainUIBackend::launchApp(const QString& appName)
+{
+    const int appSection = m_uiPluginManager ? m_uiPluginManager->sectionOfApp(appName) : -1;
+    if (appSection >= 0) {
+        setCurrentActiveSectionIndex(appSection);
+    } else if (!appName.isEmpty() && m_intentPresenter) {
+        const bool known = isKnownApp(appName);
+        m_intentPresenter->ensureAppLoaded(appName);
+        m_intentPresenter->presentApp(appName);
+
+        if (!known)
+            offerInstallForUnknownApp(appName);
+    }
+}
+
+bool MainUIBackend::finishSettingUp(const QString& appName)
+{
+    if (!m_settingUp.key(appName).isEmpty()) return true;   // the sheet is on its way, or answered
+    const auto left = m_packageCoordinator->unfinished(appName);
+    auto* lcn = m_coreModuleManager ? m_coreModuleManager->lcnRuntime() : nullptr;
+    if (left.version.isEmpty() || !m_storeOrder || !lcn || !nodeChangeRefusal().isEmpty()) return false;
+    const QString id = QStringLiteral("setup-") + QUuid::createUuid().toString(QUuid::WithoutBraces);
+    m_settingUp.insert(id, appName);
+    // What is installed is what the sheet shows and what is set up: it needs no catalogue, which may have another build, or none.
+    m_storeOrder->prepare(
+        id, appName, left.version, std::nullopt,
+        [this, id, appName, version = left.version](bool ok, const QString& why) {
+            const QString asker = QStringLiteral("main_ui");
+            const QString refused = ok ? turnedAway(asker) : QString();
+            if (ok && refused.isEmpty()) {
+                m_storeOrdered.insert(id);
+                m_confirmations->submit({id, QStringLiteral("basecamp.confirm_install"),
+                                         {{QStringLiteral("name"), appName}, {QStringLiteral("version"), version}}, asker});
+                return;
+            }
+            m_settingUp.remove(id);
+            m_storeOrder->forget(id);
+            if (ok) qWarning().noquote() << "The sheet to finish the setup of" << appName << "cannot be shown now:" << refused;
+            else sayNotSetUp(appName, logos::lcn::withoutPaths(why));
+        },
+        [lcn, view = left.viewModule](const QString& package, const QString& version, const std::optional<logos::lcn::PackageSource>&, QString* err) {
+            auto seen = lcn->inspectInstalled(package, version, view, err);
+            if (seen) seen->kept = lcn->keptFor(package, version, *seen);
+            return seen;
+        });
+    return true;
+}
+
+void MainUIBackend::sayNotSetUp(const QString& appName, const QString& why)
+{
+    emit startupNoticeRequested(QStringLiteral("Logos Basecamp — Couldn't Set Up App"), appName,
+                                QStringLiteral("%1 is not fully set up yet. ").arg(appName) + why);
 }
 
 void MainUIBackend::showPackageDetailsFallback(const QString&)

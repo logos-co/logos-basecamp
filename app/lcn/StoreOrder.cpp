@@ -236,11 +236,19 @@ std::optional<ChangeNotice> madeButNotHeard(const QString& package, bool install
                                                  "its request by then, so it was not told.").arg(name)};
 }
 
+static QString titleOf(const InstallOutcome& outcome) {
+    return outcome.startUnconfirmed ? QStringLiteral("Logos Basecamp — Setup Not Confirmed")
+                                    : QStringLiteral("Logos Basecamp — Couldn't Set Up App");
+}
+
 std::optional<ChangeNotice> onlyForThePerson(const InstallOutcome& outcome) {
     if (outcome.toPerson.isEmpty()) return std::nullopt;
-    return ChangeNotice{outcome.startUnconfirmed ? QStringLiteral("Logos Basecamp — Setup Not Confirmed")
-                                                 : QStringLiteral("Logos Basecamp — Couldn't Set Up App"),
-                        outcome.toPerson};
+    return ChangeNotice{titleOf(outcome), outcome.toPerson};
+}
+
+std::optional<ChangeNotice> toldWhole(const InstallOutcome& outcome) {
+    if (outcome.ok) return std::nullopt;
+    return ChangeNotice{titleOf(outcome), outcome.toPerson.isEmpty() ? withoutPaths(outcome.message) : outcome.toPerson};
 }
 
 ConfirmRoute routeAnswer(bool approved, bool storeOrdered, bool planHeld) {

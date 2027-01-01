@@ -1307,11 +1307,13 @@ bool LcnCoreRuntime::switchNodeMode(const NodeConnectionConfig& newConfig, QStri
     return true;
 }
 
-void LcnCoreRuntime::refreshCacheInternal() const {
-    if (m_waiting) return;   // the GUI thread would wait with it; the late answer reads the list
+bool LcnCoreRuntime::readModules() const {
+    if (m_waiting) return false;   // the GUI thread would wait with it; the late answer reads the list
     const std::uint64_t reading = ++m_readings;
     // A list that cannot be read whole leaves the cache as it was.
-    if (std::optional<std::vector<ModuleRecordInfo>> rows = readModuleRows()) keepRows(std::move(*rows), reading);
+    std::optional<std::vector<ModuleRecordInfo>> rows = readModuleRows();
+    if (rows) keepRows(std::move(*rows), reading);
+    return rows.has_value();
 }
 
 void LcnCoreRuntime::keepRows(std::vector<ModuleRecordInfo> rows, std::uint64_t reading) const {
@@ -2559,6 +2561,28 @@ std::optional<PackageInspection> LcnCoreRuntime::inspectPackage(const QString& p
         return std::nullopt;
     }
     return inspectionFromJson(r.result().toObject(), errorOut);
+}
+
+std::optional<PackageInspection> LcnCoreRuntime::inspectInstalled(const QString& package, const QString& version, const QString& view,
+                                                                   QString* errorOut) const {
+    QString why;
+    const QVariantList records = listInstalledPackages(&why);
+    if (!why.isEmpty()) {
+        setErr(errorOut, why);
+        return std::nullopt;
+    }
+    auto seen = installedInspection(records, package, version, errorOut);
+    if (!seen) return std::nullopt;
+    seen->modules.views = {view};
+    for (const QVariant& v : records) {
+        const QVariantMap record = v.toMap();
+        const QVariantMap identity = record.value(QStringLiteral("identity")).toMap();
+        if (identity.value(QStringLiteral("package")).toString() != package || identity.value(QStringLiteral("version")).toString() != version) continue;
+        for (const QVariant& m : record.value(QStringLiteral("modules")).toList())
+            if (const QString module = m.toMap().value(QStringLiteral("module")).toString(); !module.isEmpty() && module != view)
+                seen->modules.programs << module;
+    }
+    return seen;
 }
 
 KeptOffer LcnCoreRuntime::keptFor(const QString& package, const QString& version, const PackageInspection& seen) const {

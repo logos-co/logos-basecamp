@@ -73,6 +73,8 @@ TrustedDialogsController::TrustedDialogsController(MainUIBackend* backend,
                 spec.requesterName = requesterName;
                 spec.requesterBundled = requesterBundled;
                 spec.requestId = requestId;
+                spec.finishesSetup = m_backend->finishesSetup(requestId);
+                if (spec.finishesSetup) spec.requesterName.clear();   // whoever asked, it was for the launch
                 spec.sourceLabel = source;
                 // The key that signed what is about to be installed: the sheet asks for trust in the one who has it.
                 const QVariantMap trust = std::exchange(m_installTrust, {});
