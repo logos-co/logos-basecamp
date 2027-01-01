@@ -2,6 +2,7 @@
 
 #include "lcn/ViewConnection.h"
 #include <lcn/qt/SandboxImages.h>
+#include "views/DialogFolder.h"
 #include "views/ShellPromptDialog.h"
 
 #include <logos/sdk/wipe.hpp>
@@ -246,6 +247,7 @@ ShellFileDialogs::Close openDialog(QFileDialog* dialog, ShellFileDialogs::Chosen
     QObject::connect(dialog, &QFileDialog::fileSelected, dialog, [chosen, answered](const QString& path) {
         if (*answered) return;
         *answered = true;
+        chosenInDialog(path);
         chosen(path);
     });
     QObject::connect(dialog, &QDialog::finished, dialog, [chosen, answered](int) {
@@ -264,7 +266,7 @@ ShellFileDialogs ShellFileDialogs::platform()
     ShellFileDialogs d;
     d.pick = [](QWidget* parent, const qv::PickRequest& r, Chosen chosen) {
         auto* dialog = new QFileDialog(parent ? parent->window() : nullptr,
-                                       r.title.isEmpty() ? QObject::tr("Open") : r.title);
+                                       r.title.isEmpty() ? QObject::tr("Open") : r.title, dialogFolder());
         dialog->setAcceptMode(QFileDialog::AcceptOpen);
         dialog->setFileMode(QFileDialog::ExistingFile);
         if (const QStringList filters = nameFilters(r.filters); !filters.isEmpty()) dialog->setNameFilters(filters);
@@ -272,7 +274,7 @@ ShellFileDialogs ShellFileDialogs::platform()
     };
     d.save = [](QWidget* parent, const qv::SaveRequest& r, Chosen chosen) {
         auto* dialog = new QFileDialog(parent ? parent->window() : nullptr,
-                                       r.title.isEmpty() ? QObject::tr("Save") : r.title);
+                                       r.title.isEmpty() ? QObject::tr("Save") : r.title, dialogFolder(/*saves=*/true));
         dialog->setAcceptMode(QFileDialog::AcceptSave);
         dialog->setFileMode(QFileDialog::AnyFile);
         if (const QStringList filters = nameFilters(r.filters); !filters.isEmpty()) dialog->setNameFilters(filters);

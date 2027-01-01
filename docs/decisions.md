@@ -982,3 +982,17 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
 - **Verification:** `store_order_test`, `kept_state_test` (in `unit-tests`), `tst_trusted_dialogs` (in `b1-unit-tests`), and
   `kept_state_calls_test`, `request_end_test`, `failed_start_test` (in `phase5-e2e-test`), the last three with a played `logosd`.
 - **Status:** built. Not run with a real `logosd` that has the two operations.
+
+### G1510: A file dialog opens among the person's files
+- **Kind:** IMPL-DECISION
+- **Before:** no dialog was given a folder, so Qt took the program's working folder. The window's is `logosd`'s session folder. The first dialog
+  of a session thus opened among Basecamp's internal files.
+- **Decision.** A dialog that opens something starts in the person's Downloads, one that saves in their Documents, and in the home folder when
+  there is no such folder. Once the person has chosen something, the next dialog starts where that lies, until Basecamp ends. That holds for all
+  five: the theme file, the folder of the offline catalogue, an app's `Host.pickFile` and `Host.saveFile`, and the older pick of a view. An app
+  is not told the folder.
+- **Not done:** the program's working folder stays as it is, since `logosd` sets it. Nothing is kept over a restart.
+- **Limits:** on Linux a folder that only `XDG_CONFIG_HOME` leads to is not found, since the window does not get that variable; the dialog then
+  starts in `~/Downloads`, or at home.
+- **Verification:** `request_end_test` (in `phase5-e2e-test`), with Qt's own dialog. The systems' own dialogs get the same folder and are not
+  tried.

@@ -20,6 +20,9 @@
 #include "intents/PresenterAnswer.h"
 #include "lcn/LcnCoreRuntime.h"
 #include "lcn/WorkerThreads.h"
+#include "views/DialogFolder.h"
+#include "views/FilePick.h"
+#include "views/ShellViewHost.h"
 
 #include <QApplication>
 #include <QCheckBox>
@@ -570,6 +573,70 @@ private slots:
         QVERIFY(dialog->isVisible());   // to choose again
         window.reset();
         QVERIFY(!dialog && !box);
+    }
+
+    // Each of them opens among the person's files, whatever the program's working folder is, and the next one where they last chose something.
+    void aFileDialogOpensAmongThePersonsFiles_data()
+    {
+        QTest::addColumn<QString>("which");
+        for (const char* which : {"a theme file", "the catalogue's folder", "an app opens a file", "an app saves a file", "an app picks a file"})
+            QTest::newRow(which) << QString::fromLatin1(which);
+    }
+    void aFileDialogOpensAmongThePersonsFiles()
+    {
+        QFETCH(QString, which);
+        QTemporaryDir home, work, elsewhere;
+        const QString former = QDir::currentPath();
+        const QByteArray formerHome = qgetenv("HOME");
+        qputenv("HOME", home.path().toUtf8());
+        qputenv("CFFIXED_USER_HOME", home.path().toUtf8());   // what macOS goes by
+        QDir::setCurrent(work.path());
+        logos::views::lastDialogFolder().clear();
+        const auto back = qScopeGuard([&] {
+            QDir::setCurrent(former);
+            qputenv("HOME", formerHome);
+            qunsetenv("CFFIXED_USER_HOME");
+            logos::views::lastDialogFolder().clear();
+        });
+        const auto dialogs = logos::views::ShellFileDialogs::platform();
+        const auto opens = [&](const QString& dialog) {
+            if (dialog == QLatin1String("a theme file")) m_window->chooseThemeFile();
+            else if (dialog == QLatin1String("the catalogue's folder")) m_window->chooseOfflineCatalogue();
+            else if (dialog == QLatin1String("an app opens a file")) dialogs.pick(nullptr, {}, [](const QString&) {});
+            else if (dialog == QLatin1String("an app saves a file")) dialogs.save(nullptr, {}, [](const QString&) {});
+            else logos::views::pickFileForView({}, {}, {}, this, [](const QVariantMap&, const QString&) {});
+        };
+        // Where it opens. Then it gets this path, or a cancel. One of them has an event loop of its own, so a timer does that.
+        const auto folderOf = [&](const QString& dialog, const QString& chosen = {}) {
+            QString folder;
+            QTimer look;
+            connect(&look, &QTimer::timeout, this, [&] {
+                auto* d = shown<QFileDialog>().value(0);
+                if (!d) return;
+                look.stop();
+                folder = d->directory().canonicalPath();
+                if (!chosen.isEmpty()) d->selectFile(chosen);
+                QMetaObject::invokeMethod(d, chosen.isEmpty() ? "reject" : "accept");
+            });
+            look.start(10);
+            opens(dialog);
+            (void)QTest::qWaitFor([&] { return !folder.isEmpty() && shown<QFileDialog>().isEmpty(); }, 20000);
+            return folder;
+        };
+        const auto at = [](const QString& path) { return QFileInfo(path).canonicalFilePath(); };
+
+        QCOMPARE(folderOf(which), at(home.path()));   // there is nothing better in it
+        const QString own = which.contains(QStringLiteral("saves")) ? QStringLiteral("Documents") : QStringLiteral("Downloads");
+        for (const QString& folder : {QStringLiteral("Documents"), QStringLiteral("Downloads")}) QVERIFY(QDir(home.path()).mkdir(folder));
+        QCOMPARE(folderOf(which), at(home.filePath(own)));
+
+        const bool isFolder = which.contains(QStringLiteral("folder"));
+        const QString chosen = elsewhere.filePath(QStringLiteral("one"));
+        QVERIFY(isFolder ? QDir().mkdir(chosen) : which.contains(QStringLiteral("saves")) || QFile(chosen).open(QIODevice::WriteOnly));
+        QCOMPARE(folderOf(which, chosen), at(home.filePath(own)));
+        QCOMPARE(folderOf(QStringLiteral("an app saves a file")), at(elsewhere.path()));
+        QVERIFY(elsewhere.remove());
+        QCOMPARE(folderOf(which), at(home.filePath(own)));   // that one is gone
     }
 
     // They choose what is there. Qt's "Delete" would ask in an event loop too.

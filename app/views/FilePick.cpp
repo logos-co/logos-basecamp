@@ -1,5 +1,6 @@
 #include "FilePick.h"
 
+#include "DialogFolder.h"
 #include "lcn/ViewConnection.h"
 
 #include <QApplication>
@@ -16,12 +17,13 @@ void pickFileForView(std::weak_ptr<logos::lcn::ViewConnection> view, const QStri
     QTimer::singleShot(0, context, [guard, view = std::move(view), title, filter, done = std::move(done)]() {
         if (!guard) return;
         const QString chosen = QFileDialog::getOpenFileName(
-            QApplication::activeWindow(), title.isEmpty() ? QStringLiteral("Select File") : title, QString(),
+            QApplication::activeWindow(), title.isEmpty() ? QStringLiteral("Select File") : title, dialogFolder(),
             filter);
         if (chosen.isEmpty()) {
             done({}, QStringLiteral("cancelled"));
             return;
         }
+        chosenInDialog(chosen);
         const auto vc = view.lock();
         if (!vc) {
             done({}, QStringLiteral("unavailable"));

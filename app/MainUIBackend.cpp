@@ -8,6 +8,7 @@
 #include "lcn/SensitivePrompt.h"
 #endif
 #include "lcn/StoreOrderRunner.h"
+#include "views/DialogFolder.h"
 #include "views/IViewSurfaceHost.h"
 
 
@@ -79,9 +80,11 @@ namespace {
 // Qt asks before it deletes a file in the same way. This dialog only chooses what is there: it renames, deletes and makes nothing.
 class OpenDialog final : public QFileDialog {
 public:
-    OpenDialog(QWidget* parent, const QString& title, const QString& filter = {}) : QFileDialog(parent, title, QString(), filter)
+    OpenDialog(QWidget* parent, const QString& title, const QString& filter = {})
+        : QFileDialog(parent, title, logos::views::dialogFolder(), filter)
     {
         setOption(QFileDialog::ReadOnly);
+        connect(this, &QFileDialog::fileSelected, &logos::views::chosenInDialog);
     }
 
 protected:
