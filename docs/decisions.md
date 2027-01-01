@@ -1088,8 +1088,8 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
   binding of a module's host these wait for `logosd`'s answer without a limit (G1493): to prepare a call, **to release it**, to subscribe and to
   end a subscription. So do the destructors of the SDK's objects. The shell did all of it on the window's thread.
 - **Decision.**
-  - **One thread of the shell makes all its calls and subscriptions at Runtime Control** (`RuntimeLane`), in the order in which they were asked for,
-    so that the stop of an app still comes before its next start. The SDK's objects never leave that thread; the window holds numbers.
+  - **One thread of the shell makes all its calls and subscriptions at Runtime Control** (`RuntimeLane`), and sends them in the order in which they were
+    asked for. The SDK's objects never leave that thread; the window holds numbers.
   - **Every call ends on this side.** `logosd` has 30 seconds from the click, as before, and two more go by for its own word that it took too long.
     Then the caller hears "logosd did not answer", once. What was not sent by then is never sent. Nor is a call with less than two seconds left.
     The 32 seconds are kept by a coarse timer, which may be a twentieth early or late. Windows gives a process 16 precise ones in all. When each call held
@@ -1108,6 +1108,9 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
     `logosd` that is gone is answered for by the binding. When the process ends for another reason while `logosd` stands still, that wait has no limit, as before.
   - On a `logosd` that somebody else started, whose calls wait while its `daemon-info` is answered: where the view of an app is a process of its own, a
     view whose stop was not sent goes on after Basecamp's end.
+  - Of two calls that are on the way together, core may answer the later one first: a stop waits for the authority's word, and the start of a view that
+    still runs does not. So a start right behind a stop can be lost to it, as before. Nothing in use sends them so: the opening of an
+    installed app waits for three answers of `logosd` and its programs before the start, and that of an app of Basecamp's own for one.
 - **Not done:** core's own limit for these waits is G1493. The SDK's `MODULE-KIT.md` tells a program with a window to use the calls that do not wait for
   an answer, and does not say that preparing and releasing one does.
 - **Verification:** `tst_runtime_lane` and `tst_shell_routes` (in `b1-unit-tests`), over a played Runtime of which each operation can be held. They cannot
