@@ -6,6 +6,9 @@
 #include "lcn/LcnCallClient.h"
 
 #include <QByteArray>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QtLogging>
 
 #include <poll.h>
@@ -71,6 +74,10 @@ public:
         std::lock_guard<std::mutex> lock(m_mu);
         m_record = std::move(record);
     }
+    void refusesRemovals(QByteArray code, QByteArray message) {
+        std::lock_guard<std::mutex> lock(m_mu);
+        m_refusal = R"({"code":")" + code + R"(","message":")" + message + "\"}";
+    }
     // The packages that were to be removed, each as "name version". Without a version nothing is.
     std::vector<std::string> removals() {
         std::lock_guard<std::mutex> lock(m_mu);
@@ -134,6 +141,19 @@ private:
                         m_removals.push_back(word("package") + " " + word("version"));
                         now = now && !word("version").empty();
                         said = now ? R"({"result":{}})" : R"({"code":"INVALID_PARAMS","message":"package remove names a PACKAGE and its VERSION"})";
+                        if (now && !m_refusal.isEmpty()) {
+                            now = false;
+                            said = m_refusal;
+                        }
+                        if (now && !m_installed.isEmpty()) {   // the next list is without it
+                            QJsonArray rest;
+                            for (const QJsonValue& r : QJsonDocument::fromJson(m_installed).array()) {
+                                const QJsonObject id = r.toObject().value(QLatin1String("identity")).toObject();
+                                if (id.value(QLatin1String("package")).toString().toStdString() != word("package") ||
+                                    id.value(QLatin1String("version")).toString().toStdString() != word("version")) rest << r;
+                            }
+                            m_installed = QJsonDocument(rest).toJson(QJsonDocument::Compact);
+                        }
                     }
                     if (removes) {   // said above
                     } else if (now && inspects) said = R"({"result":{"inspection":)" + m_offered + "}}";
@@ -157,7 +177,7 @@ private:
     std::condition_variable m_let;
     bool m_held = false;
     std::vector<std::string> m_removals;
-    QByteArray m_package = "kept_app", m_installed, m_offered, m_record;
+    QByteArray m_package = "kept_app", m_installed, m_offered, m_record, m_refusal;
     std::thread m_thread;
 };
 

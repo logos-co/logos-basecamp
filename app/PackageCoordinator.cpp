@@ -242,16 +242,23 @@ void PackageCoordinator::beginPackageConfirmation(const QString& dispatchId,
         m_pendingAction = {multi ? PendingOp::MultiUninstallCascade : PendingOp::UninstallCascade,
                            names.first(), names, dispatchId, /*isUpgrade=*/false, bundled};
         m_lastRequestedTargets = names;
-        const QStringList deps = dependentsOfBatch(names);
-        QVariantMap plan = buildPlanPayload(names, deps, multi ? QStringLiteral("packages") : QStringLiteral("app"),
-                                            multi, dispatchId, requesterName);
-        if (m_dependencyDataReady && m_coreModuleManager && m_coreModuleManager->lcnRuntime()) {   // else it is found out after a yes
+        const auto notPossible = [this, names] {
             QStringList why;
-            for (const QString& n : names)
-                if (const QString w = whyNotRemoved(n, names); !w.isEmpty()) why << w;
-            plan.insert(QStringLiteral("notPossible"), why.join(QLatin1Char('\n')));
-        }
-        emit uninstallPlanRequested(plan);
+            if (m_dependencyDataReady && m_coreModuleManager && m_coreModuleManager->lcnRuntime())   // else it is found out after a yes
+                for (const QString& n : names)
+                    if (const QString w = whyNotRemoved(n, names); !w.isEmpty()) why << w;
+            return why.join(QLatin1Char('\n'));
+        };
+        const auto show = [this, names, multi, dispatchId, requesterName, notPossible] {
+            if (m_pendingAction.intentRequestId != dispatchId) return;   // it ended meanwhile
+            QVariantMap plan = buildPlanPayload(names, dependentsOfBatch(names), multi ? QStringLiteral("packages") : QStringLiteral("app"),
+                                                multi, dispatchId, requesterName);
+            plan.insert(QStringLiteral("notPossible"), notPossible());
+            emit uninstallPlanRequested(plan);
+        };
+        // Packages come and go by other ways than this window too: a reason is one only by lists that were read for it.
+        if (notPossible().isEmpty()) show();
+        else whenInstalledRead(show);
         return;
     }
 
@@ -466,13 +473,19 @@ void PackageCoordinator::refuseConfirmation(const QString& requestId, const QStr
 void PackageCoordinator::cascadeUnloadForPackage(const QString& moduleName,
                                                  std::function<void(bool, const QString&)> done)
 {
-    // Asked before the app is closed (G1507).
-    if (m_coreModuleManager && m_coreModuleManager->lcnRuntime()) {
-        if (const QString why = whyNotRemoved(moduleName); !why.isEmpty()) {
-            done(false, why + QStringLiteral(" Nothing was removed."));
-            return;
-        }
+    if (!m_coreModuleManager || !m_coreModuleManager->lcnRuntime()) {
+        unloadAndRemove(moduleName, std::move(done));
+        return;
     }
+    // Asked before the app is closed (G1507), and of the lists of now: another package can have come that needs it.
+    whenInstalledRead([this, moduleName, done = std::move(done)] {
+        if (const QString why = whyNotRemoved(moduleName); why.isEmpty()) unloadAndRemove(moduleName, done);
+        else done(false, why + QStringLiteral(" Nothing was removed."));
+    });
+}
+
+void PackageCoordinator::unloadAndRemove(const QString& moduleName, std::function<void(bool, const QString&)> done)
+{
     if (m_uiPluginManager)
         m_uiPluginManager->teardownUiPluginWidget(moduleName);
 

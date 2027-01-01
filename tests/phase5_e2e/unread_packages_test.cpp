@@ -54,6 +54,12 @@ class UnreadPackagesTest : public QObject {
         // One package, `half_app`, in these versions, and an instance of this module of it, if any. `big_app` is there when it needs one of them.
         void has(const QStringList& versions, const QStringList& modules, const QString& instanceOf, const QString& needed = {}) {
             if (!instanceOf.isEmpty()) logosd->addInstance("m-1", instanceOf.toStdString());
+            nowHas(versions, modules, needed);
+            lcnCall->works = true;
+            packages->refresh();
+            QTRY_VERIFY_WITH_TIMEOUT(packages->dependencyDataReady(), 20000);
+        }
+        void nowHas(const QStringList& versions, const QStringList& modules, const QString& needed = {}) {   // and the shell has not read it
             const auto identity = [](const char* package, const QString& version) { return QJsonObject{{"package", package}, {"version", version}}; };
             QJsonArray declared, records;
             for (const QString& m : modules) declared << QJsonObject{{"module", m}};
@@ -62,20 +68,19 @@ class UnreadPackagesTest : public QObject {
                                        {"resolved_dependencies", QJsonArray{QJsonObject{{"identity", identity("half_app", needed)}}}}};
             for (const QString& v : versions) records << QJsonObject{{"identity", identity("half_app", v)}, {"modules", declared}};
             lcnCall->setInstalled(QJsonDocument(records).toJson(QJsonDocument::Compact), {});
-            lcnCall->works = true;
-            packages->refresh();
-            QTRY_VERIFY_WITH_TIMEOUT(packages->dependencyDataReady(), 20000);
         }
         // App Manager asks, or another app, and the person says yes: "done", or why it did not go. A no closes a sheet that has no Yes too.
         QString uninstalls(const QStringList& names, bool byBasecampsOwn = true, bool isYes = true) {
             QString heard;
+            bool isShown = false;
             notice.clear();
             notPossible.clear();
             packages->setIntentResponder([&heard](const QString&, bool ok, const QString& error, const QVariant&, std::function<void(bool)> told) {
                 heard = ok ? QStringLiteral("done") : error;
                 if (told) told(true);
             });
-            const auto sheet = QObject::connect(packages.get(), &PackageCoordinator::uninstallPlanRequested, [this](const QVariantMap& plan) {
+            const auto sheet = QObject::connect(packages.get(), &PackageCoordinator::uninstallPlanRequested, [this, &isShown](const QVariantMap& plan) {
+                isShown = true;
                 versionShown = plan.value(QStringLiteral("removable")).toList().value(0).toMap().value(QStringLiteral("version")).toString();
                 notPossible = plan.value(QStringLiteral("notPossible")).toString();
             });
@@ -83,6 +88,8 @@ class UnreadPackagesTest : public QObject {
                                                [this](const QString&, const QString&, const QString& message) { notice << message; });
             packages->beginPackageConfirmation(QStringLiteral("h1"), QStringLiteral("basecamp.confirm_uninstall"), {{QStringLiteral("names"), names}},
                                                byBasecampsOwn ? QStringLiteral("main_ui") : QStringLiteral("some_app"));
+            [&] { QTRY_VERIFY_WITH_TIMEOUT(isShown, 20000); }();
+            if (meanwhile) std::exchange(meanwhile, {})();
             if (!isYes) names.size() > 1 ? packages->cancelMultiUninstall(names) : packages->cancelPendingAction(names.first());
             else if (names.size() > 1) packages->confirmUninstallMultiCascade(QStringLiteral("h1"), names);
             else packages->confirmUninstallCascade(QStringLiteral("h1"), names.first(), {}, {}, false);
@@ -94,6 +101,7 @@ class UnreadPackagesTest : public QObject {
         }
         QString versionShown, notPossible;   // in the sheet that asked
         QStringList notice;                  // what the person was told after their yes
+        std::function<void()> meanwhile;     // while the next sheet is on the screen
         ~Shell() {
             packages.reset();
             plugins.reset();
@@ -211,6 +219,46 @@ private slots:
         QCOMPARE(heard == QLatin1String("half_app was not uninstalled: another app needs it"), !needed.isEmpty());
         QCOMPARE(s.notice.size(), needed.isEmpty() ? 0 : 1);
         nothingWent(s);
+    }
+    // By command, say: the shell hears of it only when it reads the lists again.
+    void whatCameOrWentByAnotherWayCounts() {
+        const QStringList module{"half_module"};
+        {
+            Shell s;
+            s.has({}, module, "half_module");
+            s.nowHas({"2.1.0"}, module);
+            QCOMPARE(s.uninstalls({"half_app"}), QStringLiteral("done"));
+            QCOMPARE(s.notPossible, QString());
+            QCOMPARE(s.versionShown, QStringLiteral("2.1.0"));
+            QVERIFY(s.lcnCall->removals() == std::vector<std::string>{"half_app 2.1.0"});
+        }
+        {
+            Shell s;
+            s.has({"2.1.0"}, module, "half_module", "2.1.0");
+            s.nowHas({"2.1.0"}, module);   // nobody needs it any more
+            QCOMPARE(s.uninstalls({"half_app"}), QStringLiteral("done"));
+            QCOMPARE(s.notPossible, QString());
+        }
+        Shell s;
+        s.has({"2.1.0"}, module, "half_module");
+        s.meanwhile = [&] { s.nowHas({"2.1.0"}, module, "2.1.0"); };
+        QCOMPARE(s.uninstalls({"half_app"}), QStringLiteral("half_app was not uninstalled: half_app is needed by big_app. Nothing was removed."));
+        QCOMPARE(s.notPossible, QString());
+        nothingWent(s);
+    }
+    // The Package Manager knows of a need that its records do not show.
+    void thePackageManagersOwnRefusalNamesNoPackageToWhoAsked() {
+        for (const bool isOwn : {true, false}) {
+            Shell s;
+            s.has({"2.1.0"}, {"half_module"}, QString());
+            s.lcnCall->refusesRemovals("package-in-use", "half_app@2.1.0 is needed by big_app@1.0.0");
+            const QString heard = s.uninstalls({"half_app"}, isOwn);
+            QVERIFY(s.lcnCall->removals() == std::vector<std::string>{"half_app 2.1.0"});
+            QCOMPARE(heard.contains(QStringLiteral("big_app")), isOwn);
+            if (!isOwn) QCOMPARE(heard, QStringLiteral("half_app was not uninstalled: another app needs it"));
+            QCOMPARE(s.notice.size(), 1);
+            QVERIFY2(s.notice.first().contains(QStringLiteral("is needed by big_app@1.0.0")), qUtf8Printable(s.notice.first()));
+        }
     }
     // Of several that go together one is needed by a package that stays.
     void oneOfSeveralIsNeeded() {

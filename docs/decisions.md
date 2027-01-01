@@ -929,10 +929,12 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
   - **The uninstall and its sheet take the version from the Package Manager's record** where the shell has none. What `openApp` and the apps
     model go by is not changed: such a package is still no app that can be launched.
   - **What the Package Manager would refuse at the end does not begin.** The app is not closed, no instance is stopped or retired, and the
-    person hears why and that nothing was removed: the installed packages have not been read yet, the package is not among them, or another
+    person hears why and that nothing was removed: the installed packages cannot be read, the package is not among them, or another
     installed package needs it. That is in the records too (`resolved_dependencies`). The uninstall order asks for the version once more itself.
+  - **After the yes the shell reads the lists again, and goes by them.** Packages come and go by other ways than its window, by command for one,
+    and nobody tells it. A package that came so was "not among the installed packages" until the next reading.
   - **Where the shell knows that before the person is asked, its sheet says so and does not ask.** It names the packages that need this one, and can
-    only be closed. Whoever asked for the uninstall gets the answer of a person who says no, after the same while, so it does not learn what is
+    only be closed. It reads the lists once more before it says so, for the same reason. Whoever asked for the uninstall gets the answer of a person who says no, after the same while, so it does not learn what is
     installed (HC-8). Of several packages that are to go together, those that only need each other are no reason.
   - **Where it comes out after the yes, the person gets a notice with the names.** An app that asked hears that another app needs the package, and not
     which one. Basecamp's own managers hear the names: they show what is installed anyway.

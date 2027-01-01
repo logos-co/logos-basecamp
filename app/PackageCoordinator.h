@@ -261,6 +261,7 @@ private:
     // (LcnCoreRuntime::uninstallPackageOffThread, away from the GUI thread). `done(false, error)` when
     // a step failed; on this object's thread, once it is over.
     void cascadeUnloadForPackage(const QString& moduleName, std::function<void(bool ok, const QString& error)> done);
+    void unloadAndRemove(const QString& moduleName, std::function<void(bool ok, const QString& error)> done);
     // Each of `names` in turn, one that needs another of them before that one, then `finish` with the ones that failed.
     void uninstallEach(QStringList names, bool askerIsOwn, QStringList failed, std::function<void(const QStringList& failed)> finish);
     QSet<QString> loadedNames() const;
