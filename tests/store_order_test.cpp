@@ -48,6 +48,8 @@ QJsonObject record(const QString& package, const QString& version, const QString
                        {QStringLiteral("artifacts"), arts}};
 }
 
+ChangeNotice noticeOf(const InstallOutcome& o) { return onlyForThePerson(o).value_or(ChangeNotice{QStringLiteral("(no notice)"), {}}); }
+
 // A node that answers the store step's calls and records them.
 struct FakeNode {
     QStringList calls;
@@ -1025,7 +1027,7 @@ void TestStoreOrder::whatTheAppStoredComesIntoTheNewInstance() {
         const InstallOutcome o = runApprovedInstall(n.ops(), planWith(kept("m-old")));
         QVERIFY2(o.ok, qUtf8Printable(o.message));
         QCOMPARE(o.instance, QStringLiteral("m-new"));
-        QVERIFY(o.toPerson.isEmpty());
+        QVERIFY(!onlyForThePerson(o));
         QCOMPARE(n.calls, kSetUp + (QStringList{kTake, "configure chat_ui_backend m-new", "grants", "admit m-new"}));
     }
     // The view of the same package is made as always.
@@ -1045,7 +1047,7 @@ void TestStoreOrder::aStateThatCannotBeTakenTakesBackTheInstall() {
         {{notAllowed("other-publisher")}, "chat_ui was not set up. What chat_ui stored before cannot be used by this install: it was installed from another publisher key."},
         {{kNoAnswer, notAllowed("no-state")}, "chat_ui was not set up. What chat_ui stored before cannot be used by this install: it does not fit this package."},
         {{failed()}, "chat_ui was not set up: the store is full"},
-        {{failed(true)}, "chat_ui was not set up. It is still closing; try again in a moment."},
+        {{failed(true)}, "chat_ui was not set up. Try again in a moment."},
         {{kNoAnswer, failed()}, "chat_ui was not set up: the store is full"}};
     for (const auto& [answers, toPerson] : cases) {
         FakeNode n;
@@ -1055,7 +1057,8 @@ void TestStoreOrder::aStateThatCannotBeTakenTakesBackTheInstall() {
         QStringList wanted = kSetUp;
         for (std::size_t i = 0; i < answers.size(); ++i) wanted << kTake;
         QCOMPARE(n.calls, wanted + kTakenBack);
-        QCOMPARE(o.toPerson, toPerson);
+        QCOMPARE(noticeOf(o).message, toPerson);
+        QVERIFY(noticeOf(o).title.contains("Couldn't"));
         QCOMPARE(o.message, QStringLiteral("chat_ui 1.2.0 was not set up."));
     }
 }
@@ -1080,7 +1083,8 @@ void TestStoreOrder::aMoveThatIsNotKnownToHaveFailedKeepsEverything() {
         QCOMPARE(o.ok, c.ok);
         QCOMPARE(o.startUnconfirmed, !c.ok);
         if (c.ok) continue;
-        QCOMPARE(o.toPerson, QStringLiteral("Logos Basecamp cannot tell yet whether chat_ui was set up. Open it in a moment."));
+        QCOMPARE(noticeOf(o).message, QStringLiteral("Logos Basecamp cannot tell yet whether chat_ui was set up. Open it in a moment."));
+        QVERIFY(!noticeOf(o).title.contains("Couldn't"));   // it may be there
         QVERIFY(!o.message.contains("stored") && !o.removedAgain);
     }
 }
@@ -1126,6 +1130,7 @@ void TestStoreOrder::onlyAStateThatTheSheetOfferedIsTaken() {
     const InstallOutcome o = runApprovedInstall(n.ops(), planWith(kept("m-old", "other_backend")));
     QVERIFY(!o.ok && o.removedAgain);
     QCOMPARE(n.calls, (QStringList{"list chat_ui@1.2.0", "install chat_ui@1.2.0", "remove chat_ui@1.2.0"}));
+    QCOMPARE(noticeOf(o).message, QStringLiteral("chat_ui was not set up. What chat_ui stored before cannot be used by this install: it does not fit this package."));
 }
 
 QTEST_MAIN(TestStoreOrder)

@@ -627,19 +627,27 @@ private slots:
     void whatAnAppStoredIsOfferedBack_data()
     {
         QTest::addColumn<bool>("keepsStates");
-        QTest::newRow("logosd gives it back") << true;
-        QTest::newRow("it does not, or is not allowed to") << false;
+        QTest::addColumn<bool>("refusesTheMove");
+        QTest::newRow("logosd gives it back") << true << false;
+        QTest::newRow("it does not, or is not allowed to") << false << false;
+        QTest::newRow("it offers it, and refuses the move") << true << true;
     }
     void whatAnAppStoredIsOfferedBack()
     {
         QFETCH(bool, keepsStates);
+        QFETCH(bool, refusesTheMove);
         using played::Value;
         using played::field;
         cleanup();
         QTemporaryDir dir(QDir::tempPath() + QStringLiteral("/ks-XXXXXX"));
-        played::makeSession(dir.path(), /*packageManager=*/true);
+        played::makeSession(dir.path(), /*packageManager=*/true, /*views=*/refusesTheMove);
         played::Logosd logosd(dir.path() + QStringLiteral("/run/logosctl.sock"));
         logosd.setModules({"intents_module"});
+        if (refusesTheMove) {
+            const Value no = Value::map({field("answer", Value::text("not-allowed")), field("refusal", Value::map({field("code", Value::text("other-publisher"))}))});
+            logosd.refuses("basecamp_view", 4u);   // such a node has a view for the shell, and the window would wait for it
+            logosd.nextMove(Value::map({field("result", Value::bytes(logos::sdk::cbor::encode(no))), field("status", Value::text("ok"))}));
+        }
         if (keepsStates) {
             const auto state = [](const char* instance, const char* module) {
                 return Value::map({field("instance", Value::text(instance)), field("size_bytes", Value::uint(14200000u)),
@@ -662,6 +670,12 @@ private slots:
              QJsonObject{{QStringLiteral("modules"), QJsonArray{module("chat_ui_backend", {}),
                                                                 module("chat_ui_view", {{QStringLiteral("root"), QStringLiteral("qt_view.config")}})}}}}};
         packages.setInstalled("[]", QJsonDocument(offered).toJson(QJsonDocument::Compact));
+        if (refusesTheMove) {
+            QJsonObject record{{QStringLiteral("identity"), QJsonObject{{QStringLiteral("package"), QStringLiteral("chat_ui")}, {QStringLiteral("version"), QStringLiteral("1.2.0")}}},
+                               {QStringLiteral("modules"), QJsonArray{module("chat_ui_backend", {})}}};
+            for (const QString& same : {QStringLiteral("signer"), QStringLiteral("manifest_commitment")}) record[same] = offered[same];
+            packages.installs(QJsonDocument(record).toJson(QJsonDocument::Compact));
+        }
         logos::lcn::NodeConnectionConfig c;
         c.mode = logos::lcn::NodeConnectionMode::ExternalLocal;
         c.sessionDir = dir.path();
@@ -695,12 +709,20 @@ private slots:
         // A logosd that does not know the question is not asked it.
         QCOMPARE(logosd.asked("kept-states"), keepsStates ? 1 : 0);
 
-        // What the sheet has at the Yes is what the install goes on with. The played Package Manager installs nothing.
+        // What the sheet has at the Yes is what the install goes on with.
         if (keepsStates)
             QTest::ignoreMessage(QtInfoMsg, QRegularExpression(QStringLiteral("^StoreOrderRunner: chat_ui is set up with what m-old stored$")));
         yes(sheets().first())->click();
         QTRY_COMPARE_WITH_TIMEOUT(m_module->answers.size(), 1, 20000);
         QVERIFY2(!m_module->answers.first().at(1).contains(QStringLiteral("stored")), qUtf8Printable(m_module->answers.first().at(1)));
+        QCOMPARE(logosd.asked("upgrade-instance"), refusesTheMove ? 1 : 0);   // in the others nothing is installed, so nothing moves
+        if (!refusesTheMove) return;
+        QVERIFY2(m_module->answers.first().at(1).contains(QStringLiteral("chat_ui 1.2.0 was not set up.")), qUtf8Printable(m_module->answers.first().at(1)));
+        QCOMPARE(packages.removals(), std::vector<std::string>{"chat_ui 1.2.0"});
+        QTRY_COMPARE(shown<TrustedNoticeDialog>().size(), 1);
+        const QString said = words(shown<TrustedNoticeDialog>().first());
+        QVERIFY2(said.contains(QStringLiteral("Couldn't Set Up App"))
+                     && said.contains(QStringLiteral("What chat_ui stored before cannot be used by this install: it was installed from another publisher key.")), qUtf8Printable(said));
     }
 
     // Each plan of an uninstall has its request's id, that for several packages too, which only an app in the shell asks for.

@@ -115,7 +115,7 @@ std::optional<PackageInspection> inspectionFromJson(const QJsonObject& result, Q
         return std::nullopt;
     }
     out.signerPublicKey = *key;
-    out.programs = programModules(inspection.value(QStringLiteral("manifest")).toObject());
+    out.modules = modulesIn(inspection.value(QStringLiteral("manifest")).toObject());
     return out;
 }
 
@@ -233,6 +233,13 @@ std::optional<ChangeNotice> madeButNotHeard(const QString& package, bool install
                    : ChangeNotice{QStringLiteral("Uninstalled"),
                                   QStringLiteral("%1 was uninstalled as you approved. The app that asked had withdrawn "
                                                  "its request by then, so it was not told.").arg(name)};
+}
+
+std::optional<ChangeNotice> onlyForThePerson(const InstallOutcome& outcome) {
+    if (outcome.toPerson.isEmpty()) return std::nullopt;
+    return ChangeNotice{outcome.startUnconfirmed ? QStringLiteral("Logos Basecamp — Setup Not Confirmed")
+                                                 : QStringLiteral("Logos Basecamp — Couldn't Set Up App"),
+                        outcome.toPerson};
 }
 
 ConfirmRoute routeAnswer(bool approved, bool storeOrdered, bool planHeld) {
@@ -370,6 +377,7 @@ InstallOutcome runApprovedInstall(const StoreOps& ops, const InstallPlan& plan,
     out.module = targetModules.first();
     if (plan.take && !targetModules.contains(plan.take->module)) {   // the sheet offers nothing else
         undo();
+        out.toPerson = QStringLiteral("%1 was not set up. ").arg(plan.package) + whyNotUsed(plan.package, {});
         return fail(QStringLiteral("failed"), QStringLiteral("%1 %2 was not set up.").arg(plan.package, plan.version));
     }
 
@@ -467,7 +475,7 @@ InstallOutcome runApprovedInstall(const StoreOps& ops, const InstallPlan& plan,
                 QString listErr;
                 const auto there = ops.hasInstance(mod, &listErr);
                 if (there && !*there) {
-                    *said = a.notNow ? QStringLiteral(". It is still closing; try again in a moment.") : QStringLiteral(": ") + a.why;
+                    *said = a.notNow ? QStringLiteral(". Try again in a moment.") : QStringLiteral(": ") + a.why;
                     return false;
                 }
             }

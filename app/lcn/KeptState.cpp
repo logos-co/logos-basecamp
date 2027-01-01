@@ -45,14 +45,14 @@ std::optional<KeptRefusal> refusalIn(const Value& map) {
 
 }  // namespace
 
-QStringList programModules(const QJsonObject& manifest) {
-    QStringList out;
+PackageModules modulesIn(const QJsonObject& manifest) {
+    PackageModules out;
     for (const QJsonValue& m : manifest.value(QStringLiteral("modules")).toArray()) {
         const QJsonObject module = m.toObject();
         // ViewPackageVerifier refuses a view that does not say so.
         const QString root = module.value(QStringLiteral("configuration")).toObject().value(QStringLiteral("root")).toString();
         const QString name = module.value(QStringLiteral("module")).toString();
-        if (!name.isEmpty() && root != QLatin1String("qt_view.config")) out << name;
+        if (!name.isEmpty()) (root == QLatin1String("qt_view.config") ? out.views : out.programs) << name;
     }
     return out;
 }
@@ -85,14 +85,18 @@ std::optional<std::vector<KeptState>> keptStatesFrom(std::span<const std::uint8_
     return out;
 }
 
-KeptOffer offerOf(const std::vector<KeptState>& states, const QStringList& programs) {
+KeptOffer offerOf(const std::vector<KeptState>& states, const PackageModules& package) {
     KeptOffer out;
-    if (programs.size() != 1) return out;
+    const QString program = package.programs.size() == 1 ? package.programs.first() : QString();
     std::vector<KeptState> mine;
-    std::copy_if(states.begin(), states.end(), std::back_inserter(mine), [&](const KeptState& s) { return s.module == programs.first(); });
+    std::copy_if(states.begin(), states.end(), std::back_inserter(mine), [&](const KeptState& s) { return !program.isEmpty() && s.module == program; });
     std::stable_sort(mine.begin(), mine.end(), [](const KeptState& a, const KeptState& b) { return a.retiredSeq > b.retiredSeq; });
     std::copy_if(mine.begin(), mine.end(), std::back_inserter(out.choices), [](const KeptState& s) { return !s.refusal; });
-    if (out.choices.empty() && !mine.empty()) out.refusal = mine.front().refusal;
+    if (!mine.empty()) {
+        if (out.choices.empty()) out.refusal = mine.front().refusal;
+    } else if (std::any_of(states.begin(), states.end(), [&](const KeptState& s) { return !package.views.contains(s.module); })) {
+        out.refusal = KeptRefusal{};
+    }
     return out;
 }
 
@@ -124,6 +128,7 @@ QString removedOn(const KeptState& state, const QLocale& locale) {
 }
 
 QString sizeOf(const KeptState& state, const QLocale& locale) {
+    if (state.atLeast && state.bytes == 0) return QStringLiteral("size not counted");
     const QString size = locale.formattedDataSize(static_cast<qint64>(std::min<quint64>(state.bytes, INT64_MAX)), 1, QLocale::DataSizeSIFormat);
     return state.atLeast ? QStringLiteral("at least %1").arg(size) : size;
 }

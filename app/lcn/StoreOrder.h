@@ -109,7 +109,7 @@ std::optional<QString> sourceLabel(const PackageSource& source, BindingKind kind
 struct PackageInspection {
     ManifestCommitment commitment;
     QByteArray signerPublicKey;  // 48 bytes
-    QStringList programs;        // programModules() of its manifest; an installed record has none
+    PackageModules modules;      // of its manifest; an installed record has none
     KeptOffer kept;              // what logosd says of it, where somebody asked
 };
 // From lcn_call's `package inspect` result (`{inspection: {signer, manifest_commitment, …}}`).
@@ -258,6 +258,8 @@ ChangeNotice uncheckedBeforeChange(const QString& package, bool install);
 // The change was made (`made`) and its answer was not taken (`taken` false): what to tell the person.
 // Nullopt when there is nothing to tell.
 std::optional<ChangeNotice> madeButNotHeard(const QString& package, bool install, bool made, bool taken);
+// `toPerson` with its title, which does not say that the app is not set up where that is not known.
+std::optional<ChangeNotice> onlyForThePerson(const InstallOutcome& outcome);
 
 // What the shell does with the person's answer to a confirmation (Fable's smaller points on
 // 70b4d0a, the first). A confirm_install from intents_module is "store-ordered": the approval is

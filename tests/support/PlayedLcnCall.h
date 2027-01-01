@@ -66,6 +66,11 @@ public:
         m_installed = std::move(records);
         m_offered = std::move(offered);
     }
+    // `package install` gives this record. Before, it gives none, and nothing is installed.
+    void installs(QByteArray record) {
+        std::lock_guard<std::mutex> lock(m_mu);
+        m_record = std::move(record);
+    }
     // The packages that were to be removed, each as "name version". Without a version nothing is.
     std::vector<std::string> removals() {
         std::lock_guard<std::mutex> lock(m_mu);
@@ -114,6 +119,7 @@ private:
                 const Value* action = message->find("command")->find("action");
                 const bool removes = list && action && action->text_view() == "remove";
                 const bool inspects = list && action && action->text_view() == "inspect";
+                const bool installs = list && action && action->text_view() == "install";
                 bool now = works;
                 reply(c, Value::map({field("status", Value::text("accepted"))}));
                 QByteArray said = R"({"code":"PROVIDER_UNAVAILABLE","message":"no provider answers"})";
@@ -131,6 +137,7 @@ private:
                     }
                     if (removes) {   // said above
                     } else if (now && inspects) said = R"({"result":{"inspection":)" + m_offered + "}}";
+                    else if (now && installs && !m_record.isEmpty()) said = R"({"result":{"installed":)" + m_record + "}}";
                     else if (now && !m_installed.isEmpty()) said = R"({"result":{"packages":)" + (list ? m_installed : QByteArray("[]")) + "}}";
                     else if (now) said = R"({"result":{"packages":[{"installType":"user","version":"1.0.0","name":")" + m_package + R"("}]}})";
                     m_let.wait(lock, [this] { return !m_held; });
@@ -150,7 +157,7 @@ private:
     std::condition_variable m_let;
     bool m_held = false;
     std::vector<std::string> m_removals;
-    QByteArray m_package = "kept_app", m_installed, m_offered;
+    QByteArray m_package = "kept_app", m_installed, m_offered, m_record;
     std::thread m_thread;
 };
 

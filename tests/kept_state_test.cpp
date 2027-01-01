@@ -37,7 +37,7 @@ std::vector<std::uint8_t> answer(std::vector<Value> states) {
 }
 KeptOffer offered(std::vector<Value> states, const QStringList& programs = {"half_backend"}) {
     const auto read = keptStatesFrom(answer(std::move(states)));
-    return read ? offerOf(*read, programs) : KeptOffer{};
+    return read ? offerOf(*read, {programs, {"half_view"}}) : KeptOffer{};
 }
 TakeAnswer taken(Fields fields) { return takeAnswerFrom(logos::sdk::cbor::encode(Value::map(std::move(fields)))); }
 QStringList instances(const KeptOffer& offer) {
@@ -74,11 +74,26 @@ private slots:
     void onlyTheAppsOwnProgramIsOffered() {
         const auto offer = offered({state("i-1", "half_backend", 4), state("v-1", "half_view", 5), state("o-1", "gone_backend", 6)});
         QCOMPARE(instances(offer), QStringList{"i-1"});
+        QVERIFY(!offer.refusal);
     }
 
-    void aPackageWithSeveralProgramsOrNoneGetsNoOffer() {
-        QVERIFY(offered({state("i-1", "half_backend", 4)}, {"half_backend", "half_store"}).choices.empty());
-        QVERIFY(offered({state("i-1", "half_backend", 4)}, {}).choices.empty());
+    void aPackageWithSeveralProgramsOrNoneGetsNoChoice() {
+        for (const QStringList& programs : {QStringList{"half_backend", "half_store"}, QStringList{}}) {
+            const auto offer = offered({state("i-1", "half_backend", 4)}, programs);
+            QVERIFY(offer.choices.empty());
+            QVERIFY(offer.refusal && offer.refusal->code.isEmpty());   // the sheet says that it cannot be used
+        }
+    }
+
+    // The uninstall said that it is offered again.
+    void whatAGoneProgramStoredIsNamedAndAViewsIsNot() {
+        const auto gone = offered({state("o-1", "gone_backend", 6), state("v-1", "half_view", 7)});
+        QVERIFY(gone.choices.empty());
+        QVERIFY(gone.refusal && gone.refusal->code.isEmpty());
+        QVERIFY(!offered({state("v-1", "half_view", 7)}).refusal);
+        QVERIFY(!offered({}).refusal);
+        // The own program's reason goes before it.
+        QCOMPARE(offered({state("o-1", "gone_backend", 6), state("i-1", "half_backend", 4, {refused("other-publisher")})}).refusal->code, QString("other-publisher"));
     }
 
     void aRefusedStateIsNoChoiceAndSaysWhyOnlyWhenThereIsNone() {
@@ -145,8 +160,9 @@ private slots:
         };
         const QJsonObject manifest{{"modules", QJsonArray{module("half_backend"), module("half_view", {{"root", "qt_view.config"}}),
                                                           module("half_store", {{"root", "half.config"}})}}};
-        QCOMPARE(programModules(manifest), (QStringList{"half_backend", "half_store"}));
-        QVERIFY(programModules({}).isEmpty());
+        QCOMPARE(modulesIn(manifest).programs, (QStringList{"half_backend", "half_store"}));
+        QCOMPARE(modulesIn(manifest).views, QStringList{"half_view"});
+        QVERIFY(modulesIn({}).programs.isEmpty() && modulesIn({}).views.isEmpty());
     }
 
     void theWords() {
@@ -158,6 +174,10 @@ private slots:
         QCOMPARE(sizeOf(s, english), QString("14.2 MB"));
         s.atLeast = true;
         QCOMPARE(sizeOf(s, english), QString("at least 14.2 MB"));
+        s.bytes = 0;   // logosd's time for counting was up before this one
+        QCOMPARE(sizeOf(s, english), QString("size not counted"));
+        s.atLeast = false;
+        QCOMPARE(sizeOf(s, english), QString("0 bytes"));
         QCOMPARE(whyNotUsed("half_app", {"other-publisher", {}}),
                  QString("What half_app stored before cannot be used by this install: it was installed from another publisher key."));
         QCOMPARE(whyNotUsed("half_app", {"floor", "5.0.0"}),

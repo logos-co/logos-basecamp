@@ -38,19 +38,22 @@ struct KeptState {
 // What the install sheet has to say about it.
 struct KeptOffer {
     std::vector<KeptState> choices;       // the last retired first
-    std::optional<KeptRefusal> refusal;   // there is no choice, and this is why the last retired one is none
+    std::optional<KeptRefusal> refusal;   // there is no choice, and this is why; without a code: nothing of this package's can have it
     bool isUnknown = false;               // logosd could not be asked
 };
 
-// The modules of an inspected package that are programs of the app and not its views.
-QStringList programModules(const QJsonObject& manifest);
+// The modules of an inspected package: the programs of the app, and its views.
+struct PackageModules {
+    QStringList programs, views;
+};
+PackageModules modulesIn(const QJsonObject& manifest);
 
 logos::sdk::cbor::Value keptStatesCommand(const QString& package, const QString& version, const QByteArray& signer);
 // Nullopt: not an answer to that. A state whose facts are missing is left out.
 std::optional<std::vector<KeptState>> keptStatesFrom(std::span<const std::uint8_t> answer);
-// Of these, what an install of a package with these programs offers. Nothing for a package with more than one: nothing says which states
-// were removed together.
-KeptOffer offerOf(const std::vector<KeptState>& states, const QStringList& programs);
+// Of these, what an install of a package with these modules offers. No choice for a package with more than one program: nothing says which
+// states were removed together. A view's state is not worth a word; any other that nobody here can have is, since the uninstall spoke of it.
+KeptOffer offerOf(const std::vector<KeptState>& states, const PackageModules& package);
 
 struct TakeRequest {
     QString from, module, package, version;
@@ -73,7 +76,7 @@ TakeAnswer takeAnswerFrom(std::span<const std::uint8_t> result);
 
 // The sheet's words.
 QString removedOn(const KeptState& state, const QLocale& locale);       // "3 December 2026"
-QString sizeOf(const KeptState& state, const QLocale& locale);          // "14.2 MB", "at least 14.2 MB"
+QString sizeOf(const KeptState& state, const QLocale& locale);          // "14.2 MB", "at least 14.2 MB", "size not counted"
 QString whyNotUsed(const QString& package, const KeptRefusal& refusal);
 
 }  // namespace logos::lcn

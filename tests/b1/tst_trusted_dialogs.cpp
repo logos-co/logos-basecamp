@@ -884,7 +884,7 @@ void testWhatTheAppStoredBefore() {
         assert(tick && tick->isChecked() && tick->text() == QStringLiteral("Use what this app stored before"));
         assert(dlg->focusWidget() == dlg->cancelButton() && dlg->cancelButton()->isDefault());   // Space is no change of it, and Return no Yes
         const QString about = text(*dlg, "trustedInstallKeptAbout");
-        assert(about.startsWith(QStringLiteral("Version 3.1.0 was removed on ")) && about.contains(QStringLiteral("2026"))
+        assert(about.startsWith(QStringLiteral("From version 3.1.0, removed on ")) && about.contains(QStringLiteral("2026"))
                && about.contains(QStringLiteral("14")) && about.endsWith(QStringLiteral("offered again the next time you install it.")));
         assert(tick->accessibleDescription() == about);
         auto* line = dlg->findChild<QLabel*>(QStringLiteral("trustedInstallKeptAbout"));
@@ -908,6 +908,14 @@ void testWhatTheAppStoredBefore() {
                 QApplication::sendEvent(list->viewport(), &event);
             }
         assert(list->item(row)->isSelected() && list->selectedItems().size() == 1);
+        const QPoint below(5, list->viewport()->height() - 2);   // no row there, and the mark stays
+        assert(!list->itemAt(below));
+        for (const auto type : {QEvent::MouseButtonPress, QEvent::MouseButtonRelease}) {
+            QMouseEvent event(type, below, list->viewport()->mapToGlobal(below), Qt::LeftButton,
+                              type == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton, Qt::NoModifier);
+            QApplication::sendEvent(list->viewport(), &event);
+        }
+        assert(list->item(row)->isSelected() && list->selectedItems().size() == 1);
         assert(yes(*dlg) == (row == 2 ? QString() : row == 1 ? QStringLiteral("m-1") : QStringLiteral("m-2")));
     }
     {   // none of them can be used
@@ -919,7 +927,9 @@ void testWhatTheAppStoredBefore() {
     }
     {   // logosd did not say
         const auto dlg = sheet({.isUnknown = true});
-        assert(text(*dlg, "trustedInstallKeptUnknown").startsWith(QStringLiteral("Logos Basecamp could not find out whether half_app stored something")));
+        const QString said = text(*dlg, "trustedInstallKeptUnknown");
+        assert(said.startsWith(QStringLiteral("Logos Basecamp could not find out whether half_app stored something")));
+        assert(said.endsWith(QStringLiteral("anything it stored before is kept.")));   // it may have stored nothing
         assert(yes(*dlg).isEmpty());
     }
     std::cout << "[PASS] testWhatTheAppStoredBefore\n";

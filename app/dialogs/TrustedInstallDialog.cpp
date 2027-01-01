@@ -17,14 +17,15 @@ namespace logos::dialogs {
 
 namespace {
 
-// One row is marked at all times, and what is marked is what the Yes means: a click with Ctrl (Cmd) takes the mark away in Qt's own list.
+// One row is marked at all times, and what is marked is what the Yes means: a click with Ctrl (Cmd) takes the mark away in Qt's own list. One
+// below the rows changes nothing.
 class OneMarked final : public QListWidget {
 public:
     using QListWidget::QListWidget;
 
 protected:
-    QItemSelectionModel::SelectionFlags selectionCommand(const QModelIndex&, const QEvent*) const override {
-        return QItemSelectionModel::ClearAndSelect;
+    QItemSelectionModel::SelectionFlags selectionCommand(const QModelIndex& at, const QEvent*) const override {
+        return at.isValid() ? QItemSelectionModel::ClearAndSelect : QItemSelectionModel::NoUpdate;
     }
 };
 
@@ -277,7 +278,7 @@ void TrustedInstallDialog::addKept(QVBoxLayout* root) {
     const QString stays = QStringLiteral("If the app starts empty, this is kept and offered again the next time you install it.");
     if (kept.isUnknown) {
         line(QStringLiteral("Logos Basecamp could not find out whether %1 stored something here before. If you install it now, it starts empty; "
-                            "what it stored is kept.").arg(m_spec.packageName), "trustedInstallKeptUnknown");
+                            "anything it stored before is kept.").arg(m_spec.packageName), "trustedInstallKeptUnknown");
     } else if (kept.choices.empty()) {
         if (kept.refusal)
             line(logos::lcn::whyNotUsed(m_spec.packageName, *kept.refusal) + QStringLiteral(" The app starts empty; what it stored is kept."),
@@ -287,7 +288,7 @@ void TrustedInstallDialog::addKept(QVBoxLayout* root) {
         m_useKept = new QCheckBox(QStringLiteral("Use what this app stored before"), this);
         m_useKept->setObjectName(QStringLiteral("trustedInstallUseKept"));
         m_useKept->setChecked(true);
-        const QString about = QStringLiteral("Version %1 was removed on %2 and left %3. ")
+        const QString about = QStringLiteral("From version %1, removed on %2 (%3). ")
                                   .arg(state.version, logos::lcn::removedOn(state, locale), logos::lcn::sizeOf(state, locale)) + stays;
         m_useKept->setAccessibleDescription(about);
         root->addWidget(m_useKept);
@@ -312,8 +313,8 @@ void TrustedInstallDialog::addKept(QVBoxLayout* root) {
 
 QString TrustedInstallDialog::chosenState() const {
     if (m_useKept) return m_useKept->isChecked() ? m_spec.kept.choices.front().instance : QString();
-    const QListWidgetItem* item = m_keptStates ? m_keptStates->currentItem() : nullptr;
-    return item ? item->data(Qt::UserRole).toString() : QString();
+    const auto marked = m_keptStates ? m_keptStates->selectedItems() : QList<QListWidgetItem*>();
+    return marked.isEmpty() ? QString() : marked.first()->data(Qt::UserRole).toString();
 }
 
 void TrustedInstallDialog::updateTrustSummary(const QVariantMap& trust) {

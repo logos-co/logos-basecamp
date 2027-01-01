@@ -34,7 +34,7 @@ class KeptStateCallsTest : public QObject {
     PackageInspection seen(const QStringList& programs = {QStringLiteral("half_backend")}) const {
         PackageInspection out;
         out.signerPublicKey = QByteArray(48, 's');
-        out.programs = programs;
+        out.modules.programs = programs;
         return out;
     }
 

@@ -664,8 +664,7 @@ void MainUIBackend::wireIntents()
                             if (!o.ok)
                                 qWarning().noquote() << "Store step for" << requestId << "failed:" << o.message << o.toPerson;
                             // The app that asked hears only that it failed.
-                            if (!o.toPerson.isEmpty())
-                                emit self->startupNoticeRequested(tr("Logos Basecamp — Couldn't Set Up App"), package, o.toPerson);
+                            if (const auto n = logos::lcn::onlyForThePerson(o)) emit self->startupNoticeRequested(n->title, package, n->message);
                             const QVariant result = o.ok
                                 ? QVariant(QVariantMap{{QStringLiteral("module"), o.module},
                                                        {QStringLiteral("instance"), o.instance}})

@@ -164,10 +164,11 @@ public:
         std::lock_guard<std::mutex> lock(m_mu);
         m_starts[module] = std::move(start);
     }
-    // The Runtime refuses each start of it: "not now".
-    void refuses(const std::string& module) {
+    // The Runtime refuses each start of it: "not now", or with another code, after which nobody asks again.
+    void refuses(const std::string& module, std::uint64_t code = 8u) {
         std::lock_guard<std::mutex> lock(m_mu);
         m_refused = module;
+        m_refusedWith = code;
     }
     // What somebody else does right before the next question of this kind is answered: a start of this module by command, with a wish of its
     // own, or a try of logosd's, which keeps the wish.
@@ -379,7 +380,7 @@ private:
         const Value outcome = instead  ? *instead
                               : refused ? Value::map({field("message", Value::text("every worker is busy")), field("reason", Value::text("busy")),
                                                     field("status", Value::text("refused"))})
-                              : notNow ? Value::map({field("code", Value::uint(8u)), field("message", Value::text("not now")),
+                              : notNow ? Value::map({field("code", Value::uint(m_refusedWith)), field("message", Value::text("not now")),
                                                      field("status", Value::text("rc-error"))})
                                       : Value::map({field("result", Value::bytes(logos::sdk::cbor::encode(result))), field("status", Value::text("ok"))});
         const auto frame = logos::lcn::encodeFramedMessage(logos::sdk::cbor::encode(Value::map(
@@ -407,6 +408,7 @@ private:
     std::string m_state = "ready";   // of each of them
     std::vector<std::pair<std::string, std::string>> m_made;
     std::string m_refused;
+    std::atomic<std::uint64_t> m_refusedWith{8u};
     std::string m_silent;
     int m_silentTimes = 0;
     bool m_silentIsDone = false;
@@ -428,13 +430,15 @@ private:
 };
 
 // What a session's own files say, as far as the shell reads them.
-inline void makeSession(const QString& dir, bool packageManager) {
+// With `views` the node is one whose apps' views logosd pairs, and there the shell verifies no package's view itself.
+inline void makeSession(const QString& dir, bool packageManager, bool views = false) {
     assert(QDir(dir).mkpath(QStringLiteral("run")));
 #if !defined(_WIN32)
     for (const QString& d : {dir, dir + QStringLiteral("/run")}) assert(::chmod(QFile::encodeName(d).constData(), 0700) == 0);
 #endif
     std::vector<Entry> top;
     if (packageManager) top.push_back(field("package_manager", Value::map({})));
+    if (views) top.push_back(field("ui_views", Value::map({})));
     const auto bytes = logos::sdk::cbor::encode(Value::map(std::move(top)));
     QFile config(dir + QStringLiteral("/daemon-config.cbor"));
     const bool written = config.open(QIODevice::WriteOnly) &&

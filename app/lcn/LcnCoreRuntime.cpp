@@ -2570,9 +2570,9 @@ KeptOffer LcnCoreRuntime::keptFor(const QString& package, const QString& version
                              << (rep.ok ? QStringLiteral("the answer cannot be read") : ctlReason(rep));
         return unknown;
     }
-    const KeptOffer out = offerOf(*states, seen.programs);
+    const KeptOffer out = offerOf(*states, seen.modules);
     qInfo().noquote() << "LcnCoreRuntime:" << package << "has" << states->size() << "kept states,"
-                      << out.choices.size() << "on offer; its programs:" << seen.programs.join(QLatin1Char(' '));
+                      << out.choices.size() << "on offer; its programs:" << seen.modules.programs.join(QLatin1Char(' '));
     return out;
 }
 
