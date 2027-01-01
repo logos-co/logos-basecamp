@@ -65,6 +65,7 @@ struct UninstallOps {
     std::function<bool(const QString& instance, const QString& package, QString* err)> revokeAutoGrants;
     std::function<bool(const QString& module, QString* err)> clearPin;
     std::function<bool(const QString& instance, QString* err)> retire;
+    int retireTries = 8;   // the Runtime answers NOT_READY while the realization's cleanup runs
     // The grants lcn_call issued to the instance ([O2/G728]), read before anything is changed.
     std::function<QStringList(const QString& instance)> cliGrants;
     std::function<bool(const QString& grantId, QString* err)> revokeGrant;
@@ -73,11 +74,9 @@ struct UninstallOps {
     std::function<void(int ms)> wait;
 };
 
-// How long an instance has to reach a stopped state, how often it is read meanwhile, and how many
-// times a retirement is tried (the Runtime answers NOT_READY while the realization's cleanup runs).
+// How long an instance has to reach a stopped state, how often it is read meanwhile, and the pause between two tries of a retirement.
 inline constexpr int kStopWaitMs = 30000;
 inline constexpr int kStopPollMs = 250;
-inline constexpr int kRetireTries = 8;
 inline constexpr int kRetireRetryMs = 500;
 
 // True when the lifecycle state counts as stopped for the uninstall.
@@ -85,7 +84,7 @@ bool isStoppedState(const QString& state);
 
 // Runs the uninstall of `package@version` with its `instances` (none: its automatic grants revoked
 // and the package removed). False, with the first reason in `errorOut`, when a step failed; a step
-// that ends the uninstall leaves everything after it undone, the package included.
+// that ends the uninstall leaves everything after it undone, the package included, and the reason says so where the package was to go.
 bool runUninstall(const std::vector<UninstallInstance>& instances, const QString& package, const QString& version,
                   const UninstallOps& ops, QString* errorOut);
 

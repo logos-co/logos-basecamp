@@ -206,6 +206,11 @@ public:
         m_silentTimes = times;
         m_silentIsDone = isDone;
     }
+    // Each question of this kind is answered with this, and nothing is done.
+    void answers(std::string what, Value with) {
+        std::lock_guard<std::mutex> lock(m_mu);
+        m_always = std::pair{std::move(what), std::move(with)};
+    }
     std::vector<std::string> retired() {
         std::lock_guard<std::mutex> lock(m_mu);
         return m_retired;
@@ -364,7 +369,13 @@ private:
         }
         Value result = Value::map({});
         std::optional<Value> instead;   // an outcome of the test's
-        if (what == "daemon-info") {
+        const auto always = [&] {
+            std::lock_guard<std::mutex> lock(m_mu);
+            return m_always && m_always->first == what ? std::optional<Value>(m_always->second) : std::nullopt;
+        }();
+        if (always) {
+            result = *always;
+        } else if (what == "daemon-info") {
             std::vector<Entry> info{field("runtime_instance_id", Value::text("the-runtime")), field("started_at_ms", Value::uint(4711u)),
                                     field("trust_revision", Value::uint(1u)), field("version", Value::text("played"))};
             std::lock_guard<std::mutex> lock(m_mu);
@@ -414,6 +425,7 @@ private:
     std::condition_variable m_let;
     bool m_held = false, m_next = false, m_oneHeld = false;
     std::string m_heldOne;
+    std::optional<std::pair<std::string, Value>> m_always;
     std::vector<std::string> m_modules{"basecamp_view"};
     std::string m_state = "ready";   // of each of them
     struct Made {

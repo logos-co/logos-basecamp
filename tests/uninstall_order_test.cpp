@@ -11,7 +11,6 @@
 #include <QTest>
 #include <QThread>
 
-using logos::lcn::kRetireTries;
 using logos::lcn::kStopPollMs;
 using logos::lcn::kStopWaitMs;
 using logos::lcn::runOffThread;
@@ -178,7 +177,7 @@ void TestUninstallOrder::aRetirementThatFailsKeepsThePackage() {
     QString err;
     QVERIFY(!runUninstall(kOne, QStringLiteral("chat_ui"), QStringLiteral("1.0.0"), n.ops(), &err));
     QVERIFY2(err.contains(QStringLiteral("chat could not be retired: NOT_READY")), qUtf8Printable(err));
-    QCOMPARE(n.count(QStringLiteral("retire ")), kRetireTries);
+    QCOMPARE(n.count(QStringLiteral("retire ")), n.ops().retireTries);
     QCOMPARE(n.count(QStringLiteral("remove ")), 0);
     QCOMPARE(n.count(QStringLiteral("revoke ")), 0);
 

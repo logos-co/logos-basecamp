@@ -284,6 +284,18 @@ private slots:
         QVERIFY(s.logosd->retired() == std::vector<std::string>{"m-1"});
         QVERIFY(s.lcnCall->removals() == std::vector<std::string>{"half_app 2.1.0"});
     }
+    // It is no "yes" either, and the next step would remove the package.
+    void aRetirementWhoseAnswerCannotBeReadIsNone() {
+        for (const auto& [answer, says] : {std::pair{played::Value::array({}), "the Runtime's answer cannot be read"},
+                                           std::pair{played::Value::map({played::field("error", played::Value::map({}))}), "the Runtime refused it without a reason"}}) {
+            Shell s;
+            s.has({"2.1.0"}, {"half_module"}, "half_module");
+            s.logosd->answers("retire_module", answer);
+            const QString heard = s.uninstalls({"half_app"});
+            QVERIFY2(heard.contains(QLatin1String(says)) && heard.endsWith(QStringLiteral("The package was not removed.")), qUtf8Printable(heard));
+            QVERIFY(s.lcnCall->removals().empty());
+        }
+    }
     void beforeTheListIsReadNothingIsTouched() {
         Shell s;
         s.logosd->addInstance("m-1", "half_app");

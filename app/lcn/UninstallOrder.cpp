@@ -110,24 +110,24 @@ bool runUninstall(const std::vector<UninstallInstance>& instances, const QString
     // A revoke-auto-grants that fails ends the uninstall (Fable's smaller point on 8d64782): for a UI
     // app it also removes the view pair, so going on would remove the package with its grants or pair
     // still in place, and answer "not uninstalled" for a package that is gone.
-    if (instances.empty() && !package.isEmpty() && ops.revokeAutoGrants) {
-        QString why;
-        if (!ops.revokeAutoGrants(QString(), package, &why)) {
-            firstError(errorOut, QStringLiteral("the automatic grants of %1 could not be revoked: %2. The package was "
-                                                "not removed.")
-                                     .arg(package, orUnknown(why)));
-            return false;
-        }
-    }
     // One instance's teardown ends before the next one's starts (Fable's smaller point on f6fe657):
     // a step that fails for a later instance leaves the earlier ones retired, and says so. The
     // instance list is read again on the next uninstall, so it finishes the rest.
     QStringList retiredSoFar;
-    const auto notRemoved = [&retiredSoFar]() {
-        if (retiredSoFar.isEmpty()) return QStringLiteral("The package was not removed.");
-        return QStringLiteral("The package was not removed; %1 already retired. Uninstalling it again finishes the rest.")
+    const auto notRemoved = [&retiredSoFar, &ops]() {
+        if (!ops.removePackage) return QString();   // nobody wanted it to go
+        if (retiredSoFar.isEmpty()) return QStringLiteral(" The package was not removed.");
+        return QStringLiteral(" The package was not removed; %1 already retired. Uninstalling it again finishes the rest.")
             .arg(retiredSoFar.join(QStringLiteral(", ")));
     };
+    if (instances.empty() && !package.isEmpty() && ops.revokeAutoGrants) {
+        QString why;
+        if (!ops.revokeAutoGrants(QString(), package, &why)) {
+            firstError(errorOut, QStringLiteral("the automatic grants of %1 could not be revoked: %2.%3")
+                                     .arg(package, orUnknown(why), notRemoved()));
+            return false;
+        }
+    }
     for (std::size_t n = 0; n < instances.size(); ++n) {
         const UninstallInstance& i = instances[n];
         // [B1-C6] Strict LIFO: remove D2 group membership FIRST (before clear-module-install),
@@ -135,7 +135,7 @@ bool runUninstall(const std::vector<UninstallInstance>& instances, const QString
         if (!i.module.isEmpty() && ops.removeGroupMember) {
             QString why;
             if (!ops.removeGroupMember(i.module, &why)) {
-                firstError(errorOut, QStringLiteral("the host-group entry of %1 could not be removed: %2. %3")
+                firstError(errorOut, QStringLiteral("the host-group entry of %1 could not be removed: %2.%3")
                                          .arg(i.module, orUnknown(why), notRemoved()));
                 return false;
             }
@@ -143,7 +143,7 @@ bool runUninstall(const std::vector<UninstallInstance>& instances, const QString
         if (!i.module.isEmpty() && ops.clearModuleInstall) {
             QString why;
             if (!ops.clearModuleInstall(i.module, i.instance, &why)) {
-                firstError(errorOut, QStringLiteral("the install configuration of %1 could not be cleared: %2. %3")
+                firstError(errorOut, QStringLiteral("the install configuration of %1 could not be cleared: %2.%3")
                                          .arg(i.module, orUnknown(why), notRemoved()));
                 return false;
             }
@@ -151,7 +151,7 @@ bool runUninstall(const std::vector<UninstallInstance>& instances, const QString
         if (ops.revokeAutoGrants) {
             QString why;
             if (!ops.revokeAutoGrants(i.instance, package, &why)) {
-                firstError(errorOut, QStringLiteral("the automatic grants of %1 could not be revoked: %2. %3")
+                firstError(errorOut, QStringLiteral("the automatic grants of %1 could not be revoked: %2.%3")
                                          .arg(i.instance, orUnknown(why), notRemoved()));
                 return false;
             }
@@ -159,7 +159,7 @@ bool runUninstall(const std::vector<UninstallInstance>& instances, const QString
         if (!i.module.isEmpty() && !cleared.contains(i.module)) {
             QString why;
             if (ops.clearPin && !ops.clearPin(i.module, &why)) {
-                firstError(errorOut, QStringLiteral("the pin of %1 could not be cleared: %2. %3")
+                firstError(errorOut, QStringLiteral("the pin of %1 could not be cleared: %2.%3")
                                          .arg(i.module, orUnknown(why), notRemoved()));
                 return false;
             }
@@ -168,13 +168,13 @@ bool runUninstall(const std::vector<UninstallInstance>& instances, const QString
         if (ops.retire) {
             QString why;
             bool retired = false;
-            for (int t = 0; t < kRetireTries && !retired; ++t) {
+            for (int t = 0; t < ops.retireTries && !retired; ++t) {
                 if (t > 0) wait(kRetireRetryMs);
                 why.clear();
                 retired = ops.retire(i.instance, &why);
             }
             if (!retired) {
-                firstError(errorOut, QStringLiteral("%1 could not be retired: %2. %3")
+                firstError(errorOut, QStringLiteral("%1 could not be retired: %2.%3")
                                          .arg(i.instance, orUnknown(why), notRemoved()));
                 return false;
             }

@@ -197,6 +197,24 @@ QVariantMap decodeCborMapToVariant(std::span<const std::uint8_t> bytes) {
     return v->toMap();
 }
 
+QString ctlReason(const CtlReply& rep) {
+    if (!rep.error_message.empty()) return QString::fromStdString(rep.error_message);
+    if (!rep.error_reason.empty()) return QString::fromStdString(rep.error_reason);
+    return QStringLiteral("logosd gave no reason");
+}
+
+// Why the Runtime did not do what it was asked with an `expected_execution_revision`; empty: it did. An instance that has changed since
+// that revision stays as it is: the answer to this has an `error`, and is no failure of the call. What cannot be read is no yes either.
+QString refusalOf(const CtlReply& rep) {
+    if (!rep.ok) return ctlReason(rep);
+    const auto says = logos::qt::CborVariantCodec::decodeToVariant(rep.result_cbor);
+    if (!says || says->typeId() != QMetaType::QVariantMap) return QStringLiteral("the Runtime's answer cannot be read");
+    if (!says->toMap().contains(QStringLiteral("error"))) return {};
+    const QString code = says->toMap().value(QStringLiteral("error")).toMap().value(QStringLiteral("code")).toString();
+    if (code == QLatin1String(kStaleRevision)) return QStringLiteral("it has changed meanwhile");
+    return code.isEmpty() ? QStringLiteral("the Runtime refused it without a reason") : code;
+}
+
 // `start_module` or `recover_module`. logosd serves few connections at a time, so it holds this one no longer than Basecamp waits;
 // the start itself goes on. Not so for lcn_call: when its start is answered, logosd hands it the nodes that were added meanwhile.
 constexpr std::uint32_t kStartWaitMs = 30000;
@@ -251,13 +269,10 @@ void stopFailed(const DaemonCtlClient& ctl, const QString& module, const QString
             continue;
         }
         const CtlReply rep = askForStop(ctl, module, instance, revision.value_or(0));
-        const QVariantMap refused = rep.ok ? decodeCborMapToVariant(rep.result_cbor).value(QStringLiteral("error")).toMap() : QVariantMap();
-        const QString refusal = refused.value(QStringLiteral("code")).toString();
-        if (rep.ok && refusal.isEmpty()) return;
+        const QString refusal = refusalOf(rep);
+        if (refusal.isEmpty()) return;
         if (rep.no_answer) ++unanswered;
-        why = !rep.ok                                        ? QStringLiteral("its stop failed: ") + QString::fromStdString(rep.error_message)
-              : refusal == QLatin1String(kStaleRevision) ? QStringLiteral("it has changed meanwhile")
-                                                         : refusal;
+        why = rep.ok ? refusal : QStringLiteral("its stop failed: ") + refusal;
     }
     qWarning().noquote() << "LcnCoreRuntime:" << instance << "did not start and is not stopped:" << why << saw;
 }
@@ -341,12 +356,6 @@ logos::lcn::ModulePageFetch modulePagesOf(const DaemonCtlClient* ctl, int timeou
     };
 }
 
-QString ctlReason(const CtlReply& rep) {
-    if (!rep.error_message.empty()) return QString::fromStdString(rep.error_message);
-    if (!rep.error_reason.empty()) return QString::fromStdString(rep.error_reason);
-    return QStringLiteral("logosd gave no reason");
-}
-
 // What the Runtime `here` says of one of its instances, all of it in one reading. Empty, with `err`, when it does not.
 QVariantMap executionSummary(const DaemonCtlClient* ctl, const QString& here, const QString& instance, QString* err) {
     if (!ctl || here.isEmpty()) {
@@ -367,7 +376,6 @@ QVariantMap executionSummary(const DaemonCtlClient* ctl, const QString& here, co
 }
 
 // `retire_module_request` requires `target: { runtime_instance_id, module_instance_id }` and `expected_execution_revision` ([P2-C1]).
-// An instance that has changed since that revision stays: the answer to this has an `error`, and is no failure of the call.
 bool retireInstance(const DaemonCtlClient& ctl, const QString& here, const QString& instance, std::uint64_t revision, QString* err) {
     const CtlReply rep = ctl.rcCallValue(
         "retire_module",
@@ -379,13 +387,9 @@ bool retireInstance(const DaemonCtlClient& ctl, const QString& here, const QStri
                       Entry{Value::text("runtime_instance_id"), Value::text(here.toStdString())},
                   })},
         }));
-    const QVariantMap refused = rep.ok ? decodeCborMapToVariant(rep.result_cbor).value(QStringLiteral("error")).toMap() : QVariantMap();
-    const QString refusal = refused.value(QStringLiteral("code")).toString();
-    if (rep.ok && refusal.isEmpty()) return true;
-    setErr(err, !rep.ok                                   ? ctlReason(rep)
-                : refusal == QLatin1String(kStaleRevision) ? QStringLiteral("it has changed meanwhile")
-                                                          : refusal);
-    return false;
+    const QString refusal = refusalOf(rep);
+    setErr(err, refusal);
+    return refusal.isEmpty();
 }
 
 }  // namespace
