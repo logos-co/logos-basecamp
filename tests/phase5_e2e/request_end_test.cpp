@@ -641,21 +641,27 @@ private slots:
             else if (dialog == QLatin1String("an app saves a file")) dialogs.save(nullptr, {}, [](const QString&) {});
             else logos::views::pickFileForView({}, {}, {}, this, [](const QVariantMap&, const QString&) {});
         };
-        // Where it opens. Then it gets this path, or a cancel. One of them has an event loop of its own, so a timer does that.
+        // Where it opens. Then this path is typed, or it is cancelled. One of them has an event loop of its own, so a timer does that.
+        // Not with selectFile(): that does nothing once the name's field has the keyboard.
         const auto folderOf = [&](const QString& dialog, const QString& chosen = {}) {
             QString folder;
-            QTimer look;
+            QTimer look, late;
             connect(&look, &QTimer::timeout, this, [&] {
                 auto* d = shown<QFileDialog>().value(0);
                 if (!d) return;
                 look.stop();
                 folder = d->directory().canonicalPath();
-                if (!chosen.isEmpty()) d->selectFile(chosen);
+                if (!chosen.isEmpty()) d->findChild<QLineEdit*>()->setText(chosen);
                 QMetaObject::invokeMethod(d, chosen.isEmpty() ? "reject" : "accept");
             });
+            connect(&late, &QTimer::timeout, this, [&] {   // else the next one would be taken for this one
+                for (auto* d : shown<QFileDialog>()) d->reject();
+                folder = QStringLiteral("no dialog came, or it did not close");
+            });
             look.start(10);
+            late.start(20000);
             opens(dialog);
-            (void)QTest::qWaitFor([&] { return !folder.isEmpty() && shown<QFileDialog>().isEmpty(); }, 20000);
+            (void)QTest::qWaitFor([&] { return !folder.isEmpty() && shown<QFileDialog>().isEmpty(); }, 30000);
             return folder;
         };
         const auto at = [](const QString& path) { return QFileInfo(path).canonicalFilePath(); };
