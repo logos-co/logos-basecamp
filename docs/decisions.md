@@ -980,7 +980,9 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
 - **Limits:** the app that asked can tell from its answer that a move was tried, if it failed: the other failures come with a reason, and this
   one without. Nothing in the shell deletes a kept state. An app that is removed from under an install which then fails is on offer again, as the
   last one removed. Right after an uninstall the app's program may still be closing: the install then fails with "Try again in a moment", and the
-  person installs again. Updating and reinstalling an app in one step are not built yet.
+  person installs again. After "unfinished" and then no answer, `logosd` may still be busy with the second request. A step of the taking-back waits for
+  it then and may run into its own time limit: the person reads what is left and to uninstall it. Updating and reinstalling an app in one step
+  are not built yet.
 - **Verification:** `store_order_test`, `kept_state_test` (in `unit-tests`), `tst_trusted_dialogs` (in `b1-unit-tests`), and
   `kept_state_calls_test`, `request_end_test`, `failed_start_test` (in `phase5-e2e-test`), the last three with a played `logosd`.
 - **Status:** built. Not run with a real `logosd` that has the two operations.
