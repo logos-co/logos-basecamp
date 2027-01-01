@@ -1635,8 +1635,11 @@ static int startBasecamp(const std::vector<std::string>& args) {
                 statusRes = ask(statusCmd);
                 if (stopped()) return endStopped();
                 if (statusRes.exitCode != 0) break;
-                const bool ending = (began.stdOut + began.stdErr).find("shutting down") != std::string::npos;
-                const bool starting = window == Window::NotReady && (began.exitCode == 0 || began.exitCode == logos::launcher::kNoAnswer) &&
+                const auto saysOf = [&](const char* words) { return (began.stdOut + began.stdErr).find(words) != std::string::npos; };
+                const bool ending = saysOf("shutting down");
+                // Ended by a stop that is not this start's: a try that came at the wrong moment, and not a failure [G1500].
+                const bool begun = began.exitCode == 0 || began.exitCode == logos::launcher::kNoAnswer || saysOf("a stop ended this start");
+                const bool starting = window == Window::NotReady && begun &&
                                       moduleIn(listModules().stdOut, shell.instance).find("\"state\":\"error\"") == std::string::npos;
                 const auto now = std::chrono::steady_clock::now();
                 if (window == Window::None || ending || starting) giveUp = now + soon;

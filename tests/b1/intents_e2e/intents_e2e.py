@@ -158,7 +158,7 @@ def runs(module):
 
 
 def starts_again(module):
-    """By command, after a stop. A start that is taken and ended by a later stop has the answer of a good one [G1501]."""
+    """By command, after a stop. `must` fails for a start that a later stop ended [G1500]."""
     answer = must("module", "start", module)
     until(30, lambda: f"{module} runs again; the start answered {answer}, and now: {[m for m in modules().values() if m['module'] == module]}",
           lambda: runs(module), every=0.2)

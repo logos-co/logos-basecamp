@@ -31,8 +31,8 @@ env.update(HOME=os.path.join(WORK, "home"), QT_QPA_PLATFORM="offscreen", LOGOS_N
 results = []
 
 # logosctl, as the launcher runs it: a command that has the word of HOLD waits HOLD_S first, one that has
-# the word of AFTER waits when it is done, one that has the word of REFUSE fails. With DEAF, the one that waits first takes no notice
-# of SIGTERM. One process, as the real one is.
+# the word of AFTER waits when it is done, one that has the word of REFUSE fails, and one that has the word of ENDED says what logosctl
+# says of a start that a stop ended. With DEAF, the one that waits first takes no notice of SIGTERM. One process, as the real one is.
 WRAPPER = """#!{python} -IS
 import os, signal, sys, time
 if os.environ.get("HOLD") in sys.argv:
@@ -46,6 +46,9 @@ if os.environ.get("AFTER") in sys.argv:
     time.sleep(60)
 if os.environ.get("REFUSE") in sys.argv:
     sys.exit("refused by the test")
+if os.environ.get("ENDED") in sys.argv:
+    print("basecamp_shell: unloaded: a stop ended this start", file=sys.stderr)
+    sys.exit(4)
 os.execv({real!r}, [{real!r}] + sys.argv[1:])
 """
 

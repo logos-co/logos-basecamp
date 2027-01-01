@@ -76,13 +76,13 @@ jobs:
           attic-token-ci: ${{ secrets.ATTIC_TOKEN_CI }}
           attic-token-public: ${{ secrets.ATTIC_TOKEN_PUBLIC }}
 
-      # Seconds each. Basecamp goes by sentences of the core's (state-words, crash-words, opening-words), and
+      # Seconds each. Basecamp goes by sentences of the core's and logosd's (state-words, crash-words, opening-words, start-words), and
       # shows the words of basecamp-installer-common.
       - name: Texts that must agree with other repositories, and the workflows themselves
         run: >-
           nix build --no-link -L --keep-going
           .#checks.${{ matrix.arch }}.ci-workflows .#checks.${{ matrix.arch }}.state-words .#checks.${{ matrix.arch }}.crash-words
-          .#checks.${{ matrix.arch }}.opening-words .#checks.${{ matrix.arch }}.shared-installer-words
+          .#checks.${{ matrix.arch }}.opening-words .#checks.${{ matrix.arch }}.start-words .#checks.${{ matrix.arch }}.shared-installer-words
           .#checks.${{ matrix.arch }}.installer-revisions .#checks.${{ matrix.arch }}.theme-literals
           .#checks.${{ matrix.arch }}.app-inputs .#generated-current
           .#evil-app-same
@@ -280,7 +280,7 @@ jobs:
         run: >-
           nix build --no-link -L --keep-going
           .#checks.${{ matrix.arch }}.ci-workflows .#checks.${{ matrix.arch }}.state-words .#checks.${{ matrix.arch }}.crash-words
-          .#checks.${{ matrix.arch }}.opening-words .#checks.${{ matrix.arch }}.shared-installer-words
+          .#checks.${{ matrix.arch }}.opening-words .#checks.${{ matrix.arch }}.start-words .#checks.${{ matrix.arch }}.shared-installer-words
           .#checks.${{ matrix.arch }}.installer-revisions .#checks.${{ matrix.arch }}.theme-literals
           .#checks.${{ matrix.arch }}.app-inputs .#generated-current
           .#evil-app-same

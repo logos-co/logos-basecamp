@@ -197,6 +197,20 @@ def test():
         session.ctl("daemon", "stop", "--wait")
         session.nothing_left()
 
+    @step("a second start whose tries somebody else's stop ends, while the first one's window is long in coming: it waits all the same")
+    def _(session):
+        session.starts()
+        with late_window(), session.start() as first:
+            until(60, "the window's program", lambda: session.daemons() and any("lcn-qt-host" in c for c in session.seen.values()))
+            # Played: the shell is loaded in a tenth of a second, and a real stop hardly ever meets that.
+            with session.start(ENDED="start") as second:
+                still_waits(8, first, second)   # longer than what fails may last
+                go()
+                assert second.exit(90) == 0 and first.exit(90) == 0, second.said()
+        assert len(session.daemons()) == 1
+        session.ctl("daemon", "stop", "--wait")
+        session.nothing_left()
+
     @step("three starts at once of a session that is not made yet")
     def _(session):
         with session.start() as a, session.start() as b, session.start() as c:

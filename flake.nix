@@ -1545,6 +1545,14 @@ PY
           says stateadmin.nim '.moved = "to " & target & ", " & mode' 'kTo = "to ", kMove = ", move"'
           says plumbing.nim 'tmMove = "move"' 'kMove = ", move"'
         '';
+        # A start of the shell that somebody else's stop ended has the exit status of one that failed. The launcher tries again after the
+        # first, and knows it by logosctl's words.
+        start-words = pkgs.runCommand "logos-basecamp-start-words" { } ''
+          words='"a stop ended this start"'
+          grep -F "$words" ${./launcher/main.cpp}
+          grep -F "$words" ${logosd-nim}/logosctl.nim > $out
+          cat $out
+        '';
         # Core has no codes for the refusals that the shell acts on when an app opens in the running window, so the shell goes by
         # core's sentences (SharedWindowOpening.h). Without the first one the notice "Restart window" would not come any more.
         opening-words = pkgs.runCommand "logos-basecamp-opening-words" { } ''
