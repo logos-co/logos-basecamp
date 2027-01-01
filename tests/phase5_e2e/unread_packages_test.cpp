@@ -245,6 +245,12 @@ private slots:
         QCOMPARE(s.uninstalls({"half_app"}), QStringLiteral("half_app was not uninstalled: half_app is needed by big_app. Nothing was removed."));
         QCOMPARE(s.notPossible, QString());
         nothingWent(s);
+        // And it counts for which of several goes first.
+        Shell two;
+        two.has({"2.1.0"}, module, "half_module");
+        two.meanwhile = [&] { two.nowHas({"2.1.0"}, module, "2.1.0"); };
+        QCOMPARE(two.uninstalls({"half_app", "big_app"}), QStringLiteral("done"));
+        QVERIFY(two.lcnCall->removals() == (std::vector<std::string>{"big_app 1.0.0", "half_app 2.1.0"}));
     }
     // The Package Manager knows of a need that its records do not show.
     void thePackageManagersOwnRefusalNamesNoPackageToWhoAsked() {
@@ -314,6 +320,20 @@ private slots:
             QCOMPARE(s.uninstalls({"half_app"}, /*byBasecampsOwn=*/false), QStringLiteral("half_app was not uninstalled: ") + says);
             QCOMPARE(s.notice, QStringList{says});
             nothingWent(s);
+        }
+    }
+    // The same for several: one reading, and one notice for all that are left.
+    void ofSeveralTheRestStaysOnce() {
+        const QString says = QStringLiteral("The installed packages could not be read. Try again in a moment.");
+        for (const bool isOneGone : {false, true}) {
+            Shell s;
+            s.has({"2.1.0"}, {"half_module"}, "half_module", "2.1.0");
+            s.meanwhile = [&] { isOneGone ? s.lcnCall->endsWithARemoval = true : s.lcnCall->works = false; };
+            QCOMPARE(s.uninstalls({"half_app", "big_app"}, /*byBasecampsOwn=*/false),
+                     QStringLiteral("Not uninstalled: %1 (%2)").arg(isOneGone ? "half_app" : "half_app, big_app", says));
+            QCOMPARE(s.notice, QStringList{says});
+            if (!isOneGone) nothingWent(s);
+            else QVERIFY(s.lcnCall->removals() == std::vector<std::string>{"big_app 1.0.0"} && s.logosd->retired().empty());
         }
     }
     // It is no package, whatever its own file says.

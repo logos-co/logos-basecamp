@@ -261,7 +261,10 @@ private:
     // (LcnCoreRuntime::uninstallPackageOffThread, away from the GUI thread). `done(false, error)` when
     // a step failed; on this object's thread, once it is over.
     void cascadeUnloadForPackage(const QString& moduleName, std::function<void(bool ok, const QString& error)> done);
-    void unloadAndRemove(const QString& moduleName, std::function<void(bool ok, const QString& error)> done);
+    void removeNow(const QString& moduleName, std::function<void(bool ok, const QString& error)> done);   // the same, by the lists just read
+    // Packages come and go by other ways than this window too, so a change goes by lists that are read for it. Where they cannot be read
+    // (`read` is false) nothing begins: the Package Manager, which removes the package at the end, does not answer then either.
+    void whenReadForAChange(std::function<void(bool read)> then);
     // Each of `names` in turn, one that needs another of them before that one, then `finish` with the ones that failed.
     void uninstallEach(QStringList names, bool askerIsOwn, QStringList failed, std::function<void(const QStringList& failed)> finish);
     QSet<QString> loadedNames() const;

@@ -34,9 +34,9 @@
 
 namespace {
 
-// What a record of the Package Manager's, or a dependency in one, is about: `package` or `version`.
 QString couldNotBeRead() { return QStringLiteral("The installed packages could not be read. Try again in a moment."); }
 
+// What a record of the Package Manager's, or a dependency in one, is about: `package` or `version`.
 QString identityOf(const QVariant& record, const char* part) {
     return record.toMap().value(QStringLiteral("identity")).toMap().value(QLatin1String(part)).toString();
 }
@@ -431,13 +431,21 @@ void PackageCoordinator::uninstallEach(QStringList names, bool askerIsOwn, QStri
         finish(failed);
         return;
     }
-    const auto free = std::find_if(names.cbegin(), names.cend(), [this](const QString& name) { return whyNotRemoved(name).isEmpty(); });
-    const QString n = names.takeAt(free == names.cend() ? 0 : free - names.cbegin());
-    QPointer<PackageCoordinator> self(this);
-    cascadeUnloadForPackage(n, [self, n, names, askerIsOwn, failed, finish](bool ok, const QString& err) mutable {
-        if (!self) return;
-        if (!ok) failed << QStringLiteral("%1 (%2)").arg(n, self->sayNotRemoved(askerIsOwn, n, err));
-        self->uninstallEach(names, askerIsOwn, failed, finish);
+    whenReadForAChange([this, names, askerIsOwn, failed, finish](bool read) mutable {
+        if (!read) {   // the next ones could not be read either: said once, for all that are left
+            const QString left = names.join(QStringLiteral(", "));
+            failed << QStringLiteral("%1 (%2)").arg(left, sayNotRemoved(askerIsOwn, left, couldNotBeRead()));
+            finish(failed);
+            return;
+        }
+        const auto free = std::find_if(names.cbegin(), names.cend(), [this](const QString& name) { return whyNotRemoved(name).isEmpty(); });
+        const QString n = names.takeAt(free == names.cend() ? 0 : free - names.cbegin());
+        QPointer<PackageCoordinator> self(this);
+        removeNow(n, [self, n, names, askerIsOwn, failed, finish](bool ok, const QString& err) mutable {
+            if (!self) return;
+            if (!ok) failed << QStringLiteral("%1 (%2)").arg(n, self->sayNotRemoved(askerIsOwn, n, err));
+            self->uninstallEach(names, askerIsOwn, failed, finish);
+        });
     });
 }
 
@@ -472,23 +480,30 @@ void PackageCoordinator::refuseConfirmation(const QString& requestId, const QStr
     finishIntent(requestId, false, error);
 }
 
+void PackageCoordinator::whenReadForAChange(std::function<void(bool)> then)
+{
+    if (!m_coreModuleManager || !m_coreModuleManager->lcnRuntime()) then(true);
+    else whenInstalledRead([this, then = std::move(then)] { then(!m_lastReadingFailed); });
+}
+
 void PackageCoordinator::cascadeUnloadForPackage(const QString& moduleName,
                                                  std::function<void(bool, const QString&)> done)
 {
-    if (!m_coreModuleManager || !m_coreModuleManager->lcnRuntime()) {
-        unloadAndRemove(moduleName, std::move(done));
-        return;
-    }
-    // Asked before the app is closed (G1507), and of the lists of now: another package can have come that needs it. Without an answer the
-    // Package Manager would not remove it at the end either.
-    whenInstalledRead([this, moduleName, done = std::move(done)] {
-        if (const QString why = m_lastReadingFailed ? couldNotBeRead() : whyNotRemoved(moduleName); why.isEmpty()) unloadAndRemove(moduleName, done);
-        else done(false, why + QStringLiteral(" Nothing was removed."));
+    whenReadForAChange([this, moduleName, done = std::move(done)](bool read) {
+        if (read) removeNow(moduleName, done);
+        else done(false, couldNotBeRead() + QStringLiteral(" Nothing was removed."));
     });
 }
 
-void PackageCoordinator::unloadAndRemove(const QString& moduleName, std::function<void(bool, const QString&)> done)
+void PackageCoordinator::removeNow(const QString& moduleName, std::function<void(bool, const QString&)> done)
 {
+    // Asked before the app is closed (G1507): another package can have come that needs it.
+    if (m_coreModuleManager && m_coreModuleManager->lcnRuntime()) {
+        if (const QString why = whyNotRemoved(moduleName); !why.isEmpty()) {
+            done(false, why + QStringLiteral(" Nothing was removed."));
+            return;
+        }
+    }
     if (m_uiPluginManager)
         m_uiPluginManager->teardownUiPluginWidget(moduleName);
 
@@ -498,12 +513,7 @@ void PackageCoordinator::unloadAndRemove(const QString& moduleName, std::functio
         // made from the package's. The steps that wait run away from the GUI thread, as the
         // install's do (Fable's smaller point on 70b4d0a).
         if (auto* lcn = m_coreModuleManager->lcnRuntime()) {
-            const QString version = installedVersion(moduleName);
-            lcn->uninstallPackageOffThread(moduleName, version, this, [this, moduleName, version, done = std::move(done)](bool ok, const QString& error) {
-                // What is gone needs nothing any more, also before the list is read again.
-                if (ok) m_installedPackagesCache.removeIf([&](const QVariant& v) { return identityOf(v, "package") == moduleName && identityOf(v, "version") == version; });
-                done(ok, error);
-            });
+            lcn->uninstallPackageOffThread(moduleName, installedVersion(moduleName), this, std::move(done));
             return;
         }
     }

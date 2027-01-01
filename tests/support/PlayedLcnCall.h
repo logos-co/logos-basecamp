@@ -84,6 +84,7 @@ public:
         return m_removals;
     }
     std::atomic<bool> works{false};
+    std::atomic<bool> endsWithARemoval{false};   // it answers the next removal, and nothing after that
     std::atomic<int> lists{0}, catalogs{0};
 
 private:
@@ -154,6 +155,7 @@ private:
                             }
                             m_installed = QJsonDocument(rest).toJson(QJsonDocument::Compact);
                         }
+                        if (now && endsWithARemoval) works = false;
                     }
                     if (removes) {   // said above
                     } else if (now && inspects) said = R"({"result":{"inspection":)" + m_offered + "}}";
