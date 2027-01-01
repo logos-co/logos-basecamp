@@ -15,6 +15,7 @@
 #include <QIcon>
 #include <QPixmap>
 #include <QPointer>
+#include <QRegularExpression>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
@@ -214,6 +215,7 @@ private slots:
     void anAppsPictureIsOnItsViewAtOnce() {
         QFETCH(QString, icon);
         QFETCH(bool, counts);
+        QTest::failOnWarning(QRegularExpression(QStringLiteral("No file name")));   // an app without a picture is nothing to warn of
         QPixmap red(16, 16);
         red.fill(Qt::red);
         for (const char* folder : {"owned_app/icons", "owned_app-other"}) {

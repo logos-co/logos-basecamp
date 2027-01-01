@@ -188,7 +188,7 @@ void UIPluginManager::reloadLoadedPluginIcon(const QString& name, QWidget* widge
     if (!widget) return;
     QFile f(pluginIconFile(name));
     QPixmap pm;
-    if (f.open(QIODevice::ReadOnly)) pm.loadFromData(f.read(kPictureBytes));
+    if (!f.fileName().isEmpty() && f.open(QIODevice::ReadOnly)) pm.loadFromData(f.read(kPictureBytes));
     widget->setWindowIcon(pm.isNull() ? QIcon() : QIcon(pm));   // none any more: the tab gets the neutral one
 }
 
