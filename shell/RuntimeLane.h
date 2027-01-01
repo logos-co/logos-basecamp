@@ -55,7 +55,7 @@ public:
     Number subscribe(std::string event, Listener told);
     void unsubscribe(Number subscription);
 
-    // Other work that waits for the Runtime. It is done also when the lane closes before it has come to it.
+    // Other work that waits for the Runtime. What was put here before `close` is done in any case, what comes after it is not.
     void later(std::function<void()> work);
 
     // Nothing is told any more and nothing is sent; what was sent is cancelled. Waits for the one operation that runs, for the ends of what

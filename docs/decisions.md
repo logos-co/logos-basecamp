@@ -1047,7 +1047,8 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
     up as in G1483. The stops that were not sent never are, the others are cancelled, and `shutdown_runtime` was not sent at all.
   - **The route to `intents_module`.** Calls on it stay where they were: their prepare and release ask nobody. Its end asks: the SDK gives the route back,
     and prepares its `close_route`, on the thread that closes it. The shell closes it when `intents_module` was made anew, and at its own end. The lane does
-    that now. A subscription on the route waits for that module's word when it ends, so those end on a worker thread, whoever lets go of them last.
+    that now. A subscription on the route waits for that module's word when it ends. When the shell closes the route they end on the lane, right after it;
+    when the route is lost, on a worker thread. Never on the window's, whoever lets go of them last.
 - **Limits:**
   - When the shell ends, it waits for the operation that runs and for the ends of what is open, the route's too. `logosd` asks it to end and so answers; a
     `logosd` that is gone is answered for by the binding. When the process ends for another reason while `logosd` stands still, that wait has no limit, as before.
