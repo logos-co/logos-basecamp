@@ -174,7 +174,10 @@ TrustedDialogsController::TrustedDialogsController(MainUIBackend* backend,
         // The Runtime gives a removed instance's data to no other one by itself (RUNTIME, retirement). Where logosd can, the install sheet
         // offers it [G1508]. Whether an app has kept any is not known here.
         const bool several = spec.targets.size() > 1;
-        if (m_backend->givesKeptStatesBack())
+        spec.notPossible = plan.value(QStringLiteral("notPossible")).toString();
+        if (!spec.notPossible.isEmpty())
+            spec.stoppedModules.clear();
+        else if (m_backend->givesKeptStatesBack())
             spec.retainedDataNotice = several
                 ? QStringLiteral("What these apps have stored stays on this computer. If you install one of them again, Logos Basecamp offers it back.")
                 : QStringLiteral("What this app has stored stays on this computer. If you install it again, Logos Basecamp offers it back.");

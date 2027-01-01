@@ -66,26 +66,34 @@ class UnreadPackagesTest : public QObject {
             packages->refresh();
             QTRY_VERIFY_WITH_TIMEOUT(packages->dependencyDataReady(), 20000);
         }
-        // App Manager asks, the person says yes: "done", or why it did not go.
-        QString uninstalls(const QStringList& names) {
+        // App Manager asks, or another app, and the person says yes: "done", or why it did not go. A no closes a sheet that has no Yes too.
+        QString uninstalls(const QStringList& names, bool byBasecampsOwn = true, bool isYes = true) {
             QString heard;
+            notice.clear();
+            notPossible.clear();
             packages->setIntentResponder([&heard](const QString&, bool ok, const QString& error, const QVariant&, std::function<void(bool)> told) {
                 heard = ok ? QStringLiteral("done") : error;
                 if (told) told(true);
             });
             const auto sheet = QObject::connect(packages.get(), &PackageCoordinator::uninstallPlanRequested, [this](const QVariantMap& plan) {
                 versionShown = plan.value(QStringLiteral("removable")).toList().value(0).toMap().value(QStringLiteral("version")).toString();
+                notPossible = plan.value(QStringLiteral("notPossible")).toString();
             });
-            packages->beginPackageConfirmation(QStringLiteral("h1"), QStringLiteral("basecamp.confirm_uninstall"),
-                                               {{QStringLiteral("names"), names}}, QStringLiteral("app_manager_ui"));
-            if (names.size() > 1) packages->confirmUninstallMultiCascade(QStringLiteral("h1"), names);
+            const auto told = QObject::connect(packages.get(), &PackageCoordinator::changeNotice,
+                                               [this](const QString&, const QString&, const QString& message) { notice << message; });
+            packages->beginPackageConfirmation(QStringLiteral("h1"), QStringLiteral("basecamp.confirm_uninstall"), {{QStringLiteral("names"), names}},
+                                               byBasecampsOwn ? QStringLiteral("main_ui") : QStringLiteral("some_app"));
+            if (!isYes) names.size() > 1 ? packages->cancelMultiUninstall(names) : packages->cancelPendingAction(names.first());
+            else if (names.size() > 1) packages->confirmUninstallMultiCascade(QStringLiteral("h1"), names);
             else packages->confirmUninstallCascade(QStringLiteral("h1"), names.first(), {}, {}, false);
             [&] { QTRY_VERIFY_WITH_TIMEOUT(!heard.isEmpty(), 20000); }();
             QObject::disconnect(sheet);
+            QObject::disconnect(told);
             packages->setIntentResponder({});
             return heard;
         }
-        QString versionShown;   // in the sheet that asked
+        QString versionShown, notPossible;   // in the sheet that asked
+        QStringList notice;                  // what the person was told after their yes
         ~Shell() {
             packages.reset();
             plugins.reset();
@@ -181,10 +189,10 @@ private slots:
         QTest::addColumn<QStringList>("versions");
         QTest::addColumn<QString>("needed");
         QTest::addColumn<QString>("says");
-        QTest::newRow("another package needs it") << QStringList{"2.1.0"} << "2.1.0" << "half_app is needed by big_app. Nothing was removed.";
+        QTest::newRow("another package needs it") << QStringList{"2.1.0"} << "2.1.0" << "half_app is needed by big_app.";
         // Which version its instance runs is not known, and it would go with the free one.
-        QTest::newRow("another package needs its other version") << QStringList{"2.1.0", "2.0.0"} << "2.0.0" << "half_app is needed by big_app. Nothing was removed.";
-        QTest::newRow("it is not installed") << QStringList{} << QString() << "half_app is not among the installed packages. Nothing was removed.";
+        QTest::newRow("another package needs its other version") << QStringList{"2.1.0", "2.0.0"} << "2.0.0" << "half_app is needed by big_app.";
+        QTest::newRow("it is not installed") << QStringList{} << QString() << "half_app is not among the installed packages.";
     }
     void whatCannotBeRemovedIsNotTouched() {
         QFETCH(QStringList, versions);
@@ -192,9 +200,31 @@ private slots:
         QFETCH(QString, says);
         Shell s;
         s.has(versions, {"half_module"}, "half_module", needed);
-        const QString heard = s.uninstalls({"half_app"});
-        QVERIFY2(heard.contains(says), qUtf8Printable(heard));
+        // The sheet says so in place of the question, and who asked hears what they would after a no.
+        QCOMPARE(s.uninstalls({"half_app"}, /*byBasecampsOwn=*/false, /*isYes=*/false), QStringLiteral("cancelled"));
+        QCOMPARE(s.notPossible, says);
+        // It came to be so after the question: which packages need it the person reads, and only Basecamp's own managers hear.
+        QCOMPARE(s.uninstalls({"half_app"}), QStringLiteral("half_app was not uninstalled: %1 Nothing was removed.").arg(says));
+        QCOMPARE(s.notice, needed.isEmpty() ? QStringList() : QStringList{says + QStringLiteral(" Nothing was removed.")});
+        const QString heard = s.uninstalls({"half_app"}, /*byBasecampsOwn=*/false);
+        QCOMPARE(heard.contains(QStringLiteral("big_app")), false);
+        QCOMPARE(heard == QLatin1String("half_app was not uninstalled: another app needs it"), !needed.isEmpty());
+        QCOMPARE(s.notice.size(), needed.isEmpty() ? 0 : 1);
         nothingWent(s);
+    }
+    // Of several that go together one is needed by a package that stays.
+    void oneOfSeveralIsNeeded() {
+        Shell s;
+        s.has({"2.1.0"}, {"half_module"}, "half_module", "2.1.0");
+        s.uninstalls({"half_app", "other_app"}, /*byBasecampsOwn=*/false, /*isYes=*/false);
+        QCOMPARE(s.notPossible, QStringLiteral("half_app is needed by big_app.\nother_app is not among the installed packages."));
+        const QString heard = s.uninstalls({"half_app", "other_app"}, /*byBasecampsOwn=*/false);
+        QVERIFY2(heard.startsWith(QStringLiteral("Not uninstalled: ")) && heard.contains(QStringLiteral("half_app (another app needs it)")) &&
+                     !heard.contains(QStringLiteral("big_app")), qUtf8Printable(heard));
+        QCOMPARE(s.notice, QStringList{QStringLiteral("half_app is needed by big_app. Nothing was removed.")});
+        nothingWent(s);
+        s.uninstalls({"half_app", "big_app"}, /*byBasecampsOwn=*/false, /*isYes=*/false);
+        QCOMPARE(s.notPossible, QString());   // together they can go
     }
     // logosd answers such a retirement with "ok" and an error in it, and the instance stays: it is asked once more, at the revision of then.
     void anInstanceThatChangesMeanwhileIsRetiredAllTheSame() {
@@ -210,7 +240,8 @@ private slots:
         Shell s;
         s.logosd->addInstance("m-1", "half_app");
         const QString heard = s.uninstalls({"half_app"});
-        QVERIFY2(heard.contains(QStringLiteral("does not know which version is installed. Nothing was removed; try again")), qUtf8Printable(heard));
+        QVERIFY2(heard.contains(QStringLiteral("does not know yet which version of half_app is installed. Try again in a moment. Nothing was removed.")), qUtf8Printable(heard));
+        QCOMPARE(s.notPossible, QString());
         nothingWent(s);
     }
     // It is no package, whatever its own file says.

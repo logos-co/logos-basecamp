@@ -931,6 +931,11 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
   - **What the Package Manager would refuse at the end does not begin.** The app is not closed, no instance is stopped or retired, and the
     person hears why and that nothing was removed: the installed packages have not been read yet, the package is not among them, or another
     installed package needs it. That is in the records too (`resolved_dependencies`). The uninstall order asks for the version once more itself.
+  - **Where the shell knows that before the person is asked, its sheet says so and does not ask.** It names the packages that need this one, and can
+    only be closed. Whoever asked for the uninstall gets the answer of a person who says no, after the same while, so it does not learn what is
+    installed (HC-8). Of several packages that are to go together, those that only need each other are no reason.
+  - **Where it comes out after the yes, the person gets a notice with the names.** An app that asked hears that another app needs the package, and not
+    which one. Basecamp's own managers hear the names: they show what is installed anyway.
   - **Needed in any version counts.** The Package Manager refuses only the removal of the very version that is needed. But the instances go by
     the names of their modules, so the uninstall of a free version would take the instance that runs the needed one.
   - **A built-in app is no package,** whatever its own file says. It is refused as before, but it is not closed any more.
@@ -959,9 +964,9 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
     each other name, before the lists are there.
 - **Limits:** an app that asks for the launch again and again brings the sheet back as often, as with the sheet of each request. An install that
   stopped after the view's instance, and before the end, has an app that is shown and does not open; its way on is the uninstall. After an
-  uninstall of the higher of two versions, the lower one is installed without an instance. That another package needs
-  this one is said after the person's yes and not in the sheet: said before it, each app that asks could learn what is installed. Of two
-  versions neither can be uninstalled while another package needs one of them.
+  uninstall of the higher of two versions, the lower one is installed without an instance. Of two versions neither can be uninstalled while
+  another package needs one of them. Before the installed packages have been read the sheet asks, and what stands in the way is said after the
+  yes.
 - **Verification:** `unread_packages_test` (in `phase5-e2e-test`) with a played `logosd` and `lcn_call`, `uninstall_order_test` (in
   `unit-tests`). Both are red with the uninstall of before.
   `store_order_test` and `kept_state_calls_test` have the install over what is left, and `request_end_test` the sheet that an opening brings. With

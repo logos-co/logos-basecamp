@@ -724,6 +724,33 @@ private slots:
         QVERIFY(!notice || notice->isVisible());
     }
 
+    // What cannot be removed is not asked: the sheet says why, and has no Yes. Who asked hears what they hear after a no (HC-8).
+    void aSheetForWhatCannotBeRemovedCanOnlyBeClosed()
+    {
+        auto* packages = m_window->findChild<PackageCoordinator*>();
+        QVERIFY(packages);
+        // Here no node says what needs it, so the plan gets it on its way to the sheet.
+        disconnect(packages, &PackageCoordinator::uninstallPlanRequested, m_window.get(), &MainUIBackend::uninstallPlanRequested);
+        connect(packages, &PackageCoordinator::uninstallPlanRequested, m_window.get(), [this](QVariantMap plan) {
+            plan.insert(QStringLiteral("notPossible"), QStringLiteral("chat_ui is needed by notes_ui."));
+            emit m_window->uninstallPlanRequested(plan);
+        });
+        m_module->ask(QStringLiteral("h1"), kUninstall, QStringLiteral("chat_ui"));
+        look();
+        QTRY_COMPARE(sheets().size(), 1);
+        auto* sheet = qobject_cast<TrustedUninstallDialog*>(sheets().first());
+        QVERIFY(sheet);
+        QCOMPARE(sheet->findChild<QLabel*>(QStringLiteral("trustedUninstallHeading"))->text(), QStringLiteral("Uninstalling chat_ui is not possible"));
+        QCOMPARE(sheet->findChild<QLabel*>(QStringLiteral("trustedUninstallNotPossible"))->text(), QStringLiteral("chat_ui is needed by notes_ui."));
+        QVERIFY(!sheet->findChild<QLabel*>(QStringLiteral("trustedUninstallRetainedNotice")));
+        QVERIFY(!yes(sheet)->isVisible() && !yes(sheet)->isEnabled());
+        QCOMPARE(sheet->cancelButton()->text(), QStringLiteral("Close"));
+        sheet->cancelButton()->click();
+        QTRY_COMPARE(m_module->answers.size(), 1);
+        QVERIFY2(m_module->answers.first().at(1).contains(QStringLiteral("cancelled")), qUtf8Printable(m_module->answers.first().at(1)));
+        QVERIFY(shown<TrustedNoticeDialog>().isEmpty());
+    }
+
     // Where logosd gives back what a removed app stored, the sheet says that, and the next install asks for it [G1508]. logosd and the
     // Package Manager are played.
     void whatAnAppStoredIsOfferedBack_data()

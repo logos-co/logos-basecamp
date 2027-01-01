@@ -169,7 +169,8 @@ signals:
     void changeNotice(const QString& title, const QString& name, const QString& message);
     void installRequested(const QString& name, const QString& repositoryUrl);
     void installedPackagesRead(const QVariantList& packages);
-    // `requestId` in the plan is the one whose end closes the sheet (confirmationWithdrawn).
+    // `requestId` in the plan is the one whose end closes the sheet (confirmationWithdrawn). With `notPossible` the sheet says why in place of
+    // the question, and can only be closed: for whoever asked that is a no like each other.
     void uninstallPlanRequested(const QVariantMap& plan);
     void dependencyDataReadyChanged();
     void installedUnknownChanged();
@@ -224,6 +225,7 @@ private:
         QStringList names;
         QString intentRequestId;
         bool isUpgrade = false;
+        bool askerIsOwn = false;   // it came with Basecamp
     };
 
     void finishIntent(const QString& requestId, bool ok, const QString& error = QString(),
@@ -249,14 +251,18 @@ private:
     QString installedVersion(const QString& name) const;
     // Why an uninstall of it cannot end well, by what is known now; empty: it can. The Package Manager refuses the removal of a package that
     // another installed one needs ([SPEC PM] remove_package, `package-in-use`), and by then its instances would be gone (G1507). It asks for
-    // the very version; here another version that is needed counts too.
-    QString whyNotRemoved(const QString& name) const;
+    // the very version; here another version that is needed counts too. `together`: these go with it, and do not count.
+    QString whyNotRemoved(const QString& name, const QStringList& together = {}) const;
+    QStringList neededBy(const QString& name) const;
+    // What whoever asked hears of a package that was not removed. By which others it is needed only Basecamp's own managers hear; the person
+    // gets a notice (HC-8).
+    QString sayNotRemoved(bool askerIsOwn, const QString& name, const QString& why);
     // Unloads the package's app and modules, then uninstalls it in logosd's order
     // (LcnCoreRuntime::uninstallPackageOffThread, away from the GUI thread). `done(false, error)` when
     // a step failed; on this object's thread, once it is over.
     void cascadeUnloadForPackage(const QString& moduleName, std::function<void(bool ok, const QString& error)> done);
     // Each of `names` in turn, one that needs another of them before that one, then `finish` with the ones that failed.
-    void uninstallEach(QStringList names, QStringList failed, std::function<void(const QStringList& failed)> finish);
+    void uninstallEach(QStringList names, bool askerIsOwn, QStringList failed, std::function<void(const QStringList& failed)> finish);
     QSet<QString> loadedNames() const;
     QStringList dependentsOfBatch(const QStringList& names) const;
     uninstallplan::Input planInput(const QStringList& targets) const;

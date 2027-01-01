@@ -20,6 +20,7 @@ struct UninstallDialogSpec {
     QString requestId;
     QStringList stoppedModules;  // Running modules/dependents that will stop
     QString retainedDataNotice;
+    QString notPossible;         // why they cannot be uninstalled: said in place of the question, and the sheet can only be closed
 };
 
 class TrustedUninstallDialog final : public QDialog {

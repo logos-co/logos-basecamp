@@ -240,12 +240,18 @@ void PackageCoordinator::beginPackageConfirmation(const QString& dispatchId,
         }
         const bool multi = names.size() > 1;
         m_pendingAction = {multi ? PendingOp::MultiUninstallCascade : PendingOp::UninstallCascade,
-                           names.first(), names, dispatchId, /*isUpgrade=*/false};
+                           names.first(), names, dispatchId, /*isUpgrade=*/false, bundled};
         m_lastRequestedTargets = names;
         const QStringList deps = dependentsOfBatch(names);
-        emit uninstallPlanRequested(buildPlanPayload(names, deps,
-                                                     multi ? QStringLiteral("packages") : QStringLiteral("app"),
-                                                     multi, dispatchId, requesterName));
+        QVariantMap plan = buildPlanPayload(names, deps, multi ? QStringLiteral("packages") : QStringLiteral("app"),
+                                            multi, dispatchId, requesterName);
+        if (m_dependencyDataReady && m_coreModuleManager && m_coreModuleManager->lcnRuntime()) {   // else it is found out after a yes
+            QStringList why;
+            for (const QString& n : names)
+                if (const QString w = whyNotRemoved(n, names); !w.isEmpty()) why << w;
+            plan.insert(QStringLiteral("notPossible"), why.join(QLatin1Char('\n')));
+        }
+        emit uninstallPlanRequested(plan);
         return;
     }
 
@@ -358,8 +364,7 @@ void PackageCoordinator::confirmUninstallCascade(const QString& requestId,
         // An uninstall that didn't finish is not approved as done: the requester hears why.
         if (!ok) {
             self->finishIntent(action.intentRequestId, false,
-                               QStringLiteral("%1 was not uninstalled: %2")
-                                   .arg(moduleName, err.isEmpty() ? QStringLiteral("a step failed") : err));
+                               QStringLiteral("%1 was not uninstalled: %2").arg(moduleName, self->sayNotRemoved(action.askerIsOwn, moduleName, err)));
             return;
         }
         QVariantMap approved;
@@ -405,12 +410,12 @@ void PackageCoordinator::confirmUninstallMultiCascade(const QString& requestId, 
                                    emit self->changeNotice(n->title, names, n->message);
                            });
     };
-    whenStillAsked(action.intentRequestId, names, [self, moduleNames, answer]() {
-        if (self) self->uninstallEach(moduleNames, {}, answer);
+    whenStillAsked(action.intentRequestId, names, [self, moduleNames, own = action.askerIsOwn, answer]() {
+        if (self) self->uninstallEach(moduleNames, own, {}, answer);
     });
 }
 
-void PackageCoordinator::uninstallEach(QStringList names, QStringList failed,
+void PackageCoordinator::uninstallEach(QStringList names, bool askerIsOwn, QStringList failed,
                                        std::function<void(const QStringList&)> finish)
 {
     if (names.isEmpty()) {
@@ -420,10 +425,10 @@ void PackageCoordinator::uninstallEach(QStringList names, QStringList failed,
     const auto free = std::find_if(names.cbegin(), names.cend(), [this](const QString& name) { return whyNotRemoved(name).isEmpty(); });
     const QString n = names.takeAt(free == names.cend() ? 0 : free - names.cbegin());
     QPointer<PackageCoordinator> self(this);
-    cascadeUnloadForPackage(n, [self, n, names, failed, finish](bool ok, const QString& err) mutable {
+    cascadeUnloadForPackage(n, [self, n, names, askerIsOwn, failed, finish](bool ok, const QString& err) mutable {
         if (!self) return;
-        if (!ok) failed << QStringLiteral("%1 (%2)").arg(n, err);
-        self->uninstallEach(names, failed, finish);
+        if (!ok) failed << QStringLiteral("%1 (%2)").arg(n, self->sayNotRemoved(askerIsOwn, n, err));
+        self->uninstallEach(names, askerIsOwn, failed, finish);
     });
 }
 
@@ -464,7 +469,7 @@ void PackageCoordinator::cascadeUnloadForPackage(const QString& moduleName,
     // Asked before the app is closed (G1507).
     if (m_coreModuleManager && m_coreModuleManager->lcnRuntime()) {
         if (const QString why = whyNotRemoved(moduleName); !why.isEmpty()) {
-            done(false, why);
+            done(false, why + QStringLiteral(" Nothing was removed."));
             return;
         }
     }
@@ -1123,22 +1128,37 @@ QString PackageCoordinator::installedVersion(const QString& name) const
     return {};
 }
 
-QString PackageCoordinator::whyNotRemoved(const QString& name) const
+QString PackageCoordinator::whyNotRemoved(const QString& name, const QStringList& together) const
 {
     // No package, whatever its own file says.
     if (m_installTypeByModule.value(name) == QLatin1String("embedded"))
-        return QStringLiteral("%1 comes with Logos Basecamp and is not uninstalled").arg(name);
+        return QStringLiteral("%1 comes with Logos Basecamp and is not uninstalled.").arg(name);
     if (installedVersion(name).isEmpty())
         return m_dependencyDataReady
-                   ? QStringLiteral("%1 is not among the installed packages. Nothing was removed.").arg(name)
-                   : QStringLiteral("Logos Basecamp does not know which version is installed. Nothing was removed; try again in a moment.");
+                   ? QStringLiteral("%1 is not among the installed packages.").arg(name)
+                   : QStringLiteral("Logos Basecamp does not know yet which version of %1 is installed. Try again in a moment.").arg(name);
+    QStringList needing = neededBy(name);
+    needing.removeIf([&together](const QString& n) { return together.contains(n); });
+    return needing.isEmpty() ? QString() : QStringLiteral("%1 is needed by %2.").arg(name, needing.join(QStringLiteral(", ")));
+}
+
+QStringList PackageCoordinator::neededBy(const QString& name) const
+{
     // In any version: the instances go by the names of their modules, and one can run a version that stays and is needed.
     QStringList needing;
     for (const QVariant& v : m_installedPackagesCache)
         for (const QVariant& needed : v.toMap().value(QStringLiteral("resolved_dependencies")).toList())
             if (identityOf(needed, "package") == name) needing << identityOf(v, "package");
     needing.removeDuplicates();
-    return needing.isEmpty() ? QString() : QStringLiteral("%1 is needed by %2. Nothing was removed.").arg(name, needing.join(QStringLiteral(", ")));
+    return needing;
+}
+
+QString PackageCoordinator::sayNotRemoved(bool askerIsOwn, const QString& name, const QString& why)
+{
+    const QString said = why.isEmpty() ? QStringLiteral("a step failed") : why;
+    if (neededBy(name).isEmpty() && !said.contains(QLatin1String("package-in-use"))) return said;   // the Package Manager's word for the same
+    emit changeNotice(QStringLiteral("Not uninstalled"), name, said);
+    return askerIsOwn ? said : QStringLiteral("another app needs it");
 }
 
 QVariantMap PackageCoordinator::installedRecord(const QString& name) const

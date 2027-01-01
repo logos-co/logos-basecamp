@@ -13,11 +13,13 @@ TrustedUninstallDialog::TrustedUninstallDialog(const UninstallDialogSpec& spec,
                                                QWidget* parent,
                                                const lcn_trusted_qt_host_v1_t* hostTable)
     : QDialog(parent), m_spec(spec) {
+    const bool isPossible = spec.notPossible.isEmpty();
     setObjectName(spec.isUnloadCascade ? QStringLiteral("trustedUnloadCascadeDialog")
                                        : QStringLiteral("trustedUninstallDialog"));
     setWindowTitle(spec.isUnloadCascade
         ? QStringLiteral("Logos Basecamp — Unload Dependent Modules?")
-        : QStringLiteral("Logos Basecamp — Uninstall Package?"));
+        : isPossible ? QStringLiteral("Logos Basecamp — Uninstall Package?")
+                     : QStringLiteral("Logos Basecamp — Uninstall Not Possible"));
     setMinimumWidth(440);
 
     auto* root = new QVBoxLayout(this);
@@ -27,12 +29,14 @@ TrustedUninstallDialog::TrustedUninstallDialog(const UninstallDialogSpec& spec,
     const QString targetList = spec.targets.join(QStringLiteral(", "));
     const QString heading = spec.isUnloadCascade
         ? QStringLiteral("Unload \"%1\" and stop running dependents?").arg(targetList)
-        : QStringLiteral("Uninstall %1?").arg(targetList);
+        : isPossible ? QStringLiteral("Uninstall %1?").arg(targetList)
+                     : QStringLiteral("Uninstalling %1 is not possible").arg(targetList);
     auto* headingLbl = makePlainLabel(heading, this, "trustedUninstallHeading");
     QFont hf = headingLbl->font();
     hf.setBold(true);
     headingLbl->setFont(hf);
     root->addWidget(headingLbl);
+    if (!isPossible) root->addWidget(makePlainLabel(spec.notPossible, this, "trustedUninstallNotPossible"));
 
     if (!spec.stoppedModules.isEmpty()) {
         root->addWidget(makePlainLabel(QStringLiteral("Modules that will be stopped:"), this));
@@ -53,7 +57,7 @@ TrustedUninstallDialog::TrustedUninstallDialog(const UninstallDialogSpec& spec,
     auto* btnRow = new QHBoxLayout();
     btnRow->addStretch(1);
 
-    m_cancelBtn = new QPushButton(tr("Cancel"), this);
+    m_cancelBtn = new QPushButton(isPossible ? tr("Cancel") : tr("Close"), this);
     m_cancelBtn->setObjectName(QStringLiteral("trustedUninstallCancel"));
     connect(m_cancelBtn, &QPushButton::clicked, this, &TrustedUninstallDialog::reject);
 
@@ -73,9 +77,10 @@ TrustedUninstallDialog::TrustedUninstallDialog(const UninstallDialogSpec& spec,
     root->addLayout(btnRow);
 
     m_trusted = configureTrustedDialog(this, hostTable, m_cancelBtn);
-    if (!m_trusted) {
+    if (!m_trusted || !isPossible) {
         m_confirmBtn->setEnabled(false);
     }
+    m_confirmBtn->setVisible(isPossible);
 }
 
 void TrustedUninstallDialog::reject() {
