@@ -58,9 +58,8 @@ common.stdenv.mkDerivation {
   checkPhase = ''
     runHook preCheck
     export QT_QPA_PLATFORM=offscreen
-    ${pkgs.lib.optionalString pkgs.stdenv.isLinux ''
-      export QT_PLUGIN_PATH="${pkgs.qt6.qtbase}/${pkgs.qt6.qtbase.qtPluginPrefix}"
-    ''}
+    # qtsvg: the shell's own pictures are SVG files.
+    export QT_PLUGIN_PATH="${pkgs.qt6.qtbase}/${pkgs.qt6.qtbase.qtPluginPrefix}:${pkgs.qt6.qtsvg}/${pkgs.qt6.qtbase.qtPluginPrefix}"
     # Qt's QML modules, as the wayland and sandbox checks have them: a view test imports
     # QtQuick.Controls (its overlay), which no test program links.
     export QML2_IMPORT_PATH="${pkgs.qt6.qtdeclarative}/lib/qt-6/qml"

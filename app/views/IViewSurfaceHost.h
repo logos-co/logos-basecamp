@@ -30,7 +30,6 @@ struct ViewSurfaceSpec {
     QString appName;
     QString installDir;        // Verified root directory for app QML & resources
     QString qmlViewPath;       // Verified entry QML file inside installDir
-    QString iconPath;
     QString hotReloadDir;      // Optional standalone --qml-source directory
 
     // The app's backend, as its view names it. Empty for `modules: []` passive asset packs.

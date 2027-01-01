@@ -835,19 +835,34 @@ private slots:
         }
     }
 
-    void tabIconsAbsentWhenWidgetHasNoWindowIcon()
+    // An app without a picture gets the shell's for modules. Without one windowIcon() answers with the program's, which is Basecamp's.
+    void aTabWithoutAPictureGetsTheNeutralOne()
     {
-        // Widgets with no windowIcon must not cause the restore loop to
-        // set a spurious icon, and must not crash.
+        QPixmap red(48, 48); red.fill(Qt::red);
+        QPixmap blue(48, 48); blue.fill(Qt::blue);
+        const QIcon before = QApplication::windowIcon();
+        QApplication::setWindowIcon(QIcon(red));
+        const auto back = qScopeGuard([&] { QApplication::setWindowIcon(before); });
+
         WorkspaceArea ws;
-        ws.addPluginDock(makePluginWidget("A"), "A");
+        QWidget* a = makePluginWidget("A");
+        ws.addPluginDock(a, "A");
         ws.addPluginDock(makePluginWidget("B"), "B");
         processDeferred();
-
         QTabBar* bar = tabBarOf(ws);
         QVERIFY(bar != nullptr);
-        for (int i = 0; i < bar->count(); ++i)
-            QVERIFY(bar->tabIcon(i).isNull());
+        QCOMPARE(bar->count(), 2);
+        const auto pictureOf = [&](int i) { return bar->tabIcon(i).pixmap(48, 48).toImage().convertToFormat(QImage::Format_ARGB32); };
+        const QImage neutral = pictureOf(1);
+        QVERIFY(!neutral.isNull());
+        QCOMPARE(neutral.pixelColor(0, 0).alpha(), 0);   // a drawing on nothing, and no full square
+        QVERIFY(neutral.pixelColor(24, 30).alpha() > 0);
+        QCOMPARE(pictureOf(0), neutral);
+        a->setWindowIcon(QIcon(blue));
+        QCOMPARE(pictureOf(0).pixelColor(24, 24), QColor(Qt::blue));
+        QCOMPARE(pictureOf(1), neutral);
+        a->setWindowIcon({});
+        QCOMPARE(pictureOf(0), neutral);
     }
 
     // --- Icon refresh on live plugin widget (basecamp#137) ----------------

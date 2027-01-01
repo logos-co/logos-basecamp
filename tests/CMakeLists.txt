@@ -107,3 +107,7 @@ foreach(test_src IN LISTS TEST_SOURCES)
     target_compile_definitions(${test_name} PRIVATE BASECAMP_SRC_DIR="${BASECAMP_SRC}")
     add_test(NAME ${test_name} COMMAND ${test_name})
 endforeach()
+
+# The picture of a tab whose app has none, where the shell's QML module puts it.
+qt_add_resources(workspace_area_test neutral_icon PREFIX /qt/qml/Basecamp/Icons/Basecamp/Icons
+    BASE ${BASECAMP_SHELL}/Basecamp/Icons FILES ${BASECAMP_SHELL}/Basecamp/Icons/module.svg)

@@ -56,7 +56,7 @@ public:
     QStringList intersectWithLoaded(const QStringList& moduleNames) const;
     void teardownUiPluginWidget(const QString& moduleName);
 
-    QString pluginIconUrl(const QString& moduleName, bool forWidgetIcon = false) const;
+    QString pluginIconUrl(const QString& moduleName) const;
     QString pluginManifestVersion(const QString& moduleName) const;
 
     bool isShellInternalApp(const QString& name) const;
@@ -129,6 +129,8 @@ private:
     void setCurrentVisibleApp(const QString& pluginName);
     QStringList findAvailableUiPlugins() const;
     void reloadLoadedPluginIcon(const QString& name, QWidget* widget) const;
+    // The app's picture, or nothing. Which file it is the app says itself, so only one that lies in its own folder counts, links followed.
+    QString pluginIconFile(const QString& name) const;
     QString resolveQmlViewPath(const QVariantMap& meta) const;
     QString backendModuleOf(const QVariantMap& meta) const;
     void openStartupApps();

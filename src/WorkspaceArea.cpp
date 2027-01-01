@@ -15,6 +15,7 @@
 #include <QFileInfo>
 #include <QHideEvent>
 #include <QIcon>
+#include <QImageReader>
 #include <QKeySequence>
 #include <QMouseEvent>
 #include <QPainterPath>
@@ -240,6 +241,15 @@ QIcon welcomeTabIcon()
                << (found.isEmpty() ? QStringList{QStringLiteral("<nothing>")}
                                    : found);
     return {};
+}
+
+// The app's picture, or the one that Basecamp has for modules. A view without one answers windowIcon() with the program's, which is Basecamp's.
+QIcon appTabIcon(const QWidget* view)
+{
+    if (view->testAttribute(Qt::WA_SetWindowIcon)) return view->windowIcon();
+    QImageReader neutral(QStringLiteral(":/qt/qml/Basecamp/Icons/Basecamp/Icons/module.svg"));
+    neutral.setScaledSize(QSize(48, 48));
+    return QIcon(QPixmap::fromImageReader(&neutral));
 }
 }  // namespace
 
@@ -501,8 +511,7 @@ bool WorkspaceArea::addPluginDock(QWidget* pluginWidget,
     pluginWidget->installEventFilter(this);
     followAppViewWidth(pluginWidget);
 
-    const QIcon icon = pluginWidget->windowIcon();
-    if (!icon.isNull()) dock->setWindowIcon(icon);
+    dock->setWindowIcon(appTabIcon(pluginWidget));
 
     if (!m_firstDock) {
         addDockWidget(Qt::LeftDockWidgetArea, dock);
@@ -890,8 +899,7 @@ void WorkspaceArea::styleAllTabBars()
             }
 
             if (auto* dock = m_docks.value(appOfTab(tabBar, i))) {
-                const QIcon icon = dock->windowIcon();
-                if (!icon.isNull()) tabBar->setTabIcon(i, icon);
+                tabBar->setTabIcon(i, dock->windowIcon());
             }
         }
 
@@ -1074,7 +1082,7 @@ bool WorkspaceArea::eventFilter(QObject* watched, QEvent* event)
                     dw = card->pluginWidget();
                 if (dw != widget) continue;
 
-                const QIcon icon = widget->windowIcon();
+                const QIcon icon = appTabIcon(widget);
                 it.value()->setWindowIcon(icon);
                 for (QTabBar* tabBar : findChildren<QTabBar*>()) {
                     for (int i = 0; i < tabBar->count(); ++i) {

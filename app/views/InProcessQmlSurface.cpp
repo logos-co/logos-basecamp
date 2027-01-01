@@ -16,7 +16,6 @@
 #include <QEvent>
 #include <QDir>
 #include <QFileInfo>
-#include <QIcon>
 #include <QPointer>
 #include <QQmlContext>
 #include <QQmlEngine>
@@ -230,10 +229,6 @@ void InProcessQmlSurface::mountQmlView() {
         m_spec.beforeSetSource(m_bridge.data(), qmlWidget);
     attachViewContext(qmlWidget);
 
-    if (!m_spec.iconPath.isEmpty() && QFileInfo::exists(m_spec.iconPath)) {
-        qmlWidget->setWindowIcon(QIcon(m_spec.iconPath));
-    }
-
     qmlWidget->setSource(QUrl::fromLocalFile(m_spec.qmlViewPath));
 
     if (qmlWidget->status() == QQuickWidget::Error) {
@@ -294,10 +289,6 @@ void InProcessQmlSurface::mountHotReloadView() {
             attachViewContext(qw);
             return qw;
         });
-
-    if (!m_spec.iconPath.isEmpty() && QFileInfo::exists(m_spec.iconPath)) {
-        view->setWindowIcon(QIcon(m_spec.iconPath));
-    }
 
     connect(view, &QmlHotReloadView::viewReplaced, this, [this](QQuickWidget* qw) {
         m_quickWidget = qw;

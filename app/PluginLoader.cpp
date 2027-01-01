@@ -370,7 +370,6 @@ void PluginLoader::mountSurface(const PluginLoadRequest& request)
     spec.appName = request.name;
     spec.installDir = request.installDir;
     spec.qmlViewPath = request.qmlViewPath;
-    spec.iconPath = request.iconPath;
     spec.backendModule = request.backendModule;
     spec.viewModule = request.viewModule;
     spec.readyTimeoutMs = kBackendReadyTimeoutMs;
@@ -417,7 +416,6 @@ void PluginLoader::mountSurface(const PluginLoadRequest& request)
     spec.appName = request.name;
     spec.installDir = request.installDir;
     spec.qmlViewPath = request.qmlViewPath;
-    spec.iconPath = request.iconPath;
     spec.hotReloadDir = request.hotReloadDir;
     spec.backendModule = request.backendModule;
     spec.viewModule = request.viewModule;

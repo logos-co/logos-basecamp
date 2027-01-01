@@ -180,10 +180,7 @@ void UIPluginManager::openStartupApps()
 void UIPluginManager::reloadLoadedPluginIcon(const QString& name, QWidget* widget) const
 {
     if (!widget) return;
-    const QString iconPath = pluginIconUrl(name, /*forWidgetIcon=*/true);
-    if (iconPath.isEmpty() || iconPath.startsWith(QLatin1String(":/"))) return;
-
-    QFile f(iconPath);
+    QFile f(pluginIconFile(name));
     if (!f.open(QIODevice::ReadOnly)) return;
     QPixmap pm;
     if (!pm.loadFromData(f.readAll())) return;
@@ -297,7 +294,6 @@ void UIPluginManager::loadUiModule(const QString& moduleName)
         }
     }
 
-    request.iconPath = pluginIconUrl(moduleName, /*forWidgetIcon=*/true);
     if (hasBackendPlugin(moduleName))
         request.mainFilePath = meta.value(QStringLiteral("mainFilePath")).toString();
     request.backendModule = backendModuleOf(meta);
@@ -323,6 +319,7 @@ void UIPluginManager::onSurfaceLoaded(const QString& name, logos::views::IViewSu
     m_surfaces[name] = surface;
     m_uiModuleWidgets[name] = surface->widget();
     m_loadedApps.insert(name);
+    reloadLoadedPluginIcon(name, surface->widget());   // before the workspace makes its tab
     // Started again by command under its stopped panel: it runs, and the window takes the panel away.
     if (m_stoppedApps.removeAll(name) > 0) emit stoppedAppsChanged();
 
@@ -744,28 +741,24 @@ QStringList UIPluginManager::loadedDependentsOf(const QString& name) const
     return result;
 }
 
-QString UIPluginManager::pluginIconUrl(const QString& pluginName, bool forWidgetIcon) const
+QString UIPluginManager::pluginIconFile(const QString& pluginName) const
 {
-    if (!m_uiPluginMetadata.contains(pluginName)) return {};
+    const QVariantMap meta = m_uiPluginMetadata.value(pluginName);
+    QString icon = meta.value(QStringLiteral("icon")).toString();
+    if (icon.startsWith(QLatin1String(":/"))) icon.remove(0, 2);
+    const QString folder = QFileInfo(meta.value(QStringLiteral("installDir")).toString()).canonicalFilePath();
+    if (icon.isEmpty() || folder.isEmpty()) return {};
+    const QFileInfo file(QFileInfo(QDir(folder).filePath(icon)).canonicalFilePath());
+    return file.isFile() && file.filePath().startsWith(folder + QLatin1Char('/')) ? file.filePath() : QString();
+}
 
-    const QVariantMap& meta = m_uiPluginMetadata[pluginName];
-    const QString iconPath = meta.value(QStringLiteral("icon")).toString();
-    const QString installDir = meta.value(QStringLiteral("installDir")).toString();
-    if (iconPath.isEmpty()) return {};
-
-    const QDir pluginDir(installDir);
-    const QString filePath = pluginDir.filePath(iconPath.startsWith(QLatin1String(":/"))
-                                                    ? iconPath.mid(2)
-                                                    : iconPath);
-    const bool exists = QFile::exists(filePath);
-
-    if (forWidgetIcon) {
-        if (exists) return filePath;
-        if (iconPath.startsWith(QLatin1String(":/"))) return iconPath;
-        return QString();
-    }
-    if (!exists)
+QString UIPluginManager::pluginIconUrl(const QString& pluginName) const
+{
+    const QString filePath = pluginIconFile(pluginName);
+    if (filePath.isEmpty()) {
+        const QString iconPath = m_uiPluginMetadata.value(pluginName).value(QStringLiteral("icon")).toString();
         return iconPath.startsWith(QLatin1String(":/")) ? QStringLiteral("qrc") + iconPath : QString();
+    }
     const qint64 mtimeMs = QFileInfo(filePath).lastModified().toMSecsSinceEpoch();
     return QUrl::fromLocalFile(filePath).toString() + QStringLiteral("?v=") + QString::number(mtimeMs);
 }

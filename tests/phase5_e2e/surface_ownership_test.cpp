@@ -10,6 +10,10 @@
 #include "utils/Frontmost.h"
 #include "views/IViewSurfaceHost.h"
 
+#include <QDir>
+#include <QFile>
+#include <QIcon>
+#include <QPixmap>
 #include <QPointer>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -17,6 +21,7 @@
 #include <QWidget>
 
 #include <memory>
+#include <optional>
 
 namespace {
 
@@ -173,6 +178,52 @@ private slots:
         if (!gone)
             QCOMPARE(notice.first().at(1).toString(),
                      QStringLiteral("owned_app's view failed: the view host broke off. It was closed; open it again."));
+    }
+
+    // The workspace makes the tab from the view's widget, so the app's picture is on it by then. Only a file in the app's own folder counts.
+    void anAppsPictureIsOnItsViewAtOnce_data() {
+        QTest::addColumn<QString>("icon");
+        QTest::addColumn<bool>("counts");
+        QTest::newRow("its own") << QStringLiteral("icons/app.png") << true;
+        QTest::newRow("as the older packages write it") << QStringLiteral(":/icons/app.png") << true;
+        QTest::newRow("none") << QString() << false;
+        QTest::newRow("not there") << QStringLiteral("icons/other.png") << false;
+        QTest::newRow("its folder") << QStringLiteral("icons") << false;
+        QTest::newRow("no picture") << QStringLiteral("icons/app.txt") << false;
+        QTest::newRow("beside its folder") << QStringLiteral("../owned_app-other/app.png") << false;
+        QTest::newRow("a full path") << m_dir.filePath(QStringLiteral("owned_app-other/app.png")) << false;
+#ifndef Q_OS_WIN
+        QTest::newRow("a link out of its folder") << QStringLiteral("icons/link.png") << false;
+        QTest::newRow("no file") << QStringLiteral("/dev/zero") << false;
+#endif
+    }
+    void anAppsPictureIsOnItsViewAtOnce() {
+        QFETCH(QString, icon);
+        QFETCH(bool, counts);
+        QPixmap red(16, 16);
+        red.fill(Qt::red);
+        for (const char* folder : {"owned_app/icons", "owned_app-other"}) {
+            QVERIFY(QDir(m_dir.path()).mkpath(QString::fromLatin1(folder)));
+            QVERIFY(red.save(m_dir.filePath(QString::fromLatin1(folder) + QStringLiteral("/app.png"))));
+        }
+        QFile text(m_dir.filePath(QStringLiteral("owned_app/icons/app.txt")));
+        QVERIFY(text.open(QIODevice::WriteOnly) && text.write("x") == 1);
+        QFile::link(m_dir.filePath(QStringLiteral("owned_app-other/app.png")), m_dir.filePath(QStringLiteral("owned_app/icons/link.png")));
+
+        const QVariantList installed{QVariantMap{
+            {QStringLiteral("name"), kApp},
+            {QStringLiteral("view"), QStringLiteral("Main.qml")},
+            {QStringLiteral("icon"), icon},
+            {QStringLiteral("installDir"), m_dir.filePath(kApp)}}};
+        QVERIFY(QMetaObject::invokeMethod(m_manager.get(), "onUiPluginsFetched", Q_ARG(QVariantList, installed)));
+        std::optional<bool> atOnce;
+        connect(m_manager.get(), &UIPluginManager::pluginWindowRequested, this,
+                [&](QWidget* view) { atOnce = view->testAttribute(Qt::WA_SetWindowIcon); });
+        m_surface->becomeReady();
+        QCOMPARE(atOnce, std::optional(counts));
+        if (counts) QCOMPARE(m_surface->widget()->windowIcon().pixmap(16, 16).toImage().pixelColor(8, 8), QColor(Qt::red));
+        const QString shown = m_manager->pluginIconUrl(kApp);   // what the sidebar shows
+        QCOMPARE(shown.startsWith(QStringLiteral("file:")), counts || icon.endsWith(QStringLiteral(".txt")));
     }
 
     // Stopped by command, or ended by itself: the person gets the stopped panel in its place.

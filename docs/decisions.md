@@ -996,3 +996,15 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
   starts in `~/Downloads`, or at home.
 - **Verification:** `request_end_test` (in `phase5-e2e-test`), with Qt's own dialog. The systems' own dialogs get the same folder and are not
   tried.
+
+### G1511: An open app's tab shows the app's picture
+- **Kind:** IMPL-DECISION
+- **Before:** the tab took the picture of the view's widget, which only the older start of an app set. For every app from a package Qt answered
+  with the program's picture, so each tab showed Basecamp's.
+- **Decision.** The shell sets the app's picture on the view's widget when the view is ready, before its tab is made, and again whenever the
+  installed apps are read. An app without one gets the picture that Basecamp has for modules, never Basecamp's own.
+- **What counts as an app's picture:** the app names the file itself, and nobody checked the name. Now only a file inside the app's own folder
+  counts, links followed. Before, an app could name any file of the computer; the shell would have read one without an end (`/dev/zero`) on the
+  window's thread. The same rule holds for the sidebar and every other place that shows the picture, since they get it from one function.
+- **Not done:** a limit on the size of such a file. It is read from the installed package, on the window's thread, as before.
+- **Verification:** `surface_ownership_test` (in `phase5-e2e-test`), `workspace_area_test` (in `unit-tests`, which has Qt's SVG plugin for it).

@@ -27,7 +27,6 @@ enum class UIPluginType {
 struct PluginLoadRequest {
     QString name;
     UIPluginType type = UIPluginType::UiQml;
-    QString iconPath;
     QVariantList coreDependencies;
     QVariantList optionalCoreDependencies;
 
