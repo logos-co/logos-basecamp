@@ -154,6 +154,8 @@ public:
     bool isWaiting() const { return m_waiting; }
     // Whether logosd has said who it is.
     bool hasAnswered() const { return m_cachedDaemonInfo.has_value(); }
+    // An install can bring back what a removed app stored (KeptState.h), as logosd said when it was met.
+    bool givesKeptStatesBack() const { return m_cachedDaemonInfo && m_cachedDaemonInfo->kept_states; }
     // An answer that comes from now on is dropped.
     void endAsking();
     // Whether this node's own settings say that it has a Package Manager, whether or not one answers.
@@ -336,6 +338,8 @@ public:
     std::optional<PackageInspection> inspectPackage(const QString& package, const QString& version,
                                                     const std::optional<PackageSource>& source = std::nullopt,
                                                     QString* errorOut = nullptr, int timeoutMs = 60000) const;
+    // What an install of it can offer of what the app stored before (KeptState.h). Blocking.
+    KeptOffer keptFor(const QString& package, const QString& version, const PackageInspection& seen) const;
     // The store step's calls on this node: lcn_call for the Package Manager's writes,
     // logosctl.sock for the pin and the create. Each blocks; the store step runs off the GUI thread.
     StoreOps storeOps() const;

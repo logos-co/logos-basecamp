@@ -23,6 +23,7 @@ struct DaemonInfo {
     std::uint64_t started_at_ms = 0;
     std::string socket;
     std::string deployment;  // "production" | "non-production"
+    bool kept_states = false;  // `kept-states` and `upgrade-instance` are there, and the operator allows them
 };
 
 struct HostStatEntry {

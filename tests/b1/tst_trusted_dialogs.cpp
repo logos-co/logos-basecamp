@@ -17,6 +17,7 @@
 #endif
 
 #include <QApplication>
+#include <QCheckBox>
 #include <QDeadlineTimer>
 #include <QDir>
 #include <QFile>
@@ -829,6 +830,101 @@ void testASheetsFirstMoment() {
 }  // namespace
 
 // The launcher's window: what comes from files and other programs is shown as it is, and not without end.
+// [G1508] What the app stored before: nothing, one tick that is set, a list, or why it cannot be used. The choice is read at the Yes.
+void testWhatTheAppStoredBefore() {
+    using logos::dialogs::TrustedInstallDialog;
+    FakeHostCtx ctx;
+    lcn_trusted_qt_host_v1_t table{};
+    table.version = LCN_TRUSTED_QT_HOST_VERSION;
+    table.size = sizeof(lcn_trusted_qt_host_v1_t);
+    table.host_ctx = &ctx;
+    table.trust_dialog = &hostTrustDialog;
+    table.register_trusted_dialog_observer = &hostRegisterObserver;
+    QWidget parentWin;
+    parentWin.show();
+
+    const auto state = [](const char* instance, const char* version) {
+        logos::lcn::KeptState s;
+        s.instance = QLatin1String(instance);
+        s.version = QLatin1String(version);
+        s.bytes = 14200000;
+        s.retiredAt = 1796299200;
+        return s;
+    };
+    const auto sheet = [&](const logos::lcn::KeptOffer& kept) {
+        logos::dialogs::InstallDialogSpec d;
+        d.packageName = QStringLiteral("half_app");
+        d.version = QStringLiteral("4.0.0");
+        d.kept = kept;
+        return std::make_unique<TrustedInstallDialog>(d, &parentWin, &table);
+    };
+    const auto text = [](const TrustedInstallDialog& dlg, const char* name) {
+        const auto* label = dlg.findChild<QLabel*>(QLatin1String(name));
+        return label ? label->text() : QString();
+    };
+    // What the sheet says at its Yes.
+    const auto yes = [](TrustedInstallDialog& dlg) {
+        QString chosen = QStringLiteral("(no yes)");
+        QObject::connect(&dlg, &TrustedInstallDialog::confirmed, [&] { chosen = dlg.chosenState(); });
+        dlg.confirmButton()->click();
+        return chosen;
+    };
+
+    {   // nothing to say, nothing said
+        const auto dlg = sheet({});
+        assert(!dlg->findChild<QCheckBox*>() && !dlg->findChild<QListWidget*>() && text(*dlg, "trustedInstallKeptAbout").isEmpty());
+        assert(yes(*dlg).isEmpty());
+    }
+    for (const bool isUsed : {true, false}) {   // one
+        const auto dlg = sheet({.choices = {state("m-1", "3.1.0")}});
+        assertCommonDialogInvariants(dlg.get());
+        dlg->open();
+        for (int i = 0; i < 5; ++i) QApplication::processEvents();
+        auto* tick = dlg->findChild<QCheckBox*>(QStringLiteral("trustedInstallUseKept"));
+        assert(tick && tick->isChecked() && tick->text() == QStringLiteral("Use what this app stored before"));
+        assert(dlg->focusWidget() == dlg->cancelButton() && dlg->cancelButton()->isDefault());   // Space is no change of it, and Return no Yes
+        const QString about = text(*dlg, "trustedInstallKeptAbout");
+        assert(about.startsWith(QStringLiteral("Version 3.1.0 was removed on ")) && about.contains(QStringLiteral("2026"))
+               && about.contains(QStringLiteral("14")) && about.endsWith(QStringLiteral("offered again the next time you install it.")));
+        assert(tick->accessibleDescription() == about);
+        auto* line = dlg->findChild<QLabel*>(QStringLiteral("trustedInstallKeptAbout"));
+        assert(line->height() >= line->heightForWidth(line->width()));
+        if (!isUsed) tick->click();
+        assert(yes(*dlg) == (isUsed ? QStringLiteral("m-1") : QString()));
+    }
+    for (const int row : {0, 1, 2}) {   // several: the last retired one is marked, and starting empty is the last row
+        const auto dlg = sheet({.choices = {state("m-2", "3.1.0"), state("m-1", "3.0.0")}});
+        auto* list = dlg->findChild<QListWidget*>(QStringLiteral("trustedInstallKeptStates"));
+        assert(list && list->count() == 3 && list->currentRow() == 0 && !dlg->findChild<QCheckBox*>());
+        assert(list->item(0)->text().startsWith(QStringLiteral("Version 3.1.0, removed on ")) && list->item(2)->text() == QStringLiteral("Start empty"));
+        dlg->open();
+        waitForTheMoment(*dlg);
+        assert(dlg->focusWidget() == dlg->cancelButton());
+        const QPoint at = list->visualItemRect(list->item(row)).center();
+        for (const auto keys : {Qt::NoModifier, Qt::ControlModifier})   // the second one does not take the mark away
+            for (const auto type : {QEvent::MouseButtonPress, QEvent::MouseButtonRelease}) {
+                QMouseEvent event(type, at, list->viewport()->mapToGlobal(at), Qt::LeftButton,
+                                  type == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton, keys);
+                QApplication::sendEvent(list->viewport(), &event);
+            }
+        assert(list->item(row)->isSelected() && list->selectedItems().size() == 1);
+        assert(yes(*dlg) == (row == 2 ? QString() : row == 1 ? QStringLiteral("m-1") : QStringLiteral("m-2")));
+    }
+    {   // none of them can be used
+        const auto dlg = sheet({.refusal = logos::lcn::KeptRefusal{QStringLiteral("other-publisher"), {}}});
+        assert(text(*dlg, "trustedInstallKeptRefused") == QStringLiteral(
+            "What half_app stored before cannot be used by this install: it was installed from another publisher key. "
+            "The app starts empty; what it stored is kept."));
+        assert(!dlg->findChild<QCheckBox*>() && yes(*dlg).isEmpty());
+    }
+    {   // logosd did not say
+        const auto dlg = sheet({.isUnknown = true});
+        assert(text(*dlg, "trustedInstallKeptUnknown").startsWith(QStringLiteral("Logos Basecamp could not find out whether half_app stored something")));
+        assert(yes(*dlg).isEmpty());
+    }
+    std::cout << "[PASS] testWhatTheAppStoredBefore\n";
+}
+
 void testLauncherNotice() {
     QDialog window;
     const QString long_text = QStringLiteral("<b>/a/path</b>\n") + QString(5000, QLatin1Char('x'));
@@ -868,6 +964,7 @@ int main(int argc, char** argv) {
     testWindowsO11UnsandboxedNotice();
     testCatalogueSheet();
     testASheetsFirstMoment();
+    testWhatTheAppStoredBefore();
     if (!qEnvironmentVariableIsEmpty("BASECAMP_SOURCE_DIR")) {
         testOverlayDialogsQmlHasZeroDecisionDialogs();
     } else {

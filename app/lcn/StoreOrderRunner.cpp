@@ -2,6 +2,7 @@
 
 #include "WorkerThreads.h"
 
+#include <QDebug>
 #include <QMetaObject>
 #include <QThread>
 #include <QUuid>
@@ -46,6 +47,7 @@ void StoreOrderRunner::prepare(const QString& id, const QString& package, const 
             plan.approved = seen->commitment;
             plan.signer = seen->signerPublicKey;
             plan.source = source;
+            plan.kept = seen->kept;
             // One per approved request: a create whose answer was lost and is sent again returns the
             // same instance.
             plan.requestKey = QStringLiteral("bc-") + QUuid::createUuid().toString(QUuid::Id128);
@@ -55,9 +57,23 @@ void StoreOrderRunner::prepare(const QString& id, const QString& package, const 
     });
 }
 
+bool StoreOrderRunner::chooseKept(const QString& id, const QString& instance) {
+    const auto plan = m_plans.find(id);
+    if (plan == m_plans.end()) return false;
+    plan->take.reset();
+    if (instance.isEmpty()) return true;
+    for (const KeptState& s : plan->kept.choices)
+        if (s.instance == instance) plan->take = s;
+    if (plan->take) return true;
+    m_plans.erase(plan);
+    return false;
+}
+
 bool StoreOrderRunner::runApproved(const QString& id, std::function<void(const InstallOutcome&)> done) {
     if (!m_plans.contains(id) || !m_install) return false;
     const InstallPlan plan = m_plans.take(id);
+    if (plan.take) qInfo().noquote() << "StoreOrderRunner:" << plan.package << "is set up with what" << plan.take->instance << "stored";
+    else if (!plan.kept.choices.empty()) qInfo().noquote() << "StoreOrderRunner:" << plan.package << "starts empty; what it stored is kept";
     Install install = m_install;
     m_executor([this, ctx = m_context, install, plan, id, done]() {
         const InstallOutcome outcome = install(plan, [this, ctx, id, pkg = plan.package](InstallStep s) {

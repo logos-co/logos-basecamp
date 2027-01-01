@@ -662,7 +662,10 @@ void MainUIBackend::wireIntents()
                                                                        const logos::lcn::InstallOutcome& o) {
                             if (!self) return;
                             if (!o.ok)
-                                qWarning().noquote() << "Store step for" << requestId << "failed:" << o.message;
+                                qWarning().noquote() << "Store step for" << requestId << "failed:" << o.message << o.toPerson;
+                            // The app that asked hears only that it failed.
+                            if (!o.toPerson.isEmpty())
+                                emit self->startupNoticeRequested(tr("Logos Basecamp — Couldn't Set Up App"), package, o.toPerson);
                             const QVariant result = o.ok
                                 ? QVariant(QVariantMap{{QStringLiteral("module"), o.module},
                                                        {QStringLiteral("instance"), o.instance}})
@@ -1003,7 +1006,9 @@ void MainUIBackend::wireIntentsModule()
             this,
             [lcn](const QString& package, const QString& version,
                   const std::optional<logos::lcn::PackageSource>& source, QString* err) {
-                return lcn->inspectPackage(package, version, source, err);
+                auto seen = lcn->inspectPackage(package, version, source, err);
+                if (seen) seen->kept = lcn->keptFor(package, version, *seen);
+                return seen;
             },
             [lcn](const logos::lcn::InstallPlan& plan, const std::function<void(logos::lcn::InstallStep)>& step) {
                 return lcn->runApprovedInstall(plan, step);
@@ -1586,6 +1591,12 @@ void MainUIBackend::refreshOptionalPreview(const QString& n, const QVariantMap& 
                                             const QVariantMap& optionalPins)
 { m_packageCoordinator->refreshOptionalPreview(n, selection, optionalPins); }
 void MainUIBackend::confirmInstallGate(const QString& requestId, const QString& n, const QStringList& optionalNames, const QVariantMap& optionalVersionPins, bool trustPublishers) { m_packageCoordinator->confirmInstallGate(requestId, n, optionalNames, optionalVersionPins, trustPublishers); }
+logos::lcn::KeptOffer MainUIBackend::keptOf(const QString& requestId) const
+{ return m_storeOrder ? m_storeOrder->keptOf(requestId) : logos::lcn::KeptOffer{}; }
+bool MainUIBackend::givesKeptStatesBack() const
+{ const auto* lcn = m_coreModuleManager ? m_coreModuleManager->lcnRuntime() : nullptr; return lcn && lcn->givesKeptStatesBack(); }
+void MainUIBackend::chooseKept(const QString& requestId, const QString& instance)
+{ if (m_storeOrder && m_storeOrder->prepared(requestId) && !m_storeOrder->chooseKept(requestId, instance)) qWarning().noquote() << "The data chosen for" << requestId << "were not offered: the install does not run"; }
 void MainUIBackend::cancelInstallGate(const QString& n)       { m_packageCoordinator->cancelInstallGate(n); }
 void MainUIBackend::openApp(const QString& name, const QString& repositoryUrl, bool allowFastLaunch)
 { m_packageCoordinator->openApp(name, repositoryUrl, allowFastLaunch); }

@@ -7,6 +7,8 @@
 // separated from publisher/requester descriptions (`Qt::PlainText`, `Qt::NoTextInteraction`).
 // Cancel is the default button; shown strictly via `open()` (NEVER `exec()`).
 
+#include "../lcn/KeptState.h"
+
 #include <lcn/trusted_qt_host.h>
 
 #include <QDialog>
@@ -15,8 +17,11 @@
 #include <QVariantList>
 #include <QVariantMap>
 
+class QCheckBox;
 class QLabel;
+class QListWidget;
 class QPushButton;
+class QVBoxLayout;
 
 namespace logos::dialogs {
 
@@ -47,6 +52,8 @@ struct InstallDialogSpec {
     // place as a sentence begins with it ("On macOS"). Says that the app's screen can do everything,
     // since nothing asks again before it opens. Empty: not said.
     QString sharedWindowWhere;
+    // What the app stored before it was removed, as far as this install may use it.
+    logos::lcn::KeptOffer kept;
 };
 
 class TrustedInstallDialog final : public QDialog {
@@ -62,6 +69,9 @@ public:
     QString packageName() const { return m_spec.packageName; }
     QString requestId() const { return m_spec.requestId; }
     bool trustRequested() const noexcept { return m_trustRequested; }
+
+    // Read at the Yes: the instance whose data the person wants for the app. Empty: it starts without.
+    QString chosenState() const;
 
     void updateTrustSummary(const QVariantMap& trust);
 
@@ -82,12 +92,16 @@ protected:
     bool event(QEvent* event) override;
 
 private:
+    void addKept(QVBoxLayout* root);
+
     InstallDialogSpec m_spec;
     bool m_trusted = false;
     bool m_trustRequested = false;
     bool m_answered = false;
 
     QLabel* m_trustLabel = nullptr;
+    QCheckBox* m_useKept = nullptr;       // one state is on offer
+    QListWidget* m_keptStates = nullptr;  // several are
     QPushButton* m_cancelBtn = nullptr;
     QPushButton* m_confirmBtn = nullptr;
     QPushButton* m_trustAndConfirmBtn = nullptr;

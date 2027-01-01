@@ -947,3 +947,36 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
 - **Verification:** `unread_packages_test` (in `phase5-e2e-test`) with a played `logosd` and `lcn_call`, `uninstall_order_test` (in
   `unit-tests`). Both are red with the uninstall of before.
 - **Status:** built. Not run on Linux and Windows yet.
+
+### G1508: An install takes what the app stored before, if the person wants it
+- **Kind:** IMPL-DECISION · **Specs:** `RUNTIME` §9.3 (a retired instance's state goes to another one only by a separately authorized
+  procedure; `91b1e4cd`) · **With:** G1504 to G1506 of `logos-core-nim` (`kept-states`, `upgrade-instance`)
+- **Before:** an app that was uninstalled and installed again started empty. What it had stored stayed on the disk, and no one could bring it
+  back but an operator, offline.
+- **Decision.**
+  - **The install sheet asks.** After the Package Manager has inspected the package, the shell asks `logosd` for the kept states that this package,
+    with this signer, may have. One of them is a tick that is set. Of several each is a row with its version, its date and its size, the last
+    removed first and marked, and "Start empty" is the last row. Where none can be used, a line says why. Starting empty changes nothing: the
+    state is offered again at the next install.
+  - **Only the state of the app's own program is offered,** and not that of its view, which is a module of its own. A package with several
+    programs gets no offer, since nothing says which states were removed together.
+  - **That the sheet asks, and that the tick is set, is in one place** (`TrustedInstallDialog::addKept` and `chosenState`). The owner may still
+    choose that the data always comes back; then the uninstall sheet needs a way to say no.
+  - **The choice is read at the person's yes, and only what this sheet offered is taken.** The app that asked for the install hears nothing of
+    it. When the state cannot be taken, it hears that the app was not set up, and the person reads why.
+  - **`upgrade-instance` stands in the order where `create_module` does,** after the pin, and with the pin's own package, version, root and
+    placement. When `logosd` says that nothing was changed, the install goes back whole. **Never an empty app in place of the one with the
+    data.**
+  - **What is not known is asked once more, and then everything stays.** That is no answer, "not known", and every answer that this version
+    does not know. `logosd` finds out with the same request what came of the first one.
+  - **After an error the module's instances decide,** since an error also stands for a state that has moved and an instance that could not be
+    finished. There was no instance before. So with one the state has moved, and without one nothing was changed.
+  - **If `logosd` cannot say what it keeps, the sheet says that,** and the app starts empty when the person goes on.
+  - **Without `kept_states` in `daemon-info` all is as before:** nothing is asked, and the sheets and a failed start say that a new install
+    starts without the data.
+- **Limits:** nothing in the shell deletes a kept state. An app that is removed from under an install which then fails is on offer again, as the
+  last one removed. Right after an uninstall the app's program may still be closing: the install then fails with "still closing", and the
+  person installs again. Updating and reinstalling an app in one step are not built yet.
+- **Verification:** `store_order_test`, `kept_state_test` (in `unit-tests`), `tst_trusted_dialogs` (in `b1-unit-tests`), and
+  `kept_state_calls_test`, `request_end_test`, `failed_start_test` (in `phase5-e2e-test`), the last three with a played `logosd`.
+- **Status:** built. Not run with a real `logosd` that has the two operations.

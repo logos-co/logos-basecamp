@@ -1,6 +1,8 @@
 // A request to install or to uninstall that ends while its sheet is open: its app took it back, it ran out, or intents_module
 // started again. The sheet goes with it, and a Yes that comes too late is answered in words. MainUIBackend, IntentsModuleHost,
 // PackageCoordinator and the sheets are the window's own; intents_module is played.
+#include "../support/PlayedLcnCall.h"
+
 #include "MainUIBackend.h"
 #include "PackageCoordinator.h"
 #include "ShellSections.h"
@@ -16,8 +18,11 @@
 #include "interfaces/ICoreRuntime.h"
 #include "intents/IntentsModuleHost.h"
 #include "intents/PresenterAnswer.h"
+#include "lcn/LcnCoreRuntime.h"
+#include "lcn/WorkerThreads.h"
 
 #include <QApplication>
+#include <QCheckBox>
 #include <QFileDialog>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -29,6 +34,7 @@
 #include <QMetaMethod>
 #include <QPointer>
 #include <QPushButton>
+#include <QRegularExpression>
 #include <QScopeGuard>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -180,14 +186,15 @@ private slots:
         m_trust.trust_dialog = [](void*, void* dialog) { return dialog; };
     }
 
-    void init()
+    void init() { open(&m_core); }
+    void open(ICoreRuntime* core)
     {
         LogosBasecamp::HostProfile profile;
         profile.useUserModules = false;
         profile.intentsModule = true;
         m_module = std::make_unique<PlayedIntents>();
         m_host = new IntentsModuleHost(m_module->call());
-        m_window = std::make_unique<MainUIBackend>(&m_core, profile, m_host);
+        m_window = std::make_unique<MainUIBackend>(core, profile, m_host);
         m_parent = std::make_unique<QWidget>();
         m_parent->show();
         m_gate = std::make_unique<logos::dialogs::SheetGate>(m_parent.get());
@@ -613,6 +620,87 @@ private slots:
         const auto* notice = sheets().first()->findChild<QLabel*>(QStringLiteral("trustedUninstallRetainedNotice"));
         QCOMPARE(notice ? notice->text() : QString(), says);
         QVERIFY(!notice || notice->isVisible());
+    }
+
+    // Where logosd gives back what a removed app stored, the sheet says that, and the next install asks for it [G1508]. logosd and the
+    // Package Manager are played.
+    void whatAnAppStoredIsOfferedBack_data()
+    {
+        QTest::addColumn<bool>("keepsStates");
+        QTest::newRow("logosd gives it back") << true;
+        QTest::newRow("it does not, or is not allowed to") << false;
+    }
+    void whatAnAppStoredIsOfferedBack()
+    {
+        QFETCH(bool, keepsStates);
+        using played::Value;
+        using played::field;
+        cleanup();
+        QTemporaryDir dir(QDir::tempPath() + QStringLiteral("/ks-XXXXXX"));
+        played::makeSession(dir.path(), /*packageManager=*/true);
+        played::Logosd logosd(dir.path() + QStringLiteral("/run/logosctl.sock"));
+        logosd.setModules({"intents_module"});
+        if (keepsStates) {
+            const auto state = [](const char* instance, const char* module) {
+                return Value::map({field("instance", Value::text(instance)), field("size_bytes", Value::uint(14200000u)),
+                                   field("facts", Value::map({field("module", Value::text(module)), field("version", Value::text("1.1.0")),
+                                                              field("retired_seq", Value::uint(7u)), field("retired_at", Value::uint(1796299200u))}))});
+            };
+            logosd.keepsStates({state("m-old", "chat_ui_backend"), state("m-view", "chat_ui_view")});
+        }
+        played::LcnCall packages(dir.path() + QStringLiteral("/run/lcn_call.sock"));
+        packages.works = true;
+        const auto module = [](const char* name, const QJsonObject& configuration) {
+            return QJsonObject{{QStringLiteral("module"), QLatin1String(name)}, {QStringLiteral("configuration"), configuration}};
+        };
+        const QJsonObject offered{
+            {QStringLiteral("signer"), QJsonObject{{QStringLiteral("profile"), QStringLiteral("p")}, {QStringLiteral("public_key"), QString(96, QLatin1Char('a'))}}},
+            {QStringLiteral("manifest_commitment"),
+             QJsonObject{{QStringLiteral("commitment_model"), QStringLiteral("m")}, {QStringLiteral("hash_profile"), QStringLiteral("h")},
+                         {QStringLiteral("hash_suite"), QStringLiteral("s")}, {QStringLiteral("value_root"), QString(64, QLatin1Char('1'))}}},
+            {QStringLiteral("manifest"),
+             QJsonObject{{QStringLiteral("modules"), QJsonArray{module("chat_ui_backend", {}),
+                                                                module("chat_ui_view", {{QStringLiteral("root"), QStringLiteral("qt_view.config")}})}}}}};
+        packages.setInstalled("[]", QJsonDocument(offered).toJson(QJsonDocument::Compact));
+        logos::lcn::NodeConnectionConfig c;
+        c.mode = logos::lcn::NodeConnectionMode::ExternalLocal;
+        c.sessionDir = dir.path();
+        logos::lcn::LcnCoreRuntime core(std::move(c));
+        core.start();
+        QVERIFY(core.hasAnswered());
+        const auto closed = qScopeGuard([&] {
+            cleanup();
+            (void)logos::lcn::workers::waitAll(60000);
+            open(&m_core);   // for the test's own cleanup()
+        });
+        open(&core);
+        if (QTest::currentTestFailed()) return;
+
+        emit m_window->uninstallPlanRequested({{QStringLiteral("batch"), QStringList{QStringLiteral("chat_ui")}}});
+        QTRY_COMPARE(sheets().size(), 1);
+        QCOMPARE(sheets().first()->findChild<QLabel*>(QStringLiteral("trustedUninstallRetainedNotice"))->text(),
+                 keepsStates ? QStringLiteral("What this app has stored stays on this computer. If you install it again, Logos Basecamp offers it back.")
+                             : QStringLiteral("What this app has kept stays on this computer, but a new install does not get it."));
+        sheets().first()->reject();
+        QTRY_COMPARE(sheets().size(), 0);
+
+        m_module->ask(QStringLiteral("h1"), kInstall, QStringLiteral("chat_ui"));
+        look();
+        QTRY_COMPARE_WITH_TIMEOUT(sheets().size(), 1, 20000);
+        const auto* sheet = qobject_cast<TrustedInstallDialog*>(sheets().first());
+        QVERIFY(sheet);
+        const auto* tick = sheet->findChild<QCheckBox*>(QStringLiteral("trustedInstallUseKept"));
+        QCOMPARE(tick && tick->isChecked() && tick->isVisible(), keepsStates);
+        QCOMPARE(sheet->chosenState(), keepsStates ? QStringLiteral("m-old") : QString());   // the program's, not its view's
+        // A logosd that does not know the question is not asked it.
+        QCOMPARE(logosd.asked("kept-states"), keepsStates ? 1 : 0);
+
+        // What the sheet has at the Yes is what the install goes on with. The played Package Manager installs nothing.
+        if (keepsStates)
+            QTest::ignoreMessage(QtInfoMsg, QRegularExpression(QStringLiteral("^StoreOrderRunner: chat_ui is set up with what m-old stored$")));
+        yes(sheets().first())->click();
+        QTRY_COMPARE_WITH_TIMEOUT(m_module->answers.size(), 1, 20000);
+        QVERIFY2(!m_module->answers.first().at(1).contains(QStringLiteral("stored")), qUtf8Printable(m_module->answers.first().at(1)));
     }
 
     // Each plan of an uninstall has its request's id, that for several packages too, which only an app in the shell asks for.

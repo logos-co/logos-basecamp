@@ -83,6 +83,7 @@ TrustedDialogsController::TrustedDialogsController(MainUIBackend* backend,
                 qInfo().noquote() << "basecamp: the sheet to install" << name << "names the key"
                                   << (spec.verifiedSignerFingerprint.isEmpty() ? QStringLiteral("(none)") : spec.verifiedSignerFingerprint);
                 sayWhatCannotBeLimited(spec);
+                spec.kept = m_backend->keptOf(requestId);
 
                 auto* dlg = new TrustedInstallDialog(spec, m_parentWindow, m_hostTable);
                 if (!dlg->isTrusted()) {
@@ -92,7 +93,8 @@ TrustedDialogsController::TrustedDialogsController(MainUIBackend* backend,
                 }
                 m_activeInstall = dlg;
                 connect(dlg, &TrustedInstallDialog::confirmed, this,
-                        [this, requestId](const QString& pkg, bool trustPub) {
+                        [this, dlg, requestId](const QString& pkg, bool trustPub) {
+                            m_backend->chooseKept(requestId, dlg->chosenState());
                             m_backend->confirmInstallGate(requestId, pkg, {}, {}, trustPub);
                         });
                 connect(dlg, &TrustedInstallDialog::cancelled, this,
@@ -167,10 +169,17 @@ TrustedDialogsController::TrustedDialogsController(MainUIBackend* backend,
         }
         spec.requestId = plan.value(QStringLiteral("requestId")).toString();
         spec.stoppedModules = plan.value(QStringLiteral("stops")).toStringList();
-        // The Runtime gives a removed instance's data to no other one (RUNTIME, retirement). Whether an app has kept any is not known here.
-        spec.retainedDataNotice = spec.targets.size() > 1
-            ? QStringLiteral("What these apps have kept stays on this computer, but new installs do not get it.")
-            : QStringLiteral("What this app has kept stays on this computer, but a new install does not get it.");
+        // The Runtime gives a removed instance's data to no other one by itself (RUNTIME, retirement). Where logosd can, the install sheet
+        // offers it [G1508]. Whether an app has kept any is not known here.
+        const bool several = spec.targets.size() > 1;
+        if (m_backend->givesKeptStatesBack())
+            spec.retainedDataNotice = several
+                ? QStringLiteral("What these apps have stored stays on this computer. If you install one of them again, Logos Basecamp offers it back.")
+                : QStringLiteral("What this app has stored stays on this computer. If you install it again, Logos Basecamp offers it back.");
+        else
+            spec.retainedDataNotice = several
+                ? QStringLiteral("What these apps have kept stays on this computer, but new installs do not get it.")
+                : QStringLiteral("What this app has kept stays on this computer, but a new install does not get it.");
 
         auto* dlg = new TrustedUninstallDialog(spec, m_parentWindow, m_hostTable);
         if (!dlg->isTrusted()) {

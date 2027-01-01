@@ -15,7 +15,8 @@
 //      but never under a running instance of that module: moving a running app's pin is an
 //      upgrade, which first closes its screen and stops it (Fable's upgrade order) and is not built,
 //   4. creates the instance (`create_module`); for a UI app logosd pairs its view (G975) and issues
-//      the automatic grants,
+//      the automatic grants. Where the person chose what the app stored before (KeptState.h), logosd makes
+//      the instance with it instead (`upgrade-instance`), and never an empty one if that fails,
 //   5. configures the installed modules, and 6. issues the app's grants (StoreOps),
 //   7. lets the app's views into the window's shared program, where views share it: the approved install
 //      is the person's consent to run the app there [G1476]. It starts nothing. If it fails, the app is
@@ -35,6 +36,7 @@
 // passed to the inspection and the install as it is; without one the catalog resolves the name. Everything here is pure over StoreOps, so the
 // tests can plant a package that changes between the sheet and the store.
 
+#include "KeptState.h"
 #include "UninstallOrder.h"
 
 #include <QByteArray>
@@ -107,6 +109,8 @@ std::optional<QString> sourceLabel(const PackageSource& source, BindingKind kind
 struct PackageInspection {
     ManifestCommitment commitment;
     QByteArray signerPublicKey;  // 48 bytes
+    QStringList programs;        // programModules() of its manifest; an installed record has none
+    KeptOffer kept;              // what logosd says of it, where somebody asked
 };
 // From lcn_call's `package inspect` result (`{inspection: {signer, manifest_commitment, …}}`).
 std::optional<PackageInspection> inspectionFromJson(const QJsonObject& result, QString* errorOut = nullptr);
@@ -135,6 +139,8 @@ struct InstallPlan {
     QString requestKey;           // create_module's; one per approved request
     std::optional<PackageSource> source;  // as the confirmation carried it
     QByteArray signer;            // the inspection's verified signer key, shown on the sheet (F7)
+    KeptOffer kept;               // what the sheet offers of what the app stored before
+    std::optional<KeptState> take;  // what the person chose of it; none: the app starts empty
 };
 
 // The calls the store step makes, so tests can stand in for logosd. Each returns false or nullopt,
@@ -174,6 +180,8 @@ struct StoreOps {
     std::function<std::optional<bool>(const QString& module, QString* err)> hasInstance;
     // logosctl.sock `rc create_module` `{request_key, module}`: the new instance's id.
     std::function<std::optional<QString>(const QString& module, const QString& requestKey, QString* err)> create;
+    // logosctl.sock `upgrade-instance` from `plan.take`, once.
+    std::function<TakeAnswer(const InstallPlan& plan)> take;
     // [G1268, B1-C1, B1-C6, P6-C8] Optional post-create D1 `configure-module-install` step
     // (Linux/macOS view modules + Windows both backend `"plain"` and view `"qt-host"` modules).
     std::function<bool(const QString& module, const QString& instance, QString* err)> configureInstall;
@@ -197,6 +205,8 @@ struct InstallOutcome {
     QString errorCode;
     // What to tell the requester and the person; display-safe, no paths.
     QString message;
+    // What only the person is told: whether an app stored something is not the requester's to know. Empty: nothing.
+    QString toPerson;
     // The installed package was not the approved one.
     bool changedSinceApproval = false;
     // This install added the package, and the failure removed it again, with all that was made for it.
@@ -208,7 +218,7 @@ struct InstallOutcome {
     QString otherVersionInstalled;
     // The create did not report, an instance of the module may be the one it made, and the create
     // sent once more with the same request key did not report either: the package and the pin are
-    // left as they are (Fable's F3).
+    // left as they are (Fable's F3). The same with `upgrade-instance`.
     bool startUnconfirmed = false;
     // The version was installed before with another manifest commitment than the one shown: no try
     // can set it up until it is uninstalled.

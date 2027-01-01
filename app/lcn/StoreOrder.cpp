@@ -115,6 +115,7 @@ std::optional<PackageInspection> inspectionFromJson(const QJsonObject& result, Q
         return std::nullopt;
     }
     out.signerPublicKey = *key;
+    out.programs = programModules(inspection.value(QStringLiteral("manifest")).toObject());
     return out;
 }
 
@@ -367,6 +368,10 @@ InstallOutcome runApprovedInstall(const StoreOps& ops, const InstallPlan& plan,
         targetModules << *module;
     }
     out.module = targetModules.first();
+    if (plan.take && !targetModules.contains(plan.take->module)) {   // the sheet offers nothing else
+        undo();
+        return fail(QStringLiteral("failed"), QStringLiteral("%1 %2 was not set up.").arg(plan.package, plan.version));
+    }
 
     // A running instance of ANY target module keeps its pin: moving it under the app is an
     // upgrade, which closes the app's screen and stops it first (Fable's order) and is not built.
@@ -424,7 +429,68 @@ InstallOutcome runApprovedInstall(const StoreOps& ops, const InstallPlan& plan,
                               "Not all of what it had set up could be taken back: %3")
             .arg(plan.package, sentence(message), sentence(why));
     };
+    // Nothing runs the module that was to be made: the pins of those without an instance go, and then what there is.
+    auto notMade = [&](const QString& message) -> QString {
+        bool allUnpinned = true;
+        QString lastPinErr;
+        for (int i = pinnedModules.size() - 1; i >= 0; --i) {
+            const QString& pm = pinnedModules.at(i);
+            if (createdInstances.contains(pm)) continue;
+            QString pinErr;
+            if (!ops.clearPin(pm, &pinErr)) {
+                allUnpinned = false;
+                lastPinErr = pinErr;
+            }
+        }
+        const QString start = message.endsWith(QLatin1Char('.')) ? message.chopped(1) : message;
+        const QString said = allUnpinned ? message : QStringLiteral("%1. Its pin could not be cleared: %2").arg(start, lastPinErr);
+        if (!createdInstances.isEmpty()) return takeBack(said);
+        undo();
+        return said;
+    };
+    // What the app stored before comes into the instance that logosd makes of `mod` [G1505 in logosd]. True: it did. False: nothing was
+    // changed, and `said` tells why. None: that is not known, also after it was asked twice.
+    auto takeKept = [&](const QString& mod, QString* instance, QString* said) -> std::optional<bool> {
+        for (bool isAgain = false;; isAgain = true) {
+            const TakeAnswer a = ops.take ? ops.take(plan) : TakeAnswer{.is = TakeAnswer::Is::Failed, .why = QStringLiteral("not available")};
+            if (a.is == TakeAnswer::Is::Moved) {
+                *instance = a.instance;
+                return true;
+            }
+            if (a.is == TakeAnswer::Is::NotAllowed) {
+                *said = QStringLiteral(". ") + whyNotUsed(plan.package, a.refusal.value_or(KeptRefusal{}));
+                return false;
+            }
+            // An error also stands for a move that was made and could not be finished. There was no instance before, so one that is there
+            // now has the data. And "not now", when the first question got no answer: that one may be under way.
+            if (a.is == TakeAnswer::Is::Failed && !(a.notNow && isAgain)) {
+                QString listErr;
+                const auto there = ops.hasInstance(mod, &listErr);
+                if (there && !*there) {
+                    *said = a.notNow ? QStringLiteral(". It is still closing; try again in a moment.") : QStringLiteral(": ") + a.why;
+                    return false;
+                }
+            }
+            if (isAgain) return std::nullopt;
+        }
+    };
     for (const QString& mod : targetModules) {
+        if (plan.take && plan.take->module == mod) {
+            QString instance, said;
+            const auto isTaken = takeKept(mod, &instance, &said);
+            if (!isTaken) {
+                out.startUnconfirmed = true;
+                out.toPerson = QStringLiteral("Logos Basecamp cannot tell yet whether %1 was set up. Open it in a moment.").arg(plan.package);
+                return fail(QStringLiteral("failed"), QStringLiteral("%1 %2 is installed, but whether it started could not be confirmed. "
+                                                                     "Nothing was removed.").arg(plan.package, plan.version));
+            }
+            if (!*isTaken) {
+                out.toPerson = withWayOut(withoutPaths(notMade(QStringLiteral("%1 was not set up%2").arg(plan.package, said))));
+                return fail(QStringLiteral("failed"), QStringLiteral("%1 %2 was not set up.").arg(plan.package, plan.version));
+            }
+            createdInstances.insert(mod, instance);
+            continue;
+        }
         const QString reqKey = (targetModules.size() == 1)
             ? plan.requestKey
             : QStringLiteral("%1:%2").arg(plan.requestKey, mod);
@@ -434,27 +500,8 @@ InstallOutcome runApprovedInstall(const StoreOps& ops, const InstallPlan& plan,
             QString e2;
             const auto others = ops.hasInstance(mod, &e2);
             if (others && !*others) {
-                // Nothing runs `mod`: clear pins for `mod` and any un-created modules.
-                bool allUnpinned = true;
-                QString lastPinErr;
-                for (int i = pinnedModules.size() - 1; i >= 0; --i) {
-                    const QString& pm = pinnedModules.at(i);
-                    if (createdInstances.contains(pm)) continue;
-                    QString pinErr;
-                    if (!ops.clearPin(pm, &pinErr)) {
-                        allUnpinned = false;
-                        lastPinErr = pinErr;
-                    }
-                }
-                QString message = allUnpinned ? QStringLiteral("%1 %2 was not started: %3").arg(plan.package, plan.version, why)
-                                              : QStringLiteral("%1 %2 was not started: %3. Its pin could not be cleared: %4")
-                                                    .arg(plan.package, plan.version, why, lastPinErr);
-                if (createdInstances.isEmpty()) {
-                    undo();
-                } else {
-                    message = takeBack(message);
-                }
-                return fail(QStringLiteral("failed"), message);
+                return fail(QStringLiteral("failed"),
+                            notMade(QStringLiteral("%1 %2 was not started: %3").arg(plan.package, plan.version, why)));
             }
             // An instance may have landed with its answer lost (Fable's F3): replay once with
             // the same request key.

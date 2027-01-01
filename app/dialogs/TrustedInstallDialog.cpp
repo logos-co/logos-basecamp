@@ -1,6 +1,7 @@
 #include "TrustedInstallDialog.h"
 #include "TrustedDialogUtil.h"
 
+#include <QCheckBox>
 #include <QEvent>
 #include <QFrame>
 #include <QHBoxLayout>
@@ -13,6 +14,21 @@
 #include <algorithm>
 
 namespace logos::dialogs {
+
+namespace {
+
+// One row is marked at all times, and what is marked is what the Yes means: a click with Ctrl (Cmd) takes the mark away in Qt's own list.
+class OneMarked final : public QListWidget {
+public:
+    using QListWidget::QListWidget;
+
+protected:
+    QItemSelectionModel::SelectionFlags selectionCommand(const QModelIndex&, const QEvent*) const override {
+        return QItemSelectionModel::ClearAndSelect;
+    }
+};
+
+}  // namespace
 
 bool TrustedInstallDialog::isOsEnforcedPermission(const QString& perm) {
     QString p = perm.trimmed().toLower();
@@ -198,6 +214,8 @@ TrustedInstallDialog::TrustedInstallDialog(const InstallDialogSpec& spec,
         root->addWidget(changeList);
     }
 
+    addKept(root);
+
     // Untrusted publisher description visibly separated from authenticated metadata (SPEC BCP l.386).
     if (!spec.publisherDescription.isEmpty()) {
         root->addWidget(makeUntrustedMessageBox(
@@ -249,6 +267,53 @@ TrustedInstallDialog::TrustedInstallDialog(const InstallDialogSpec& spec,
         m_confirmBtn->setEnabled(false);
         m_trustAndConfirmBtn->setEnabled(false);
     }
+    if (m_useKept || m_keptStates) m_cancelBtn->setFocus();   // not the choice, which comes before it
+}
+
+void TrustedInstallDialog::addKept(QVBoxLayout* root) {
+    const auto& kept = m_spec.kept;
+    const QLocale locale;
+    const auto line = [this, root](const QString& text, const char* name) { root->addWidget(makePlainLabel(text, this, name)); };
+    const QString stays = QStringLiteral("If the app starts empty, this is kept and offered again the next time you install it.");
+    if (kept.isUnknown) {
+        line(QStringLiteral("Logos Basecamp could not find out whether %1 stored something here before. If you install it now, it starts empty; "
+                            "what it stored is kept.").arg(m_spec.packageName), "trustedInstallKeptUnknown");
+    } else if (kept.choices.empty()) {
+        if (kept.refusal)
+            line(logos::lcn::whyNotUsed(m_spec.packageName, *kept.refusal) + QStringLiteral(" The app starts empty; what it stored is kept."),
+                 "trustedInstallKeptRefused");
+    } else if (kept.choices.size() == 1) {
+        const auto& state = kept.choices.front();
+        m_useKept = new QCheckBox(QStringLiteral("Use what this app stored before"), this);
+        m_useKept->setObjectName(QStringLiteral("trustedInstallUseKept"));
+        m_useKept->setChecked(true);
+        const QString about = QStringLiteral("Version %1 was removed on %2 and left %3. ")
+                                  .arg(state.version, logos::lcn::removedOn(state, locale), logos::lcn::sizeOf(state, locale)) + stays;
+        m_useKept->setAccessibleDescription(about);
+        root->addWidget(m_useKept);
+        line(about, "trustedInstallKeptAbout");
+    } else {
+        line(QStringLiteral("Use what this app stored before:"), "trustedInstallKeptHeading");
+        m_keptStates = new OneMarked(this);
+        m_keptStates->setObjectName(QStringLiteral("trustedInstallKeptStates"));
+        m_keptStates->setAccessibleName(QStringLiteral("Use what this app stored before"));
+        m_keptStates->setMaximumHeight(110);
+        for (const auto& state : kept.choices) {
+            auto* item = new QListWidgetItem(QStringLiteral("Version %1, removed on %2, %3")
+                                                 .arg(state.version, logos::lcn::removedOn(state, locale), logos::lcn::sizeOf(state, locale)), m_keptStates);
+            item->setData(Qt::UserRole, state.instance);
+        }
+        m_keptStates->addItem(QStringLiteral("Start empty"));
+        m_keptStates->setCurrentRow(0);
+        root->addWidget(m_keptStates);
+        line(QStringLiteral("What you do not choose is kept and offered again the next time you install the app."), "trustedInstallKeptAbout");
+    }
+}
+
+QString TrustedInstallDialog::chosenState() const {
+    if (m_useKept) return m_useKept->isChecked() ? m_spec.kept.choices.front().instance : QString();
+    const QListWidgetItem* item = m_keptStates ? m_keptStates->currentItem() : nullptr;
+    return item ? item->data(Qt::UserRole).toString() : QString();
 }
 
 void TrustedInstallDialog::updateTrustSummary(const QVariantMap& trust) {

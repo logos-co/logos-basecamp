@@ -115,6 +115,8 @@ set(LCN_RUNTIME_SOURCES
     lcn/ViewPairs.cpp
     lcn/BuiltInPairs.h
     lcn/BuiltInPairs.cpp
+    lcn/KeptState.h
+    lcn/KeptState.cpp
     lcn/StoreOrder.h
     lcn/StoreOrder.cpp
     lcn/ModuleList.h

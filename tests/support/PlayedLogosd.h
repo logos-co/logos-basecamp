@@ -182,6 +182,22 @@ public:
             return true;
         };
     }
+    // `daemon-info` says that it keeps states, and `kept-states` has these. Before, it knows neither that nor `upgrade-instance`.
+    void keepsStates(std::vector<Value> states) {
+        std::lock_guard<std::mutex> lock(m_mu);
+        m_kept = std::move(states);
+    }
+    // The next `upgrade-instance`, in place of a move to the instance m-moved: this outcome, and whether it moved the state all the same.
+    void nextMove(Value outcome, bool isDone = false) {
+        std::lock_guard<std::mutex> lock(m_mu);
+        m_move = std::pair{std::move(outcome), isDone};
+    }
+    // The last question of this kind as it came, a map.
+    Value lastAsked(const std::string& what) {
+        std::lock_guard<std::mutex> lock(m_mu);
+        const auto it = m_commands.find(what);
+        return it == m_commands.end() ? Value::map({}) : it->second;
+    }
     // The next questions of this kind get no answer: their connection just ends. The Runtime can have done what they ask for all the same.
     void noAnswerTo(const std::string& what, bool isDone, int times = 1) {
         std::lock_guard<std::mutex> lock(m_mu);
@@ -321,6 +337,7 @@ private:
         {
             std::unique_lock<std::mutex> lock(m_mu);
             m_asked.push_back(what);
+            m_commands.insert_or_assign(what, *command);
             silent = m_silent == what && m_silentTimes > 0;
             if (silent) --m_silentTimes;
             if (silent && !m_silentIsDone) return;
@@ -335,9 +352,22 @@ private:
             m_let.wait(lock, [this, next, &what] { return !m_held && !(next && m_oneHeld) && m_heldOne != what; });
         }
         Value result = Value::map({});
+        std::optional<Value> instead;   // an outcome of the test's
         if (what == "daemon-info") {
-            result = Value::map({field("runtime_instance_id", Value::text("the-runtime")), field("started_at_ms", Value::uint(4711u)),
-                                 field("trust_revision", Value::uint(1u)), field("version", Value::text("played"))});
+            std::vector<Entry> info{field("runtime_instance_id", Value::text("the-runtime")), field("started_at_ms", Value::uint(4711u)),
+                                    field("trust_revision", Value::uint(1u)), field("version", Value::text("played"))};
+            std::lock_guard<std::mutex> lock(m_mu);
+            if (m_kept) info.push_back(field("kept_states", Value::boolean(true)));
+            result = Value::map(std::move(info));
+        } else if (what == "kept-states") {
+            std::lock_guard<std::mutex> lock(m_mu);
+            result = Value::map({field("states", Value::array(m_kept.value_or(std::vector<Value>{})))});
+        } else if (!refused && what == "upgrade-instance") {
+            std::lock_guard<std::mutex> lock(m_mu);
+            const auto move = std::exchange(m_move, {});
+            if (move) instead = move->first;
+            if (!move || move->second) m_made.push_back({"m-moved", std::string(command->find("module")->text_view())});
+            result = Value::map({field("answer", Value::text("moved")), field("instance", Value::text("m-moved"))});
         } else if (what == "list_modules") {
             result = Value::map({field("modules", Value::array(std::move(modules)))});
         } else if (!refused && (what == "start_module" || what == "recover_module" || what == "stop_module" || what == "get_readiness")) {
@@ -346,7 +376,8 @@ private:
             result = aboutInstance(what, command->find("params"));
         }
         if (silent) return;
-        const Value outcome = refused  ? Value::map({field("message", Value::text("every worker is busy")), field("reason", Value::text("busy")),
+        const Value outcome = instead  ? *instead
+                              : refused ? Value::map({field("message", Value::text("every worker is busy")), field("reason", Value::text("busy")),
                                                     field("status", Value::text("refused"))})
                               : notNow ? Value::map({field("code", Value::uint(8u)), field("message", Value::text("not now")),
                                                      field("status", Value::text("rc-error"))})
@@ -380,6 +411,9 @@ private:
     int m_silentTimes = 0;
     bool m_silentIsDone = false;
     std::vector<std::string> m_asked;
+    std::map<std::string, Value> m_commands;   // the last of each kind
+    std::optional<std::vector<Value>> m_kept;
+    std::optional<std::pair<Value, bool>> m_move;
     std::map<std::string, std::int64_t> m_deadlines;
     std::map<std::string, Start> m_starts;
     struct Run {

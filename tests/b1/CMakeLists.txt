@@ -212,6 +212,7 @@ add_executable(tst_late_logosd
     ../../app/lcn/ModuleList.cpp
     ../../app/lcn/ShellClient.cpp
     ../../app/lcn/ShortSocketDir.cpp
+    ../../app/lcn/KeptState.cpp
     ../../app/lcn/StoreOrder.cpp
     ../../app/lcn/UninstallOrder.cpp
     ../../app/lcn/ViewConnection.cpp
@@ -320,6 +321,8 @@ add_executable(tst_trusted_dialogs
     ../../app/dialogs/ConsentPromptDialog.cpp
     ../../app/dialogs/TrustedInstallDialog.h
     ../../app/dialogs/TrustedInstallDialog.cpp
+    ../../app/lcn/KeptState.h
+    ../../app/lcn/KeptState.cpp
     ../../app/dialogs/TrustedUninstallDialog.h
     ../../app/dialogs/TrustedUninstallDialog.cpp
     ../../app/dialogs/TrustedIntentChooserDialog.h
@@ -356,7 +359,7 @@ set_tests_properties(tst_trusted_dialogs PROPERTIES ENVIRONMENT "MALLOC_PERTURB_
 if(WIN32)
     find_package(Qt6 COMPONENTS Test REQUIRED)
     add_executable(tst_store_order ../store_order_test.cpp
-        ../../app/lcn/StoreOrder.cpp ../../app/lcn/StoreOrderRunner.cpp ../../app/lcn/UninstallOrder.cpp
+        ../../app/lcn/KeptState.cpp ../../app/lcn/StoreOrder.cpp ../../app/lcn/StoreOrderRunner.cpp ../../app/lcn/UninstallOrder.cpp
         ../../app/lcn/WorkerThreads.cpp)
     target_include_directories(tst_store_order PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../app")
     target_link_libraries(tst_store_order PRIVATE Qt6::Core Qt6::Test LogosSdkQt::qt)
@@ -385,6 +388,8 @@ add_executable(tst_view_verifier
     tst_view_verifier.cpp
     ../../app/lcn/ViewPackageVerifier.h
     ../../app/lcn/ViewPackageVerifier.cpp
+    ../../app/lcn/KeptState.h
+    ../../app/lcn/KeptState.cpp
     ../../app/lcn/StoreOrder.h
     ../../app/lcn/StoreOrder.cpp
     ../../app/lcn/UninstallOrder.cpp

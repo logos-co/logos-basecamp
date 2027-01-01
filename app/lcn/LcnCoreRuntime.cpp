@@ -2552,6 +2552,51 @@ std::optional<PackageInspection> LcnCoreRuntime::inspectPackage(const QString& p
     return inspectionFromJson(r.result().toObject(), errorOut);
 }
 
+KeptOffer LcnCoreRuntime::keptFor(const QString& package, const QString& version, const PackageInspection& seen) const {
+    KeptOffer unknown;
+    unknown.isUnknown = true;
+    std::string err;
+    // Asked now: logosd can have been exchanged since the last time.
+    const auto info = m_ctl ? m_ctl->daemonInfo(&err, 5000) : std::nullopt;
+    if (!info) {
+        qWarning().noquote() << "LcnCoreRuntime: what" << package << "stored before is not known:" << QString::fromStdString(err);
+        return unknown;
+    }
+    if (!info->kept_states) return {};
+    const CtlReply rep = m_ctl->roundTrip(keptStatesCommand(package, version, seen.signerPublicKey), 10000);
+    const auto states = rep.ok ? keptStatesFrom(rep.result_cbor) : std::nullopt;
+    if (!states) {
+        qWarning().noquote() << "LcnCoreRuntime: what" << package << "stored before is not known:"
+                             << (rep.ok ? QStringLiteral("the answer cannot be read") : ctlReason(rep));
+        return unknown;
+    }
+    const KeptOffer out = offerOf(*states, seen.programs);
+    qInfo().noquote() << "LcnCoreRuntime:" << package << "has" << states->size() << "kept states,"
+                      << out.choices.size() << "on offer; its programs:" << seen.programs.join(QLatin1Char(' '));
+    return out;
+}
+
+// Where an installed module runs, as its pin says it; empty: the pin does not.
+static std::string pinPlacement(const QString& module, const std::vector<VerifiedViewModule>& views, bool b1Mode) {
+    if (!b1Mode && views.empty()) return {};
+#if defined(Q_OS_WIN)
+    // [G998, G1127, O11, P6-C8] Windows has no OS sandbox placement yet: both backends
+    // (`"plain"` host) and Form B views (`"qt-host"` in group `"ui"`) pin `"process"`.
+    (void)module;
+    return "process";
+#elif defined(Q_OS_MAC) || defined(LOGOS_LINUX_FORM_B)
+    // [B1-B, LFB-C1] Form B shared host group `"ui"` (macOS & Linux Form B):
+    //   Q5 views run in `"process"` placement inside `lcn-qt-host --group ui`,
+    //   while backend modules stay in `"sandbox"` placement!
+    const bool isView = std::any_of(views.begin(), views.end(),
+                                    [&module](const VerifiedViewModule& vm) { return vm.moduleName == module.toStdString(); });
+    return isView ? "process" : "sandbox";
+#else
+    (void)module;
+    return "sandbox";
+#endif
+}
+
 StoreOps LcnCoreRuntime::storeOps() const {
     StoreOps ops;
     const LcnCallClient* cli = m_cli.get();
@@ -2734,26 +2779,9 @@ StoreOps LcnCoreRuntime::storeOps() const {
         }
         const std::span<const std::uint8_t> rootSpan(reinterpret_cast<const std::uint8_t*>(root.constData()),
                                                      static_cast<std::size_t>(root.size()));
-        std::optional<std::string_view> placement;
-        if (b1Mode || !verifiedViews->empty()) {
-#if defined(Q_OS_WIN)
-            // [G998, G1127, O11, P6-C8] Windows has no OS sandbox placement yet: both backends
-            // (`"plain"` host) and Form B views (`"qt-host"` in group `"ui"`) pin `"process"`.
-            placement = std::string_view("process");
-#elif defined(Q_OS_MAC) || defined(LOGOS_LINUX_FORM_B)
-            // [B1-B, LFB-C1] Form B shared host group `"ui"` (macOS & Linux Form B):
-            //   Q5 views run in `"process"` placement inside `lcn-qt-host --group ui`,
-            //   while backend modules stay in `"sandbox"` placement!
-            const bool isViewMod = std::any_of(
-                verifiedViews->begin(), verifiedViews->end(),
-                [&module](const VerifiedViewModule& vm) { return vm.moduleName == module.toStdString(); });
-            placement = isViewMod ? std::string_view("process") : std::string_view("sandbox");
-#else
-            placement = std::string_view("sandbox");
-#endif
-        }
+        const std::string placement = pinPlacement(module, *verifiedViews, b1Mode);
         const CtlReply rep = ctl->setPackagePin(module.toStdString(), package.toStdString(),
-                                                version.toStdString(), rootSpan, placement);
+                                                version.toStdString(), rootSpan, std::string_view(placement));
         if (!rep.ok) {
             setErr(err, whyNot ? whyNot(module, ctlReason(rep)) : ctlReason(rep));
             return false;
@@ -2817,6 +2845,25 @@ StoreOps LcnCoreRuntime::storeOps() const {
             return std::nullopt;
         }
         return QString::fromStdString(std::string(inst->text_view()));
+    };
+    // logosd compares all but the state with the pin that was set before, the placement too.
+    ops.take = [ctl, verifiedViews, b1Mode = !m_uiViews.present](const InstallPlan& plan) {
+        TakeAnswer failed{.is = TakeAnswer::Is::Failed, .why = QStringLiteral("logosctl.sock is not available")};
+        if (!ctl || !plan.take) return failed;
+        TakeRequest request{plan.take->instance, plan.take->module, plan.package, plan.version, {}, plan.approved.valueRoot};
+        request.placement = QString::fromStdString(pinPlacement(plan.take->module, *verifiedViews, b1Mode));
+        const CtlReply rep = ctl->roundTrip(takeCommand(request), 120000);
+        if (rep.ok) {
+            const TakeAnswer answer = takeAnswerFrom(rep.result_cbor);
+            if (answer.isOwed) qInfo().noquote() << "LcnCoreRuntime: what" << plan.package << "stored is in place at its next start";
+            return answer;
+        }
+        qWarning().noquote() << "LcnCoreRuntime: upgrade-instance for" << plan.package << "from" << plan.take->instance << "-" << ctlReason(rep);
+        // No answer from logosd, or none that can be read, tells nothing of the move.
+        if (!rep.is_rc_error && !rep.is_refused) return TakeAnswer{};
+        failed.notNow = rep.is_rc_error && rep.rc_code == 8;
+        failed.why = ctlReason(rep);
+        return failed;
     };
     // [G1268, B1-C1, B1-C6, B1A-R1, P6-C8] Ordered D1 `configure-module-install`:
     //   - Linux Form A: view modules -> `qt-view-host`, `resource_folder`, `surface` -> `basecamp_shell`, `display`.

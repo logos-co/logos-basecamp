@@ -761,6 +761,7 @@ std::optional<DaemonInfo> DaemonCtlClient::daemonInfo(std::string* errorOut, int
         info.started_at_ms = v->arg();
     if (const Value* v = dec->find("socket"); v && v->is(Kind::Text))
         info.socket = std::string(v->text_view());
+    if (const Value* v = dec->find("kept_states"); v && v->is(Kind::Bool)) info.kept_states = v->as_bool();
     return info;
 }
 

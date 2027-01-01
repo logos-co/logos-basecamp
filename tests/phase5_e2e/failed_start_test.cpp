@@ -287,13 +287,29 @@ private slots:
     void anInstalledAppIsStoppedAndTheWayOutIsNamed_data() {
         QTest::addColumn<QString>("offered");   // the commitment of what a new install would bring
         QTest::addColumn<bool>("named");
-        QTest::newRow("another build") << QString(64, QLatin1Char('2')) << true;
-        QTest::newRow("the same build") << QString(64, QLatin1Char('1')) << false;
-        QTest::newRow("nobody can tell") << QString() << false;
+        QTest::addColumn<bool>("givesBack");   // logosd can give a new install what the app has stored
+        QTest::newRow("another build") << QString(64, QLatin1Char('2')) << true << false;
+        QTest::newRow("the same build") << QString(64, QLatin1Char('1')) << false << false;
+        QTest::newRow("nobody can tell") << QString() << false << false;
+        QTest::newRow("another build, which gets what is stored") << QString(64, QLatin1Char('2')) << true << true;
+        QTest::newRow("the same build, which would get it too") << QString(64, QLatin1Char('1')) << false << true;
     }
     void anInstalledAppIsStoppedAndTheWayOutIsNamed() {
         QFETCH(QString, offered);
         QFETCH(bool, named);
+        QFETCH(bool, givesBack);
+        if (givesBack) {   // as this logosd has said since it was met
+            m_manager.reset();
+            m_modules.reset();
+            m_logosd->keepsStates({});
+            logos::lcn::NodeConnectionConfig c;
+            c.mode = logos::lcn::NodeConnectionMode::ExternalLocal;
+            c.sessionDir = m_dir->path();
+            m_core = std::make_unique<logos::lcn::LcnCoreRuntime>(std::move(c));
+            m_core->start();
+            m_modules = std::make_unique<CoreModuleManager>(m_core.get());
+            m_manager = std::make_unique<UIPluginManager>(m_modules.get());
+        }
         const QString folder = m_dir->filePath(QStringLiteral("a/") + kView);
         QVERIFY(QDir().mkpath(folder));
         const auto put = [&folder](const char* name, const QByteArray& bytes) {
@@ -325,10 +341,14 @@ private slots:
         m_manager->loadUiModule(kApp);
         QTRY_COMPARE_WITH_TIMEOUT(notice.count(), 1, 60000);
         const QString said = notice.first().at(1).toString();
-        QVERIFY2(said.contains(named ? QStringLiteral(
-                     "cannot start here. Another build of it is available and may work. To get it, uninstall the app and install it again. "
-                     "What it has kept so far stays on this computer, but the new install starts without it.\n\nnotes_ui_backend did not start: ")
-                                     : QStringLiteral("Basecamp knows of no other build of it yet. Keep it installed")), qUtf8Printable(said));
+        const QString wanted =
+            named ? QStringLiteral("cannot start here. Another build of it is available and may work. To get it, uninstall the app and install it again. ")
+                        + (givesBack ? QStringLiteral("What it has stored stays on this computer, and the new install offers it back.")
+                                     : QStringLiteral("What it has kept so far stays on this computer, but the new install starts without it."))
+                        + QStringLiteral("\n\nnotes_ui_backend did not start: ")
+            : givesBack ? QStringLiteral("Basecamp knows of no other build of it yet.\n\nnotes_ui_backend did not start: ")
+                        : QStringLiteral("Basecamp knows of no other build of it yet. Keep it installed");
+        QVERIFY2(said.contains(wanted), qUtf8Printable(said));
         QCOMPARE(m_logosd->stopped(), std::vector{kInstance});   // before anybody is told
         m_manager->setPackageCoordinator(nullptr);
     }

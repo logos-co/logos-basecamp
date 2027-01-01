@@ -78,9 +78,10 @@ QString findLcnbdSchema(const PluginLoadRequest& request)
 
 #ifndef LOGOS_MOCK_BACKEND
 // What a person reads when a module that the app needs did not start. One that was built for another version of Logos Core never will. A new
-// install helps only when it brings another build, and it starts empty: the Runtime gives a removed instance's data to no other one. So
-// that is said, and nobody is told to remove an app for nothing.
-QString whyItCannotOpen(const PluginLoadRequest& request, const QString& module, const QString& why, bool madeForAnotherCore, bool anotherBuild)
+// install helps only when it brings another build. It starts empty where logosd cannot give it what the removed one stored (`givesBack`), and
+// that is said: nobody is told to remove an app for nothing.
+QString whyItCannotOpen(const PluginLoadRequest& request, const QString& module, const QString& why, bool madeForAnotherCore, bool anotherBuild,
+                        bool givesBack)
 {
     const bool backend = module == request.backendModule || module == request.backendInstance;
     const bool own = backend && request.ownBackend;
@@ -90,8 +91,11 @@ QString whyItCannotOpen(const PluginLoadRequest& request, const QString& module,
         !own ? QStringLiteral("This app needs %1, which was made for another version of Logos Core and cannot start here.").arg(called)
         : QStringLiteral("This app was made for another version of Logos Core and cannot start here. ")
               + (anotherBuild
-                     ? QStringLiteral("Another build of it is available and may work. To get it, uninstall the app and install it again. "
-                                      "What it has kept so far stays on this computer, but the new install starts without it.")
+                     ? QStringLiteral("Another build of it is available and may work. To get it, uninstall the app and install it again. ")
+                           + (givesBack ? QStringLiteral("What it has stored stays on this computer, and the new install offers it back.")
+                                        : QStringLiteral("What it has kept so far stays on this computer, but the new install starts without it."))
+                 : givesBack
+                     ? QStringLiteral("Basecamp knows of no other build of it yet.")
                      : QStringLiteral("Basecamp knows of no other build of it yet. Keep it installed until there is one: a new install starts "
                                       "without what the app has kept so far."));
     return words + QStringLiteral("\n\n%1 did not start: %2").arg(called, why);
@@ -345,7 +349,7 @@ void PluginLoader::loadCoreDependencies(const PluginLoadRequest& request)
                 message = why;
             else if (!why.isEmpty())
                 message = whyItCannotOpen(request, failedDependency, why, lcn->wasMadeForAnotherCore(failedDependency),
-                                          lcn->isAnotherBuildOffered(failedDependency));
+                                          lcn->isAnotherBuildOffered(failedDependency), lcn->givesKeptStatesBack());
 #endif
             emit pluginLoadFailed(request.name, message);
         });

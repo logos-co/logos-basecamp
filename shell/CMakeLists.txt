@@ -127,6 +127,8 @@ add_library(basecamp_shell SHARED
     ../app/lcn/ViewPairs.cpp
     ../app/lcn/BuiltInPairs.h
     ../app/lcn/BuiltInPairs.cpp
+    ../app/lcn/KeptState.h
+    ../app/lcn/KeptState.cpp
     ../app/lcn/StoreOrder.h
     ../app/lcn/StoreOrder.cpp
     ../app/lcn/ModuleList.h

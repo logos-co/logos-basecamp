@@ -178,12 +178,14 @@ app only asks** (`app/lcn/StoreOrder.{h,cpp}`):
    if the request was withdrawn or expired while the user was deciding (or if the listing fails), nothing is changed
    and the user is informed.
 4. On approval, `StoreOrder` installs via `lcn_call`, verifies that the installed commitment matches what the sheet
-   showed (rolling back on mismatch), pins the module with `expected_manifest_root`, creates the instance, writes
+   showed (rolling back on mismatch), pins the module with `expected_manifest_root`, creates the instance (or has
+   `logosd` make it with what the app stored before it was removed, if the person chose that on the sheet), writes
    protected `resource_folder` config via `configure-module-install`, and grants provider access.
 5. `ConfirmationQueue` serializes package mutations so only one store change runs at a time, supporting ticketed
    follow-up approvals (`PlanBasis`) re-validated on a fresh installed-package read before execution.
 6. Uninstalls follow `UninstallOrder` (stopping real instances in dependency order before removing the package).
-   In-place upgrades that would discard app data are refused until state-preserving upgrades land in core.
+   In-place upgrades are refused until they keep the app's data. What an uninstalled app has stored stays; where
+   `logosd` has `kept-states` and `upgrade-instance`, the next install of the app offers it back.
 
 ---
 

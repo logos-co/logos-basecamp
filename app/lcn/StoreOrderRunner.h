@@ -49,6 +49,11 @@ public:
     QString packageOf(const QString& id) const { return m_plans.value(id).package; }
     // The signer the inspection verified, for the sheet (Fable's F7); empty when there is none.
     QByteArray signerOf(const QString& id) const { return m_plans.value(id).signer; }
+    // What the app stored before, for the sheet.
+    KeptOffer keptOf(const QString& id) const { return m_plans.value(id).kept; }
+    // What the person chose of it, the instance of one of its choices; empty: the app starts empty. False, and the request is not prepared
+    // any more, when it was not offered: an install without the data is not what the person said yes to.
+    bool chooseKept(const QString& id, const QString& instance);
     // The person approved: the store step for what was inspected. False when `id` was not prepared.
     bool runApproved(const QString& id, std::function<void(const InstallOutcome&)> done);
     // Denied, withdrawn or expired: nothing is done for it. A store step already running goes on.

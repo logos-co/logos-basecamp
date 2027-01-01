@@ -70,6 +70,7 @@ class SheetGate;
 }
 namespace logos::lcn {
 struct CatalogueOffer;
+struct KeptOffer;
 class StoreOrderRunner;
 }
 
@@ -339,6 +340,10 @@ public slots:
                                            const QVariantMap& optionalPins);
     Q_INVOKABLE void confirmInstallGate(const QString& requestId, const QString& name, const QStringList& optionalNames = {}, const QVariantMap& optionalVersionPins = {}, bool trustPublishers = false);
     Q_INVOKABLE void cancelInstallGate(const QString& name);
+    // What the app of this confirmation stored before, and what the person chose of it, told before the Yes. Not for QML.
+    logos::lcn::KeptOffer keptOf(const QString& requestId) const;
+    void chooseKept(const QString& requestId, const QString& instance);
+    bool givesKeptStatesBack() const;
 
     // Launches an installed app, or asks App Manager for it — delegated to
     // PackageCoordinator.
