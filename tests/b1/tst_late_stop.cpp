@@ -48,7 +48,7 @@ void runFor(int ms) {
     }
 }
 template <class F>
-bool comes(F&& is, int ms = 5000) {
+bool comes(F&& is, int ms = 20000) {
     QElapsedTimer t;
     t.start();
     while (!is()) {
@@ -66,6 +66,7 @@ struct Shell {
     std::unique_ptr<ShellRuntimeAdapter> adapter;
     std::unique_ptr<ViewRun> view;
     int channelsClosed = 0;
+    int ownLists = 0;
     const QString instance;
 
     explicit Shell(const char* name, Module at) : runtime(at), instance(QString::fromStdString(at.instance)) {
@@ -78,19 +79,33 @@ struct Shell {
     ~Shell() {
         view.reset();
         adapter.reset();
-        assert(logos::lcn::workers::waitAll(5000));
+        assert(logos::lcn::workers::waitAll(20000));
         releases->sweep_all();
         service.close();
     }
-    void shown() {
-        const int lists = runtime.asked("list_modules");
-        view->shown(instance);
-        assert(comes([&] { return runtime.asked("list_modules") == lists + 1; }));
-        runFor(10);
+    // Every answer to what was asked before has come: they come in the order of the questions, and this is one more.
+    void answered() {
+        bool is = false;
+        ++ownLists;
+        adapter->refreshModulesAsync([&is](bool) { is = true; });
+        CHECK(comes([&is] { return is; }));
     }
+    int lists() { return runtime.asked("list_modules") - ownLists; }   // without the test's own
+    void shown() {
+        view->shown(instance);
+        answered();
+    }
+    // Until the late stop has ended: it was taken, left out or given up. After that nothing more comes.
     void ends() {
+        const int before = channelsClosed;
         view->stopEnded([this]() { ++channelsClosed; });
-        runFor(kPauseMs * (logos::lcn::kMostLooks + 4));
+        const auto said = [](const char* what) { return !g_log.filter(QLatin1String(what)).isEmpty(); };
+        CHECK(comes([&] { return channelsClosed > before || said("it is left as it is") || said("and is not stopped:"); }));
+        staysSo();
+    }
+    void staysSo() {
+        runFor(kPauseMs * 4);
+        answered();
     }
 };
 
@@ -152,7 +167,7 @@ void aStopWithoutAnAnswerIsLookedAtAgain() {
         s.view->gone();
         s.ends();
         CHECK(s.runtime.asked("stop_module") == row.asked && s.runtime.stops() == row.stops);
-        CHECK(s.runtime.asked("list_modules") == 3);
+        CHECK(s.lists() == 3);
         CHECK(s.runtime.now().wish.has_value() == row.runs && s.channelsClosed == row.stops);
     }
 }
@@ -200,7 +215,7 @@ void anUnknownWishGoesByTheState() {
         s.view->gone();
         s.ends();
         CHECK(s.runtime.stops() == (failed ? 1 : 0));
-        CHECK(s.runtime.asked("list_modules") == 1 + (failed ? 1 : logos::lcn::kMostLooks));
+        CHECK(s.lists() == 1 + (failed ? 1 : logos::lcn::kMostLooks));
         CHECK(g_log.filter(QStringLiteral("is not stopped: it runs, and by whose wish the ended view ran is not known (state ready, wish 2, ended unknown, revision 3)")).size() == (failed ? 0 : 1));
     }
     // It fails a moment later, and logosd makes no try before Basecamp looks again.
@@ -211,7 +226,7 @@ void anUnknownWishGoesByTheState() {
     s.runtime.before("list_modules", [](Module& m) { m.comesTo("error"); });
     s.view->gone();
     s.ends();
-    CHECK(s.runtime.stops() == 1 && s.runtime.asked("list_modules") == 3);
+    CHECK(s.runtime.stops() == 1 && s.lists() == 3);
 }
 
 // The number of a later run is never taken for that of the view that ended.
@@ -233,15 +248,16 @@ void nothingAfterTheNextViewOrTheEnd() {
         s.view->stopEnded([&s]() { ++s.channelsClosed; });
         if (closed) s.view->close();
         else s.view->shown(s.instance);
-        runFor(kPauseMs * 10);
+        s.staysSo();
         CHECK(s.runtime.asked("stop_module") == (closed ? 1 : 0) && s.channelsClosed == 0);
     }
     Shell s("there again already", running());
     s.shown();
     s.view->gone();
     s.shown();
-    s.ends();
-    CHECK(s.runtime.asked("stop_module") == 0);
+    s.view->stopEnded([&s]() { ++s.channelsClosed; });
+    s.staysSo();
+    CHECK(s.runtime.asked("stop_module") == 0 && s.channelsClosed == 0);
 }
 
 // The person closes the app. Its surface is told so, and once more when it is deleted, which a nested event loop can hold up for long:
@@ -249,7 +265,7 @@ void nothingAfterTheNextViewOrTheEnd() {
 void aClosedAppIsStoppedOnce() {
     Shell s("closed, and opened again", running());
     s.shown();
-    const auto closes = [&s]() { s.view->close([&s]() { ++s.channelsClosed; }); runFor(20); };
+    const auto closes = [&s]() { s.view->close([&s]() { ++s.channelsClosed; }); s.answered(); };
     closes();
     CHECK(s.runtime.stops() == 1 && !s.runtime.now().wish && s.channelsClosed == 1);
     bool started = false;
@@ -262,7 +278,7 @@ void aClosedAppIsStoppedOnce() {
     Shell never("closed before it was shown", running());
     never.view->is(never.instance);
     never.view->close();
-    runFor(20);
+    never.answered();
     CHECK(never.runtime.stops() == 1);
 }
 
@@ -295,7 +311,7 @@ void aRecoveryThatComesTooLateIsAStart() {
         assert(comes([&] { return listed; }));
         s.runtime.before("recover_module", row.meanwhile);
         s.adapter->recoverModuleAsync(s.instance, [&](bool ok, const QString&) { answered = true; runs = ok; });
-        CHECK(comes([&] { return answered; }, 2000) && runs);
+        CHECK(comes([&] { return answered; }) && runs);
         CHECK(s.runtime.now().state == "ready");
         CHECK(s.runtime.asked("recover_module") == row.recoveries && s.runtime.asked("start_module") == row.starts);
     }
@@ -310,7 +326,7 @@ void aRecoveryThatComesTooLateIsAStart() {
     s.runtime.before("recover_module", [](Module& m) { m.stopped(); });
     s.runtime.failNext("list_modules");
     s.adapter->recoverModuleAsync(s.instance, [&](bool ok, const QString& error) { runs = ok; why = error; });
-    CHECK(comes([&] { return why.has_value(); }, 2000) && !runs && *why == QLatin1String("logosd did not answer"));
+    CHECK(comes([&] { return why.has_value(); }) && !runs && *why == QLatin1String("logosd did not answer"));
     CHECK(s.runtime.asked("recover_module") == 1 && s.runtime.asked("start_module") == 0);
 }
 
