@@ -2827,6 +2827,38 @@ StoreOps LcnCoreRuntime::storeOps() const {
         }
         return false;
     };
+    ops.instancesOf = [this, ctl](const QString& module, QString* err) -> std::optional<std::vector<LeftInstance>> {
+        std::string why;
+        const auto info = ctl ? ctl->daemonInfo(&why, 5000) : std::nullopt;
+        if (!info) setErr(err, QString::fromStdString(why));
+        const auto records = info ? logos::lcn::allModuleRecords(modulePagesOf(ctl, 10000), module, err) : std::nullopt;
+        if (!records) return std::nullopt;
+        std::vector<LeftInstance> out;
+        for (const Value& item : *records) {
+            const auto read = logos::qt::CborVariantCodec::fromCbor(item);
+            const QVariantMap record = read ? read->toMap() : QVariantMap();
+            if (record.value(QStringLiteral("module")).toString() != module) continue;
+            const QString instance = record.value(QStringLiteral("instance")).toString();
+            const QVariantMap says = executionSummary(ctl, runtimeInstanceId(), instance, err);
+            if (says.isEmpty()) return std::nullopt;
+            const QVariantMap package = says.value(QStringLiteral("selection")).toMap().value(QStringLiteral("package")).toMap();
+            const auto is = [](const QVariantMap& in, const char* name, const char* word) { return in.value(QLatin1String(name)).toString() == QLatin1String(word); };
+            out.push_back({.instance = instance,
+                           .package = package.value(QStringLiteral("package")).toString(),
+                           .version = package.value(QStringLiteral("version")).toString(),
+                           // A logosd that gives back what an app stored may have put it in here, and does not say yet whether it has.
+                           .isUntouched = !info->kept_states && is(says.value(QStringLiteral("execution")).toMap(), "intent", "uninitialized")
+                               && is(says, "state", "unloaded") && is(says, "realization", "absent"),
+                           .revision = executionNumber(says, "revision").value_or(0)});
+        }
+        return out;
+    };
+    ops.retireAt = [this, ctl](const QString& instance, std::uint64_t revision, QString* err) {
+        const QString here = runtimeInstanceId();
+        if (ctl && !here.isEmpty()) return retireInstance(*ctl, here, instance, revision, err);
+        setErr(err, kNoAnswerYet);
+        return false;
+    };
     ops.create = [ctl](const QString& module, const QString& requestKey,
                        QString* err) -> std::optional<QString> {
         if (!ctl) {

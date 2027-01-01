@@ -76,6 +76,7 @@ struct FakeNode {
     QString failCreate, failConfigure;   // the create or the configuration of this module fails
     QString grantsError, retireError;    // step 6, or a retirement while it is taken back, fails with this
     QMap<QString, QString> live;  // the instances there are, by module
+    QMap<QString, std::vector<LeftInstance>> read;   // what one reading says of a module's instances; nothing: it cannot be read
     std::vector<TakeAnswer> takes;   // what `upgrade-instance` answers, one after the other
     int madeBy = 0;                  // the how-manieth of them has made the instance, whatever it says
     // The package's installed versions before the install; nullopt: the list cannot be read.
@@ -188,6 +189,14 @@ struct FakeNode {
             };
             u.removePackage = o.remove;
             o.takeBack = u;
+            o.instancesOf = [this](const QString& m, QString* err) -> std::optional<std::vector<LeftInstance>> {
+                *err = QStringLiteral("every worker is busy");
+                return read.contains(m) ? std::optional(read.value(m)) : std::nullopt;
+            };
+            o.retireAt = [this, retire = u.retire](const QString& i, std::uint64_t revision, QString* err) {
+                calls << QStringLiteral("at revision %1").arg(revision);
+                return retire(i, err);
+            };
             o.admitViews = [this](const InstallPlan& p, const QMap<QString, QString>& created, QString* err) {
                 calls << QStringLiteral("admit %1").arg(created.value(QStringLiteral("chat_ui_backend")));
                 admittedFor = p;
@@ -249,6 +258,10 @@ private slots:
     void aMoveThatIsNotKnownToHaveFailedKeepsEverything();
     void aFailureAfterAMoveTakesBackTheInstanceAndNotTheData();
     void onlyAStateThatTheSheetOfferedIsTaken();
+    void anInstallGoesOnOverWhatAStoppedOneLeft();
+    void nothingElseIsTakenForWhatAStoppedInstallLeft_data();
+    void nothingElseIsTakenForWhatAStoppedInstallLeft();
+    void whatIsLeftAndCannotGoStays();
 };
 
 void TestStoreOrder::approvedInstallGoesInOrder() {
@@ -1146,6 +1159,88 @@ void TestStoreOrder::onlyAStateThatTheSheetOfferedIsTaken() {
     QVERIFY(!o.ok && o.removedAgain);
     QCOMPARE(n.calls, (QStringList{"list chat_ui@1.2.0", "install chat_ui@1.2.0", "remove chat_ui@1.2.0"}));
     QCOMPARE(noticeOf(o).message, QStringLiteral("chat_ui was not set up. What chat_ui stored before cannot be used by this install: it does not fit this package."));
+}
+
+// [G1507] The package is there, and its backend has an instance that nobody ever started: the install before this one stopped there.
+static FakeNode halfSetUp() {
+    FakeNode n;
+    n.shared = true;
+    n.modules = {QStringLiteral("chat_ui_backend"), QStringLiteral("chat_ui_view")};
+    n.installedBefore = record(QStringLiteral("chat_ui"), QStringLiteral("1.2.0"), hex('a', 32));
+    n.versionsBefore = QStringList{QStringLiteral("1.2.0")};
+    n.live.insert(QStringLiteral("chat_ui_backend"), QStringLiteral("m-old"));
+    n.read.insert(QStringLiteral("chat_ui_backend"), {{.instance = QStringLiteral("m-old"), .package = QStringLiteral("chat_ui"),
+                                                       .version = QStringLiteral("1.2.0"), .isUntouched = true, .revision = 7}});
+    return n;
+}
+
+void TestStoreOrder::anInstallGoesOnOverWhatAStoppedOneLeft() {
+    FakeNode n = halfSetUp();
+    const InstallOutcome o = runApprovedInstall(n.ops(), plan());
+    QVERIFY2(o.ok, qUtf8Printable(o.message));
+    // The old instance goes as at an uninstall, without the stop that would end its being untouched, and the package stays.
+    QCOMPARE(n.calls.mid(1, 5), (QStringList{QStringLiteral("unconfigure chat_ui_backend"), QStringLiteral("revoke m-old chat_ui"),
+                                             QStringLiteral("unpin chat_ui_backend"), QStringLiteral("at revision 7"), QStringLiteral("retire m-old")}));
+    QCOMPARE(n.calls.at(6), QStringLiteral("pin chat_ui_backend chat_ui@1.2.0"));
+    QCOMPARE(n.calls.filter(QStringLiteral("create ")).size(), 2);
+    QVERIFY(n.calls.filter(QStringLiteral("stop ")).isEmpty() && n.calls.filter(QStringLiteral("remove ")).isEmpty());
+    QVERIFY(!o.instances.values().contains(QStringLiteral("m-old")));
+}
+
+void TestStoreOrder::nothingElseIsTakenForWhatAStoppedInstallLeft_data() {
+    using Change = std::function<void(FakeNode&)>;
+    QTest::addColumn<Change>("change");
+    QTest::addColumn<QString>("says");
+    const auto setUp = QStringLiteral("chat_ui is set up already, and nothing was changed.");
+    const auto first = [](auto change) { return Change([change](FakeNode& n) { change(n.read[QStringLiteral("chat_ui_backend")].front()); }); };
+    QTest::newRow("its instance ran, or was stopped") << first([](LeftInstance& i) { i.isUntouched = false; }) << setUp;
+    QTest::newRow("its instance came with another version") << first([](LeftInstance& i) { i.version = QStringLiteral("1.1.0"); }) << setUp;
+    QTest::newRow("its instance came with another package") << first([](LeftInstance& i) { i.package = QStringLiteral("notes_ui"); }) << setUp;
+    QTest::newRow("its instance came with none") << first([](LeftInstance& i) { i.package.clear(); i.version.clear(); }) << setUp;
+    QTest::newRow("a second instance of the module ran") << Change([](FakeNode& n) {
+        auto& all = n.read[QStringLiteral("chat_ui_backend")];
+        all.push_back(all.front());
+        all.back().instance = QStringLiteral("m-second");
+        all.back().isUntouched = false;
+    }) << setUp;
+    QTest::newRow("the view has an instance as well") << Change([](FakeNode& n) {
+        n.live.insert(QStringLiteral("chat_ui_view"), QStringLiteral("m-view"));
+        n.read.insert(QStringLiteral("chat_ui_view"), n.read.value(QStringLiteral("chat_ui_backend")));
+    }) << setUp;
+    QTest::newRow("the package was not there") << Change([](FakeNode& n) {
+        n.installedBefore = QJsonObject{};
+        n.versionsBefore = QStringList{};
+        n.installedSigner.clear();
+    }) << QStringLiteral("chat_ui is running already");
+    QTest::newRow("it could not be read") << Change([](FakeNode& n) { n.read.clear(); }) << QStringLiteral("cannot be set up: every worker is busy");
+}
+
+void TestStoreOrder::nothingElseIsTakenForWhatAStoppedInstallLeft() {
+    QFETCH(std::function<void(FakeNode&)>, change);
+    QFETCH(QString, says);
+    FakeNode n = halfSetUp();
+    change(n);
+    const InstallOutcome o = runApprovedInstall(n.ops(), plan());
+    QVERIFY(!o.ok);
+    QVERIFY2(o.message.contains(says), qUtf8Printable(o.message));
+    for (const char* written : {"unconfigure ", "revoke ", "unpin ", "retire ", "pin ", "create ", "stop "})
+        QVERIFY2(n.calls.filter(QRegularExpression(QLatin1Char('^') + QLatin1String(written))).isEmpty(), written);
+}
+
+void TestStoreOrder::whatIsLeftAndCannotGoStays() {
+    FakeNode n = halfSetUp();
+    n.retireError = QStringLiteral("it has changed meanwhile");
+    InstallOutcome o = runApprovedInstall(n.ops(), plan());
+    QVERIFY(!o.ok);
+    QVERIFY2(o.message.startsWith(QStringLiteral("chat_ui 1.2.0 was not set up: what was left of an earlier try could not be taken away: ")) &&
+             o.message.contains(QStringLiteral("it has changed meanwhile")), qUtf8Printable(o.message));
+    QCOMPARE(n.live.value(QStringLiteral("chat_ui_backend")), QStringLiteral("m-old"));
+    QVERIFY(n.calls.filter(QStringLiteral("create ")).isEmpty() && n.calls.filter(QStringLiteral("remove ")).isEmpty());
+    // Nothing stopped it, so the next try takes it for what it is.
+    QVERIFY(n.calls.filter(QStringLiteral("stop ")).isEmpty());
+    n.retireError.clear();
+    o = runApprovedInstall(n.ops(), plan());
+    QVERIFY2(o.ok, qUtf8Printable(o.message));
 }
 
 QTEST_MAIN(TestStoreOrder)

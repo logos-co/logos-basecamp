@@ -108,6 +108,38 @@ private slots:
         QCOMPARE(ops.hasInstance(plan.take->module, &err).value_or(false), true);
     }
 
+    // [G1507] What the install asks of an instance that a stopped one may have left. It goes only as it was when it was looked at.
+    void whatAStoppedInstallLeftIsReadAtOnce() {
+        const StoreOps ops = m_core->storeOps();
+        const QString module = QStringLiteral("half_backend");
+        QString err;
+        QVERIFY(ops.instancesOf(module, &err).value().empty());
+        m_logosd->addInstance("m-1", "half_backend", "half_app", "4.0.0");
+        m_logosd->addInstance("m-2", "other_backend");
+        auto left = ops.instancesOf(module, &err).value();
+        QCOMPARE(left.size(), std::size_t(1));
+        QVERIFY(left[0].instance == QLatin1String("m-1") && left[0].package == QLatin1String("half_app") && left[0].version == QLatin1String("4.0.0"));
+        QVERIFY(left[0].isUntouched && ops.instancesOf(QStringLiteral("other_backend"), &err).value().at(0).package.isEmpty());
+
+        // It may have been given what the app stored before.
+        m_logosd->keepsStates({});
+        QVERIFY(!ops.instancesOf(module, &err).value().at(0).isUntouched);
+
+        // Somebody starts it: it stays.
+        m_logosd->beforeNext("retire_module", "half_backend", /*byCommand=*/true);
+        QVERIFY(!ops.retireAt(left[0].instance, left[0].revision, &err));
+        QCOMPARE(err, QStringLiteral("it has changed meanwhile"));
+        left = ops.instancesOf(module, &err).value();
+        QVERIFY(!left[0].isUntouched && m_logosd->retired().empty());
+        QVERIFY(ops.retireAt(left[0].instance, left[0].revision, &err));
+        QVERIFY(m_logosd->retired() == std::vector<std::string>{"m-1"});
+
+        for (const char* fails : {"daemon-info", "list_modules", "get_execution_summary"}) {
+            m_logosd->noAnswerTo(fails, false);
+            QVERIFY2(!ops.instancesOf(QStringLiteral("other_backend"), &err), fails);
+        }
+    }
+
     void eachAnswerOfTheMove() {
         using Is = TakeAnswer::Is;
         m_logosd->keepsStates({});

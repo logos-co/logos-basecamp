@@ -46,6 +46,7 @@
 #include <QStringList>
 #include <QVariantList>
 
+#include <cstdint>
 #include <functional>
 #include <optional>
 
@@ -143,6 +144,16 @@ struct InstallPlan {
     std::optional<KeptState> take;  // what the person chose of it; none: the app starts empty
 };
 
+// An instance of one of the package's modules, as one reading of it says.
+struct LeftInstance {
+    QString instance;
+    QString package;   // that it was made from, and the version; empty: from none
+    QString version;
+    // It has nothing of its own: no start of it was ever asked for, it was not stopped, and it did not take over what the app stored before.
+    bool isUntouched = false;
+    std::uint64_t revision = 0;
+};
+
 // The calls the store step makes, so tests can stand in for logosd. Each returns false or nullopt,
 // with `err` set, when it fails.
 struct StoreOps {
@@ -178,6 +189,10 @@ struct StoreOps {
     std::function<bool(const QString& module, QString* err)> clearPin;
     // Whether any instance of `module` exists (the Runtime's module records).
     std::function<std::optional<bool>(const QString& module, QString* err)> hasInstance;
+    // The instances of `module`, for an install that goes on over what a stopped one left (G1507); nullopt when one cannot be read.
+    std::function<std::optional<std::vector<LeftInstance>>(const QString& module, QString* err)> instancesOf;
+    // logosctl.sock `rc retire_module`, of the instance as it was at `revision`: one that was started since stays.
+    std::function<bool(const QString& instance, std::uint64_t revision, QString* err)> retireAt;
     // logosctl.sock `rc create_module` `{request_key, module}`: the new instance's id.
     std::function<std::optional<QString>(const QString& module, const QString& requestKey, QString* err)> create;
     // logosctl.sock `upgrade-instance` from `plan.take`, once.

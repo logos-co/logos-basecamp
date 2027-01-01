@@ -918,7 +918,7 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
   old one.
 - **Status:** built. Not run on Windows yet.
 
-### G1507: A package that the shell does not show as an app can be uninstalled
+### G1507: What an install that stopped in between leaves can be finished or uninstalled
 - **Kind:** IMPL-DECISION · **Specs:** `PACKAGE MANAGER` §15 (`list_installed_packages`: `identity`, the highest version of a name first;
   `remove_package`: `package-in-use`), §11 (`resolved_package_dependency`),
   `RUNTIME` §9.3.2 (`module_record` has no package; `91b1e4cd`)
@@ -940,8 +940,16 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
   - **Of several packages that go together, one that needs another goes before it.**
   - **Of two installed versions the highest goes,** as with the apps that the shell shows. The Runtime's list does not say which version an
     instance came from. So the instances that go are those of the modules that this version declares, whichever version they run.
-- **Limits:** an app whose install stopped in between still cannot be opened or finished from the shell; the person can uninstall it and install
-  it again. After an uninstall of the higher of two versions, the lower one is installed without an instance. That another package needs
+  - **An install goes on over what a stopped one left.** Where some of the package's modules have an instance and others have none, what is there
+    is taken away first, in the order of an uninstall, and then the install makes all of them as always. So all get the pin and the permissions
+    that the person agreed to now. An instance goes only if the Runtime says of it, in one reading, that it was made from this package
+    and version, that no start of it was ever asked for, and that it is not loaded; and it goes at the revision of that reading, so one that
+    somebody starts in between stays. Everything else is refused as before: a whole app, one that ran, one of another version. There is no stop
+    in it, since a stopped instance could not be told from one that ran.
+  - **With a `logosd` that gives back what an app stored (G1508) it is refused as well,** until that says whether an instance has taken something
+    over: the new install would begin empty.
+- **Limits:** an app whose install stopped in between still cannot be opened or finished from the shell, unless somebody asks for the same
+  install again. After an uninstall of the higher of two versions, the lower one is installed without an instance. That another package needs
   this one is said after the person's yes and not in the sheet: said before it, each app that asks could learn what is installed. Of two
   versions neither can be uninstalled while another package needs one of them.
 - **Verification:** `unread_packages_test` (in `phase5-e2e-test`) with a played `logosd` and `lcn_call`, `uninstall_order_test` (in
