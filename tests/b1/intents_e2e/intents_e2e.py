@@ -1010,6 +1010,14 @@ def print_log(what):
         print(line[:400])
 
 
+refused_timers = set()   # what the logs of all sessions say of them
+
+
+def look_for_refused_timers():
+    """A session's log goes when the next one starts."""
+    refused_timers.update(line for line in shell_log().splitlines() if "Failed to create a precise timer" in line)
+
+
 def files_below(folder, *names):
     """The files there whose path has one of `names` in it. At times Windows does not list a folder that
     changes just then ("WinError 0"): that is said, not passed over."""
@@ -1020,6 +1028,7 @@ def files_below(folder, *names):
 
 def basecamp():
     """Basecamp, as by a click on its icon."""
+    look_for_refused_timers()
     run(APP + "/bin/LogosBasecamp" + EXE, "--session-dir", SESS, "--user-dir", USER, "--development-trust",
         "--timeout-ms", "60000", check=True, timeout=120)
 
@@ -2210,8 +2219,8 @@ def test():
     if WINDOWS:
         @step("Basecamp has not used up the 16 precise timers that Windows gives a process: a sheet's wait before a yes needs one")
         def _():
-            refused = [line for line in shell_log().splitlines() if "Failed to create a precise timer" in line]
-            assert not refused, (len(refused), refused[:5])
+            look_for_refused_timers()
+            assert not refused_timers, sorted(refused_timers)
 
 
 def main():
