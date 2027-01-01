@@ -709,8 +709,9 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
     a window that is in the taskbar stays there and asks, and the sheet comes when the person does: on X the window manager gives the keys to a
     window that leaves the taskbar (openbox does), Qt asks for them for every modal sheet, and on Wayland Qt hears of no taskbar. Until the person
     comes no other sheet opens by itself either. An app that asks meanwhile has the icon's mark and one message as with a hidden window, and its
-    question waits for the same 30 minutes; the person reads first what became of their Quit. On Windows a maximised window that
-    was closed meanwhile comes back in its normal size.
+    question waits for the same 30 minutes; the person reads first what became of their Quit. On Windows a window that was
+    maximised comes back then as an ordinary one. One that waited in the taskbar is as wide as the screen and has forgotten the size that it had
+    before it was maximised: the person maximises it again, or draws it to the size they want.
   - **Another start brings the window back.** The launcher sends the shell the plain link `basecamp://`, which `open_link` has always taken
     as "raise the window and nothing else". So there is no new method, and a shell of an older package understands it too. A web page can
     open that link as well, after its browser has asked: it brings the window back, as every `basecamp://` link does, and nothing else.
