@@ -993,7 +993,8 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
   is not told the folder.
 - **Not done:** the program's working folder stays as it is, since `logosd` sets it. Nothing is kept over a restart.
 - **Limits:** on Linux a folder that only `XDG_CONFIG_HOME` leads to is not found, since the window does not get that variable; the dialog then
-  starts in `~/Downloads`, or at home.
+  starts in `~/Downloads`, or at home. Whether the last folder is still there is asked on the window's thread: after a choice on a network drive
+  that stops answering, the next dialog waits for that drive.
 - **Verification:** `request_end_test` (in `phase5-e2e-test`), with Qt's own dialog. The systems' own dialogs get the same folder and are not
   tried.
 
