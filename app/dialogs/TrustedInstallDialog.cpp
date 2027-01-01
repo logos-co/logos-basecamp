@@ -136,23 +136,24 @@ TrustedInstallDialog::TrustedInstallDialog(const InstallDialogSpec& spec,
         layout->addWidget(makePlainLabel(body, box, QByteArray(prefix + "Body").constData()));
         root->addWidget(box);
     };
+    const QString onlyIf = (spec.finishesSetup ? QStringLiteral("Set it up") : QStringLiteral("Install it")) + QStringLiteral(" only if you trust its publisher completely.");
     if (spec.unsandboxedBackendNotice) {   // [O11, G1318] Windows does not hold an app's program back
         warn("trustedInstallWindowsUnsandboxed", QStringLiteral("Logos Basecamp cannot limit this app on Windows"),
              QStringLiteral(
                  "On Linux and macOS, Logos Basecamp limits what an app's program can reach. On Windows "
-                 "it cannot do that yet. If you install or update this app, its program can do everything "
+                 "it cannot do that yet. If you %1, its program can do everything "
                  "you can do on this computer: read and change your files, use the network, and control "
                  "other programs. That includes Logos Basecamp, its approvals and the passwords you type "
-                 "into it. Install it only if you trust its publisher completely."));
+                 "into it. %2").arg(spec.finishesSetup ? QStringLiteral("set this app up") : QStringLiteral("install or update this app"), onlyIf));
     }
     if (!spec.sharedWindowWhere.isEmpty()) {   // [G1476] its screen is a part of the window's program
         warn("trustedInstallSharedWindow", QStringLiteral("This app's screen runs inside Logos Basecamp"),
              QStringLiteral(
                  "%1 an app's screen is part of Logos Basecamp's own program, and Basecamp cannot limit it. "
-                 "If you install this app, its screen can do everything you can do on this computer: read and "
+                 "If you %2, its screen can do everything you can do on this computer: read and "
                  "change your files, use the network and control other programs. That includes Logos Basecamp "
-                 "itself: approving requests, installing apps and reading the passwords you type into it. "
-                 "Install it only if you trust its publisher completely.").arg(spec.sharedWindowWhere));
+                 "itself: approving requests, installing apps and reading the passwords you type into it. %3")
+                 .arg(spec.sharedWindowWhere, spec.finishesSetup ? QStringLiteral("set this app up") : QStringLiteral("install this app"), onlyIf));
     }
 
     if (!spec.requestedPermissions.isEmpty()) {

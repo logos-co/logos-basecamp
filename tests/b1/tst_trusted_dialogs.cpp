@@ -369,6 +369,23 @@ void testWindowsO11UnsandboxedNotice() {
         assert(dlg.findChild<QFrame*>(QStringLiteral("trustedInstallSharedWindowWarning")) == nullptr);
     }
 
+    // [G1507] An app whose install stopped in between is installed already: the warnings do not speak of installing it.
+    {
+        logos::dialogs::InstallDialogSpec d;
+        d.finishesSetup = true;
+        d.packageName = QStringLiteral("half_app");
+        d.version = QStringLiteral("0.2.0");
+        d.unsandboxedBackendNotice = true;
+        d.sharedWindowWhere = QStringLiteral("On Windows");
+        logos::dialogs::TrustedInstallDialog dlg(d, &parentWin, &table);
+        for (const char* name : {"trustedInstallWindowsUnsandboxedBody", "trustedInstallSharedWindowBody"}) {
+            const auto* body = dlg.findChild<QLabel*>(QLatin1String(name));
+            assert(body && body->text().contains(QStringLiteral("If you set this app up, its ")));
+            assert(body->text().endsWith(QStringLiteral(" Set it up only if you trust its publisher completely.")));
+            assert(!body->text().contains(QStringLiteral("nstall it")) && !body->text().contains(QLatin1Char('%')));
+        }
+    }
+
     // 3. [G1476] Where only the app's screen shares the window's program: nothing asks again before it opens, so the sheet
     //    says all that the screen can do. For an install and an update, and outside the publisher's words.
     for (const bool upgrade : {false, true}) {
