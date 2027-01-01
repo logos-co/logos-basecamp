@@ -316,6 +316,10 @@ void theShellEnds() {
 
 int main(int argc, char** argv) {
     QCoreApplication app(argc, argv);
+#if defined(_WIN32)
+    WSADATA wsa{};
+    assert(::WSAStartup(MAKEWORD(2, 2), &wsa) == 0);   // the played logosd opens its socket before the shell asks for one
+#endif
     theWindowGoesOn();
     whatWasNotSentNeverIs();
     whatWasSentIsCancelled();
