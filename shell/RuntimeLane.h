@@ -25,7 +25,8 @@ namespace logos::shell {
 
 struct LaneLimits {
     std::chrono::milliseconds answer{30'000};  // logosd's, from when the call was asked for
-    std::chrono::milliseconds grace{2'000};    // after that, for logosd's own word that it took too long
+    std::chrono::milliseconds grace{2'000};    // after that, for logosd's own word that it took too long; more than a twentieth of
+                                               // both together, for the timer may be that much early
     std::chrono::milliseconds least{2'000};    // with less than this left a call is not sent any more
 };
 

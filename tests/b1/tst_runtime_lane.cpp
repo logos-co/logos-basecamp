@@ -5,9 +5,11 @@
 #include "ShellRuntimeAdapter.h"
 #include "lcn/WorkerThreads.h"
 
+#include <QAbstractEventDispatcher>
 #include <QEventLoop>
 #include <QStringList>
 #include <QTemporaryDir>
+#include <QTimer>
 
 #include <iostream>
 #include <memory>
@@ -158,6 +160,27 @@ void anAnswerInTime() {
     CHECK(comes([&heard] { return !heard.isEmpty(); }));
     runFor(1100);
     CHECK(heard == QStringList{QStringLiteral("stopped")} && s.runtime.called("cancel") == 0);
+}
+
+// Windows gives a process 16 precise timers in all, and a sheet's wait before a yes needs one. So no call may hold one.
+void noCallHoldsAPreciseTimer() {
+    const auto precise = [] {
+        auto* all = QAbstractEventDispatcher::instance();
+        int n = 0;
+        for (QObject* of : all->findChildren<QObject*>())   // a QTimer::singleShot is a child of the dispatcher
+            for (const auto& timer : all->timersForObject(of)) n += timer.timerType == Qt::PreciseTimer;
+        return n;
+    };
+    Shell s("no precise timer");
+    const int before = precise();
+    QObject mine;
+    QTimer::singleShot(milliseconds(60'000), Qt::PreciseTimer, &mine, [] {});
+    CHECK(precise() == before + 1);   // it would be seen
+    QStringList heard;
+    for (int i = 0; i < 20; ++i) s.stop(heard);
+    CHECK(precise() == before + 1);
+    CHECK(comes([&heard] { return heard.size() == 20; }));
+    CHECK(precise() == before + 1);
 }
 
 // With hardly any of its time left a call is not sent.
@@ -324,6 +347,7 @@ int main(int argc, char** argv) {
     whatWasNotSentNeverIs();
     whatWasSentIsCancelled();
     anAnswerInTime();
+    noCallHoldsAPreciseTimer();
     aCallThatCameTooLateInTheLane();
     theOrderStays();
     theEventsComeFirst();

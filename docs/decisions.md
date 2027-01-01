@@ -1077,6 +1077,8 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
     so that the stop of an app still comes before its next start. The SDK's objects never leave that thread; the window holds numbers.
   - **Every call ends on this side.** `logosd` has 30 seconds from the click, as before, and two more go by for its own word that it took too long.
     Then the caller hears "logosd did not answer", once. What was not sent by then is never sent. Nor is a call with less than two seconds left.
+    The 32 seconds are kept by a coarse timer, which may be a twentieth early or late. Windows gives a process 16 precise ones in all. When each call held
+    one for its 32 seconds, they were gone after 16 calls, for the whole window: for what moves in it, and for the wait before a sheet takes a yes.
   - **What was sent is cancelled, and that does not undo it.** `logosd` may have begun with it. So the words never say that nothing was done, and
     the list of the modules that is read next shows what is so.
   - **A Quit gives its stops 10 seconds together.** Then it asks `daemon-info` once more, for at most 5 seconds. With an answer it goes on: an app that
@@ -1094,4 +1096,5 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
 - **Not done:** core's own limit for these waits is G1493. The SDK's `MODULE-KIT.md` tells a program with a window to use the calls that do not wait for
   an answer, and does not say that preparing and releasing one does.
 - **Verification:** `tst_runtime_lane` and `tst_shell_routes` (in `b1-unit-tests`), over a played Runtime of which each operation can be held. They cannot
-  show that the real `logosd` answers `daemon-info` while it stops an app slowly.
+  show that the real `logosd` answers `daemon-info` while it stops an app slowly. On Windows the last step of the apps test reads in the logs that no
+  precise timer was refused.

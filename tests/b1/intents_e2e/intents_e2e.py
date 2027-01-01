@@ -2092,6 +2092,12 @@ def test():
             ended_in_order(started_again)
             stop()
 
+    if WINDOWS:
+        @step("Basecamp has not used up the 16 precise timers that Windows gives a process: a sheet's wait before a yes needs one")
+        def _():
+            refused = [line for line in shell_log().splitlines() if "Failed to create a precise timer" in line]
+            assert not refused, (len(refused), refused[:5])
+
 
 def main():
     os.makedirs(WORK, exist_ok=True)

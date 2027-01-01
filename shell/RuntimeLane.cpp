@@ -201,8 +201,9 @@ RuntimeLane::Number RuntimeLane::call(std::string method, Bytes params, Answer t
     const Number number = ++m_last;
     m_calls.emplace(number, std::move(then));
     m_lane->put({Lane::Do::Call, number, std::move(method), std::move(params), Clock::now()});
-    // Whatever logosd does, and also when the lane never came to it.
-    QTimer::singleShot(m_limits.answer + m_limits.grace, Qt::PreciseTimer, this, [this, number] {
+    // Whatever logosd does, and also when the lane never came to it. The timer runs on after the answer, and Windows gives a process 16
+    // precise ones in all: with those a few calls would take them from everybody else in the window, the sheets' wait before a yes too.
+    QTimer::singleShot(m_limits.answer + m_limits.grace, Qt::CoarseTimer, this, [this, number] {
         if (!m_calls.contains(number)) return;
         if (!m_lane->takeBack(number)) m_lane->put({Lane::Do::Cancel, number});
         answer(number, logos::sdk::unexpected(noAnswer()));
