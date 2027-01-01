@@ -243,7 +243,8 @@ private:
     // which is the highest ([SPEC PM] list_installed_packages); the Runtime's list does not say which one an instance came from.
     QString installedVersion(const QString& name) const;
     // Why an uninstall of it cannot end well, by what is known now; empty: it can. The Package Manager refuses the removal of a package that
-    // another installed one needs ([SPEC PM] remove_package, `package-in-use`), and by then its instances would be gone (G1507).
+    // another installed one needs ([SPEC PM] remove_package, `package-in-use`), and by then its instances would be gone (G1507). It asks for
+    // the very version; here another version that is needed counts too.
     QString whyNotRemoved(const QString& name) const;
     // Unloads the package's app and modules, then uninstalls it in logosd's order
     // (LcnCoreRuntime::uninstallPackageOffThread, away from the GUI thread). `done(false, error)` when

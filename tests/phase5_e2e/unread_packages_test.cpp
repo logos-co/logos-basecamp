@@ -152,22 +152,19 @@ private slots:
         QTest::addColumn<QString>("instanceOf");
         QTest::addColumn<QStringList>("versions");
         QTest::addColumn<QStringList>("modules");
-        QTest::addColumn<QString>("needed");
         const QStringList app{"half_view", "half_backend"}, module{"half_module"};
-        QTest::newRow("an app: only its package is there") << QString() << QStringList{"2.1.0"} << app << QString();
-        QTest::newRow("an app: its backend is there too") << "half_backend" << QStringList{"2.1.0"} << app << QString();
-        QTest::newRow("a module that nobody has set up") << QString() << QStringList{"2.1.0"} << module << QString();
-        QTest::newRow("a module that is set up") << "half_module" << QStringList{"2.1.0"} << module << QString();
-        QTest::newRow("two versions: the first, which is the highest") << "half_module" << QStringList{"2.1.0", "2.0.0"} << module << QString();
-        QTest::newRow("two versions, and the other one is needed") << "half_module" << QStringList{"2.1.0", "2.0.0"} << module << "2.0.0";
+        QTest::newRow("an app: only its package is there") << QString() << QStringList{"2.1.0"} << app;
+        QTest::newRow("an app: its backend is there too") << "half_backend" << QStringList{"2.1.0"} << app;
+        QTest::newRow("a module that nobody has set up") << QString() << QStringList{"2.1.0"} << module;
+        QTest::newRow("a module that is set up") << "half_module" << QStringList{"2.1.0"} << module;
+        QTest::newRow("two versions: the first, which is the highest") << "half_module" << QStringList{"2.1.0", "2.0.0"} << module;
     }
     void aPackageThatIsNoAppHereIsUninstalled() {
         QFETCH(QString, instanceOf);
         QFETCH(QStringList, versions);
         QFETCH(QStringList, modules);
-        QFETCH(QString, needed);
         Shell s;
-        s.has(versions, modules, instanceOf, needed);
+        s.has(versions, modules, instanceOf);
         QCOMPARE(s.uninstalls({"half_app"}), QStringLiteral("done"));
         QCOMPARE(s.versionShown, QStringLiteral("2.1.0"));
         QVERIFY(s.lcnCall->removals() == std::vector<std::string>{"half_app 2.1.0"});
@@ -185,6 +182,8 @@ private slots:
         QTest::addColumn<QString>("needed");
         QTest::addColumn<QString>("says");
         QTest::newRow("another package needs it") << QStringList{"2.1.0"} << "2.1.0" << "half_app is needed by big_app. Nothing was removed.";
+        // Which version its instance runs is not known, and it would go with the free one.
+        QTest::newRow("another package needs its other version") << QStringList{"2.1.0", "2.0.0"} << "2.0.0" << "half_app is needed by big_app. Nothing was removed.";
         QTest::newRow("it is not installed") << QStringList{} << QString() << "half_app is not among the installed packages. Nothing was removed.";
     }
     void whatCannotBeRemovedIsNotTouched() {

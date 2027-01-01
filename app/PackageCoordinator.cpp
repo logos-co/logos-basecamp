@@ -34,10 +34,9 @@
 
 namespace {
 
-// A record of the Package Manager's, or a dependency in one: whether it is about this package in this version.
-bool isPackage(const QVariantMap& record, const QString& name, const QString& version) {
-    const QVariantMap identity = record.value(QStringLiteral("identity")).toMap();
-    return identity.value(QStringLiteral("package")).toString() == name && identity.value(QStringLiteral("version")).toString() == version;
+// What a record of the Package Manager's, or a dependency in one, is about: `package` or `version`.
+QString identityOf(const QVariant& record, const char* part) {
+    return record.toMap().value(QStringLiteral("identity")).toMap().value(QLatin1String(part)).toString();
 }
 
 // [IMPL] The pause before the installed packages are asked for again.
@@ -481,7 +480,7 @@ void PackageCoordinator::cascadeUnloadForPackage(const QString& moduleName,
             const QString version = installedVersion(moduleName);
             lcn->uninstallPackageOffThread(moduleName, version, this, [this, moduleName, version, done = std::move(done)](bool ok, const QString& error) {
                 // What is gone needs nothing any more, also before the list is read again.
-                if (ok) m_installedPackagesCache.removeIf([&](const QVariant& v) { return isPackage(v.toMap(), moduleName, version); });
+                if (ok) m_installedPackagesCache.removeIf([&](const QVariant& v) { return identityOf(v, "package") == moduleName && identityOf(v, "version") == version; });
                 done(ok, error);
             });
             return;
@@ -1106,10 +1105,8 @@ QString PackageCoordinator::installedVersion(const QString& name) const
 {
     const QString known = m_installedVersionByName.value(name);
     if (!known.isEmpty()) return known;
-    for (const QVariant& v : m_installedPackagesCache) {
-        const QVariantMap identity = v.toMap().value(QStringLiteral("identity")).toMap();
-        if (identity.value(QStringLiteral("package")).toString() == name) return identity.value(QStringLiteral("version")).toString();
-    }
+    for (const QVariant& v : m_installedPackagesCache)
+        if (identityOf(v, "package") == name) return identityOf(v, "version");
     return {};
 }
 
@@ -1118,18 +1115,15 @@ QString PackageCoordinator::whyNotRemoved(const QString& name) const
     // No package, whatever its own file says.
     if (m_installTypeByModule.value(name) == QLatin1String("embedded"))
         return QStringLiteral("%1 comes with Logos Basecamp and is not uninstalled").arg(name);
-    const QString version = installedVersion(name);
-    if (version.isEmpty())
+    if (installedVersion(name).isEmpty())
         return m_dependencyDataReady
                    ? QStringLiteral("%1 is not among the installed packages. Nothing was removed.").arg(name)
                    : QStringLiteral("Logos Basecamp does not know which version is installed. Nothing was removed; try again in a moment.");
+    // In any version: the instances go by the names of their modules, and one can run a version that stays and is needed.
     QStringList needing;
-    for (const QVariant& v : m_installedPackagesCache) {
-        const QVariantMap record = v.toMap();
-        for (const QVariant& needed : record.value(QStringLiteral("resolved_dependencies")).toList())
-            if (isPackage(needed.toMap(), name, version))
-                needing << record.value(QStringLiteral("identity")).toMap().value(QStringLiteral("package")).toString();
-    }
+    for (const QVariant& v : m_installedPackagesCache)
+        for (const QVariant& needed : v.toMap().value(QStringLiteral("resolved_dependencies")).toList())
+            if (identityOf(needed, "package") == name) needing << identityOf(v, "package");
     needing.removeDuplicates();
     return needing.isEmpty() ? QString() : QStringLiteral("%1 is needed by %2. Nothing was removed.").arg(name, needing.join(QStringLiteral(", ")));
 }

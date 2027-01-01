@@ -933,15 +933,17 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
     model go by is not changed: such a package is still no app that can be launched.
   - **What the Package Manager would refuse at the end does not begin.** The app is not closed, no instance is stopped or retired, and the
     person hears why and that nothing was removed: the installed packages have not been read yet, the package is not among them, or another
-    installed package needs it in this version. That is in the records too (`resolved_dependencies`). The uninstall order asks for the version
-    once more itself.
+    installed package needs it. That is in the records too (`resolved_dependencies`). The uninstall order asks for the version once more itself.
+  - **Needed in any version counts.** The Package Manager refuses only the removal of the very version that is needed. But the instances go by
+    the names of their modules, so the uninstall of a free version would take the instance that runs the needed one.
   - **A built-in app is no package,** whatever its own file says. It is refused as before, but it is not closed any more.
   - **Of several packages that go together, one that needs another goes before it.**
   - **Of two installed versions the highest goes,** as with the apps that the shell shows. The Runtime's list does not say which version an
     instance came from. So the instances that go are those of the modules that this version declares, whichever version they run.
 - **Limits:** an app whose install stopped in between still cannot be opened or finished from the shell; the person can uninstall it and install
   it again. After an uninstall of the higher of two versions, the lower one is installed without an instance. That another package needs
-  this one is said after the person's yes and not in the sheet: said before it, each app that asks could learn what is installed.
+  this one is said after the person's yes and not in the sheet: said before it, each app that asks could learn what is installed. Of two
+  versions neither can be uninstalled while another package needs one of them.
 - **Verification:** `unread_packages_test` (in `phase5-e2e-test`) with a played `logosd` and `lcn_call`, `uninstall_order_test` (in
   `unit-tests`). Both are red with the uninstall of before.
 - **Status:** built. Not run on Linux and Windows yet.
