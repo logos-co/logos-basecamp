@@ -31,11 +31,11 @@
 
     # Logos Core (C1 + C2 + C3 + G1248 + WS6-1 direct_static + Stage R-A view-host-sandbox removal).
     logos-core-nim = {
-      url = "github:logos-co/logos-core-nim/02f2e6a3014244d39d990e403c9d66acaab72bb1";
+      url = "github:logos-co/logos-core-nim/79721e63b8f2967d923bfa21fed11a4c7e62d386";
     };
 
     logosd-nim = {
-      url = "github:logos-co/logosd-nim/e19695061158b27af012804d897c1b242f1e935f";
+      url = "github:logos-co/logosd-nim/58cb9c43a3221fa987607bdb87d313bd51778ca3";
       inputs.logos-core-nim.follows = "logos-core-nim";
     };
 
