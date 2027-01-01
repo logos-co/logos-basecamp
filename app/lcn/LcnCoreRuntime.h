@@ -159,7 +159,7 @@ public:
     // An answer that comes from now on is dropped.
     void endAsking();
     // Whether this node's own settings say that it has a Package Manager, whether or not one answers.
-    bool hasPackageManager() const { return m_uiViews.packageManager; }
+    bool hasPackageManager() const { return uiViews()->packageManager; }
     QStringList knownModules() const override;
     QStringList loadedModules() const override;
     // Whether an instance of `module` runs, whatever the instance is called.
@@ -244,7 +244,7 @@ public:
 
     // ── Per-app views ([G967 on]; plan §2.2, §2.5) ───────────────────────
     // The session's `ui_views` settings, read from its daemon-config at connect.
-    const UiViewsSettings& uiViews() const { return m_uiViews; }
+    std::shared_ptr<const UiViewsSettings> uiViews() const;   // on any thread
     // logosd's pairs and in-process marks (`view-pairs` on logosctl.sock), asked each time.
     std::optional<ViewPairsSnapshot> viewPairs(QString* errorOut = nullptr) const;
     // Tests swap where the pairs come from; null puts back logosd's control socket.
@@ -400,6 +400,7 @@ private:
     // The config's, for any thread: a switch of the node replaces them under a reading.
     std::shared_ptr<const logos::builtin::InstanceNames> names() const;
     void keepNames(logos::builtin::InstanceNames names);
+    void keepUiViews(UiViewsSettings settings);
     QStringList namesIn(const ModuleRows& rows, bool runningOnly) const;
     static bool runsIn(const ModuleRows& rows, const QString& module);
     QString infoOf(const ModuleRows& rows) const;
@@ -434,7 +435,6 @@ private:
     std::unique_ptr<DaemonCtlClient> m_ctl;
     std::unique_ptr<LcnCallClient> m_cli;
     std::unique_ptr<ShellClient> m_shell;
-    UiViewsSettings m_uiViews;
     std::shared_ptr<IViewPairSource> m_pairSource;
     mutable std::mutex m_viewsMu;
     std::map<QString, std::shared_ptr<ViewConnection>> m_views;
@@ -460,6 +460,7 @@ private:
     mutable ModuleRows m_rows;   // null: never read
     mutable std::uint64_t m_rowsReading = 0;
     std::shared_ptr<const logos::builtin::InstanceNames> m_names;   // under m_rowsMu too
+    std::shared_ptr<const UiViewsSettings> m_uiViews = std::make_shared<const UiViewsSettings>();   // and this
     mutable std::optional<DaemonInfo> m_cachedDaemonInfo;
     QObject m_here;   // on the GUI thread, for what comes back to it; the last member, so it goes first
 };

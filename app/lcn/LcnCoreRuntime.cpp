@@ -883,12 +883,12 @@ void LcnCoreRuntime::bindDaemonSockets(const QString& sessionDir) {
     m_runDir = QDir(sessionDir).filePath(QStringLiteral("run"));
     QString uvErr;
     if (auto uv = readUiViews(sessionDir, &uvErr)) {
-        m_uiViews = *uv;
+        keepUiViews(std::move(*uv));
     } else {
-        m_uiViews = UiViewsSettings{};
+        keepUiViews({});
         qWarning().noquote() << "LcnCoreRuntime: cannot read the session's ui_views settings:" << uvErr;
     }
-    if (!m_uiViews.present) {
+    if (!uiViews()->present) {
 #ifndef LOGOS_BASECAMP_SHELL_MODULE
         qWarning().noquote() << "LcnCoreRuntime: the node at" << sessionDir
                              << "has no ui_views section; apps' views and basecamp_shell are unavailable";
@@ -897,7 +897,8 @@ void LcnCoreRuntime::bindDaemonSockets(const QString& sessionDir) {
     // lcn_call's socket moves only with `cli.socket_dir`, which Basecamp never writes; an operator
     // node that sets it is not supported here ([IMPL]).
     m_cliSocketPath = QDir(m_runDir).filePath(QLatin1String(kCliSocketName));
-    m_shellSocketPath = QDir(m_uiViews.socketDir.isEmpty() ? m_runDir : m_uiViews.socketDir)
+    const auto views = uiViews();
+    m_shellSocketPath = QDir(views->socketDir.isEmpty() ? m_runDir : views->socketDir)
                             .filePath(QLatin1String(kShellSocketName));
     m_cli->setSocketPath(m_cliSocketPath);
     m_shell->setSocketPath(m_shellSocketPath);
@@ -1121,7 +1122,7 @@ bool LcnCoreRuntime::waitForSockets(int timeoutMs) {
     // started on first use, so this wait only notes it.
     const int left = static_cast<int>(std::max<qint64>(0, timeoutMs - timer.elapsed()));
     QString shellErr;
-    if (m_uiViews.present && !m_shell->ensureConnected(std::min(left, 5000), &shellErr)) {
+    if (uiViews()->present && !m_shell->ensureConnected(std::min(left, 5000), &shellErr)) {
         qWarning().noquote() << "LcnCoreRuntime: ctl ready; basecamp_shell not yet:" << shellErr;
     }
     return true;
@@ -1187,7 +1188,7 @@ QVariantMap LcnCoreRuntime::nodeStatus() const {
     m[QStringLiteral("ctlSocket")] = m_ctlSocketPath;
     m[QStringLiteral("cliSocket")] = m_cliSocketPath;
     m[QStringLiteral("shellSocket")] = m_shellSocketPath;
-    m[QStringLiteral("uiViews")] = m_uiViews.present;
+    m[QStringLiteral("uiViews")] = uiViews()->present;
     m[QStringLiteral("remoteReadOnly")] = isRemoteReadOnly();
     m[QStringLiteral("sensitiveRefused")] = isRemoteReadOnly();
     m[QStringLiteral("remoteNeverRefused")] = isRemoteReadOnly();
@@ -1238,7 +1239,7 @@ bool LcnCoreRuntime::switchNodeMode(const NodeConnectionConfig& newConfig, QStri
     m_cli->setSocketPath({});
     m_shell->setSocketPath({});
     for (QString* where : {&m_activeSessionDir, &m_runDir, &m_ctlSocketPath, &m_cliSocketPath, &m_shellSocketPath}) where->clear();
-    m_uiViews = {};
+    keepUiViews({});
     {
         std::lock_guard<std::mutex> lock(m_startErrorsMu);
         m_startErrors.clear();
@@ -1283,6 +1284,17 @@ void LcnCoreRuntime::keepNames(logos::builtin::InstanceNames names) {
 std::shared_ptr<const logos::builtin::InstanceNames> LcnCoreRuntime::names() const {
     std::lock_guard<std::mutex> lock(m_rowsMu);
     return m_names;
+}
+
+void LcnCoreRuntime::keepUiViews(UiViewsSettings settings) {
+    auto kept = std::make_shared<const UiViewsSettings>(std::move(settings));
+    std::lock_guard<std::mutex> lock(m_rowsMu);
+    m_uiViews = std::move(kept);
+}
+
+std::shared_ptr<const UiViewsSettings> LcnCoreRuntime::uiViews() const {
+    std::lock_guard<std::mutex> lock(m_rowsMu);
+    return m_uiViews;
 }
 
 void LcnCoreRuntime::forgetRows() {
@@ -1786,7 +1798,7 @@ QVariantList LcnCoreRuntime::listInstalledPackages(QString* errorOut) const {
         setErr(errorOut, kNoAnswerYet);
         return {};
     }
-    if (m_uiViews.present)
+    if (uiViews()->present)
         return everyPackage(
             [this](const QVariantMap& request, QString* why) {
                 return const_cast<LcnCoreRuntime*>(this)->callShellTarget(QLatin1String(kShellTargetPackageManager),
@@ -1810,7 +1822,7 @@ QVariantList LcnCoreRuntime::listAvailablePackages(QString* errorOut) const {
         setErr(errorOut, kNoAnswerYet);
         return {};
     }
-    if (m_uiViews.present)
+    if (uiViews()->present)
         return everyPackage(
             [this](const QVariantMap& request, QString* why) {
                 return const_cast<LcnCoreRuntime*>(this)->callShellTarget(QLatin1String(kShellTargetPackageManager),
@@ -1859,7 +1871,7 @@ QString LcnCoreRuntime::qtViewConfigDeclPath() const {
 // ── basecamp_shell and the per-app views ([G967 on]) ─────────────────────────
 
 bool LcnCoreRuntime::shellHasTarget(const QString& target) const {
-    if (!m_shell || !m_uiViews.present) return false;
+    if (!m_shell || !uiViews()->present) return false;
     QString err;
     if (!m_shell->ensureConnected(5000, &err)) return false;
     return m_shell->targetIndex(target).has_value();
@@ -1867,7 +1879,7 @@ bool LcnCoreRuntime::shellHasTarget(const QString& target) const {
 
 QVariantMap LcnCoreRuntime::callShellTarget(const QString& target, const QString& method,
                                             const QVariantMap& params, QString* errorOut) {
-    if (!m_shell || !m_uiViews.present) {
+    if (!m_shell || !uiViews()->present) {
         if (errorOut) *errorOut = QStringLiteral("The node has no basecamp_shell (no ui_views section)");
         return {};
     }
@@ -1875,7 +1887,7 @@ QVariantMap LcnCoreRuntime::callShellTarget(const QString& target, const QString
 }
 
 std::optional<ViewPairsSnapshot> LcnCoreRuntime::viewPairs(QString* errorOut) const {
-    if (!m_uiViews.present) {
+    if (!uiViews()->present) {
         if (errorOut) *errorOut = QStringLiteral("The node has no ui_views section");
         return std::nullopt;
     }
@@ -1890,7 +1902,7 @@ bool LcnCoreRuntime::appMayRunInProcess(const QString& app) const {
     QString err;
     const auto snap = viewPairs(&err);
     if (!snap) {
-        if (m_uiViews.present) qWarning().noquote() << "LcnCoreRuntime:" << err;
+        if (uiViews()->present) qWarning().noquote() << "LcnCoreRuntime:" << err;
         return false;
     }
     return snap->inProcess.contains(app);
@@ -1915,7 +1927,7 @@ std::shared_ptr<ViewConnection> LcnCoreRuntime::openAppView(const QString& app, 
         std::lock_guard<std::mutex> lock(m_viewsMu);
         if (const auto it = m_views.find(app); it != m_views.end() && it->second == existing) m_views.erase(it);
     }
-    if (!m_uiViews.present) {
+    if (!uiViews()->present) {
         if (errorOut) *errorOut = QStringLiteral("The node has no ui_views section, so %1 has no view instance").arg(app);
         return {};
     }
@@ -2276,7 +2288,7 @@ logos::lcn::UninstallOps LcnCoreRuntime::uninstallOps() const {
     // `qt-host` install binding is cleared (no-op when `"ui"` is not configured or does not
     // admit `module`).
     ops.removeGroupMember = [this](const QString& module, QString* err) {
-        if (!m_ctl || m_uiViews.present) return true;
+        if (!m_ctl || uiViews()->present) return true;
         std::string gErr;
         const auto groups = m_ctl->hostGroups(std::nullopt, &gErr, 10000);
         if (!groups) {
@@ -2316,7 +2328,7 @@ logos::lcn::UninstallOps LcnCoreRuntime::uninstallOps() const {
             &e);
         if (res.has_value()) return true;
         // Stage-2 daemons built before D1 do not implement clear-module-install; B1-A fails closed!
-        if (m_uiViews.present && e.find("unknown") != std::string::npos) return true;
+        if (uiViews()->present && e.find("unknown") != std::string::npos) return true;
         if (err) *err = QString::fromStdString(e);
         return false;
     };
@@ -2681,7 +2693,7 @@ StoreOps LcnCoreRuntime::storeOps() const {
     auto verifiedBackends = std::make_shared<std::vector<VerifiedBackendModule>>();
     auto contracts = std::make_shared<BuiltInContracts>();
 
-    const bool enforceB1Verifier = !m_uiViews.present || !qtViewConfigDeclPath().isEmpty();
+    const bool enforceB1Verifier = !uiViews()->present || !qtViewConfigDeclPath().isEmpty();
     if (enforceB1Verifier) {
         ops.verifyViewPackage = [this, verifiedViews, verifiedBackends, contracts](
                                     const QString& package, const QString& version,
@@ -2742,7 +2754,7 @@ StoreOps LcnCoreRuntime::storeOps() const {
         }
         return std::nullopt;
     };
-    if (!m_uiViews.present) {
+    if (!uiViews()->present) {
         // [B1A-R9] Under B1-A (`dc.ui_views` omitted), pin & create ALL modules declared by the
         // package: backend module(s) FIRST, then verified Q5 view module(s).
         ops.modules = [verifiedBackends, verifiedViews](const QJsonObject& record,
@@ -2770,7 +2782,7 @@ StoreOps LcnCoreRuntime::storeOps() const {
             return out;
         };
     }
-    ops.setPin = [ctl, verifiedViews, b1Mode = !m_uiViews.present, whyNot = m_whyNotSetUp](
+    ops.setPin = [ctl, verifiedViews, b1Mode = !uiViews()->present, whyNot = m_whyNotSetUp](
                      const QString& module, const QString& package, const QString& version,
                      const QByteArray& root, QString* err) {
         if (!ctl) {
@@ -2847,7 +2859,7 @@ StoreOps LcnCoreRuntime::storeOps() const {
         return QString::fromStdString(std::string(inst->text_view()));
     };
     // logosd compares all but the state with the pin that was set before, the placement too.
-    ops.take = [ctl, verifiedViews, b1Mode = !m_uiViews.present](const InstallPlan& plan) {
+    ops.take = [ctl, verifiedViews, b1Mode = !uiViews()->present](const InstallPlan& plan) {
         TakeAnswer failed{.is = TakeAnswer::Is::Failed, .why = QStringLiteral("logosctl.sock is not available")};
         if (!ctl || !plan.take) return failed;
         TakeRequest request{plan.take->instance, plan.take->module, plan.package, plan.version, {}, plan.approved.valueRoot};
@@ -2924,7 +2936,7 @@ StoreOps LcnCoreRuntime::storeOps() const {
         return true;
     };
     ops.takeBack = uninstallOps();
-    if (!m_uiViews.present) {
+    if (!uiViews()->present) {
         // [B1A-R9, Option A2, GPA-C1..C4] Issue per-install CA grants:
         //   1. `<app>_view -> <app>_backend` via `logosctl.sock` `grant-provider-access`
         //      (`discover`, `establish-route`, `renew-route`, `call`, `subscribe-event`,

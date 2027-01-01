@@ -503,6 +503,28 @@ private slots:
         QVERIFY(shown<TrustedNoticeDialog>().isEmpty());
     }
 
+    // The steps of an install or an uninstall that are still to come would go to the other node.
+    void theNodeStaysWhileAnAppIsInstalledOrRemoved_data() { eachKind(); }
+    void theNodeStaysWhileAnAppIsInstalledOrRemoved()
+    {
+        QFETCH(QString, kind);
+        const auto refusals = [&]() {
+            QStringList all;
+            for (const QVariantMap& answer : {m_window->connectManagedLocal(), m_window->connectExternalLocal(m_dir.path()),
+                                              m_window->connectRemoteFacades(QStringLiteral("h:1"), QStringLiteral("n"), QStringLiteral("r"))})
+                all.append(answer.value(QStringLiteral("error")).toString());
+            return all.filter(QStringLiteral("is changing its list of apps")).size();
+        };
+        QCOMPARE(refusals(), 0);
+        m_module->ask(QStringLiteral("h1"), kind, QStringLiteral("chat_ui"));
+        look();
+        QTRY_COMPARE(sheets().size(), 1);
+        QCOMPARE(refusals(), 3);
+        sheets().first()->reject();
+        QTRY_COMPARE(m_module->answers.size(), 1);
+        QCOMPARE(refusals(), 0);
+    }
+
     // Once its request is answered, a person is brought back to the app that asked, if they are still at the app that answered: the one
     // in the workspace's front tab, whatever was asked for since and never got a tab.
     void theWayBackGoesByTheAppInTheFrontTab()

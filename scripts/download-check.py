@@ -162,7 +162,7 @@ def main(arguments):
         try:
             check.close()
         except RuntimeError as why:
-            check.say(False, f"the session still lets the module reach servers on this machine: {why}")
+            check.say(False, f"nobody knows whether the session still lets the module reach servers on this machine: {why}")
     return int(check.failed)
 
 

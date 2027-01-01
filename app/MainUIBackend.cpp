@@ -1029,7 +1029,7 @@ void MainUIBackend::wireIntentsModule()
         auto* lcn = m_coreModuleManager ? m_coreModuleManager->lcnRuntime() : nullptr;
         // Only a node with a `ui_views` section has that connection. basecamp_shell itself hears the
         // events on its own route; asking for the connection there would hold this thread for 10 s.
-        logos::lcn::ShellClient* shell = lcn && lcn->uiViews().present ? lcn->shellClient() : nullptr;
+        logos::lcn::ShellClient* shell = lcn && lcn->uiViews()->present ? lcn->shellClient() : nullptr;
         IntentsEventFeed::Subscribe subscribe;
         IntentsEventFeed::Unsubscribe unsubscribe;
         IntentsEventFeed::Generation generation;
@@ -1890,10 +1890,7 @@ void MainUIBackend::wireOfflineCatalogue()
             logos::lcn::catalogueOps(*lcn, logos::lcn::lcnPkgBeside(QCoreApplication::applicationDirPath())));
     };
     parts.session = [node]() { auto* lcn = node(); return lcn ? lcn->activeSessionDir() : QString(); };
-    parts.changing = [this]() {
-        return !m_confirmations->onScreen().isEmpty() || m_confirmations->waiting() > 0
-            || !m_confirmations->changing().isEmpty() || (m_storeOrder && m_storeOrder->preparing());
-    };
+    parts.changing = [this]() { return appsChanging(); };
     m_offlineCatalogue = new OfflineCatalogueController(std::move(parts), this);
     connect(m_offlineCatalogue, &OfflineCatalogueController::stateChanged, this, &MainUIBackend::offlineCatalogueChanged);
     connect(m_offlineCatalogue, &OfflineCatalogueController::offered, this, &MainUIBackend::offlineCatalogueOffered);
@@ -1930,9 +1927,17 @@ QVariantMap MainUIBackend::offlineCatalogue() const
     return m_offlineCatalogue ? m_offlineCatalogue->state() : QVariantMap{};
 }
 
+// From the question about an app to the end of what was approved.
+bool MainUIBackend::appsChanging() const
+{
+    return !m_confirmations->onScreen().isEmpty() || m_confirmations->waiting() > 0 || !m_confirmations->changing().isEmpty()
+        || (m_storeOrder && m_storeOrder->preparing());
+}
+
 QString MainUIBackend::nodeChangeRefusal() const
 {
-    return m_offlineCatalogue && m_offlineCatalogue->busy() ? OfflineCatalogueController::busyText() : QString();
+    // The next steps of an install or an uninstall would go to the other node, where an app of the same name may be.
+    return appsChanging() || (m_offlineCatalogue && m_offlineCatalogue->busy()) ? OfflineCatalogueController::busyText() : QString();
 }
 
 void MainUIBackend::setLinkRaiseHandler(std::function<void()> raise)

@@ -1008,3 +1008,15 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
   window's thread. The same rule holds for the sidebar and every other place that shows the picture, since they get it from one function.
 - **Not done:** a limit on the size of such a file. It is read from the installed package, on the window's thread, as before.
 - **Verification:** `surface_ownership_test` (in `phase5-e2e-test`), `workspace_area_test` (in `unit-tests`, which has Qt's SVG plugin for it).
+
+### G1513: No change of the node while an app is installed or removed, and three small things
+- **Kind:** IMPL-DECISION
+- **The node.** Basecamp refuses to change the node from the question about an app to the end of the install or uninstall: "Logos Basecamp is
+  changing its list of apps. Try again in a moment." Until now it went ahead, and by reading the steps still to come would have gone to the new
+  node, where an app of the same name can be.
+- **The views' settings** (`ui_views`) are read by threads that list packages, and a change of the node writes them. They are kept as the list of
+  modules is now: a constant value behind a lock.
+- **`ConfirmationQueue`:** the wait for a change to "settle" had no user but its own test, and is gone with its rows.
+- **`scripts/download-check.py`:** after a failure at its end it says that nobody knows whether the setting for servers on this machine is still
+  there. It said that it was, also when it had never been written.
+- **Verification:** `request_end_test`, `confirmation_queue_test`. The lock has no test: no check here runs with a thread sanitizer.

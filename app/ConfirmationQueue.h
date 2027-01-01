@@ -34,21 +34,12 @@ public:
     // Shows it, and answers it later; false when it couldn't be shown and was
     // answered already.
     using Begin = std::function<bool(const Request&)>;
-    // Once approved change `id` is over: `made` when it is on disk or its app
-    // says it ended (or asks again), not when its app went or nothing of it
-    // moved. It holds the next until `settled` is called, `moving` for each
-    // step that starts (#596: what the change stopped starts again first).
-    using Settle = std::function<void(const QString& id, bool made, std::function<void()> settled,
-                                      std::function<void()> moving)>;
-
     explicit ConfirmationQueue(QObject* parent = nullptr);
 
     void setBegin(Begin begin) { m_begin = std::move(begin); }
     // How long an approved change may go with nothing of it moving before the
     // next is shown anyway.
     void setChangeTimeout(int ms) { m_changeTimeoutMs = ms; }
-    void setSettle(Settle settle) { m_settle = std::move(settle); }
-    void setSettleTimeout(int ms) { m_settleTimeoutMs = ms; }
 
     // Shown now, or once the ones before it are through.
     void submit(const Request& request);
@@ -74,7 +65,7 @@ public:
     int waiting() const { return int(m_waiting.size()); }
     // Whether one of `requester`'s is on screen or waits.
     bool holds(const QString& requester) const;
-    // The requester whose approved change is being made, or settling, or "".
+    // The requester whose approved change is being made, or "".
     QString changing() const { return m_change.requester; }
 
 private:
@@ -91,8 +82,7 @@ private:
     };
 
     void next();
-    void endChange(bool made);
-    void settled(const QString& id);
+    void endChange();
     bool madeOn(const QVariantList& installed) const;
 
     Begin m_begin;
@@ -103,9 +93,5 @@ private:
     QList<Request> m_waiting;
     Change m_change;
     QTimer* m_changeTimer;
-    Settle m_settle;
-    int m_settleTimeoutMs = 30 * 1000;
-    QString m_settling;
-    QTimer* m_settleTimer;
     bool m_beginning = false;
 };

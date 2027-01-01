@@ -598,6 +598,7 @@ private:
     void wireIntentsModule();
     void wireOfflineCatalogue();
     // Why the window may not go to another session now; empty when it may.
+    bool appsChanging() const;
     QString nodeChangeRefusal() const;
     void pushInstalledToIntentsModule();
     // intents_module stopped: load it again, and claim the new one.
