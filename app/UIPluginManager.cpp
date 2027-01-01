@@ -20,6 +20,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QIcon>
+#include <QImageReader>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QMetaObject>
@@ -177,14 +178,18 @@ void UIPluginManager::openStartupApps()
     setCurrentVisibleApp(apps.first());
 }
 
+namespace {
+constexpr qint64 kPictureBytes = 2 * 1024 * 1024;
+constexpr int kPictureSide = 1024;
+}  // namespace
+
 void UIPluginManager::reloadLoadedPluginIcon(const QString& name, QWidget* widget) const
 {
     if (!widget) return;
     QFile f(pluginIconFile(name));
-    if (!f.open(QIODevice::ReadOnly)) return;
     QPixmap pm;
-    if (!pm.loadFromData(f.readAll())) return;
-    widget->setWindowIcon(QIcon(pm));
+    if (f.open(QIODevice::ReadOnly)) pm.loadFromData(f.read(kPictureBytes));
+    widget->setWindowIcon(pm.isNull() ? QIcon() : QIcon(pm));   // none any more: the tab gets the neutral one
 }
 
 QVariantList UIPluginManager::uiModules() const
@@ -749,16 +754,22 @@ QString UIPluginManager::pluginIconFile(const QString& pluginName) const
     const QString folder = QFileInfo(meta.value(QStringLiteral("installDir")).toString()).canonicalFilePath();
     if (icon.isEmpty() || folder.isEmpty()) return {};
     const QFileInfo file(QFileInfo(QDir(folder).filePath(icon)).canonicalFilePath());
-    return file.isFile() && file.filePath().startsWith(folder + QLatin1Char('/')) ? file.filePath() : QString();
+    if (!file.isFile() || !file.filePath().startsWith(folder + QLatin1Char('/')) || file.size() > kPictureBytes) return {};
+    // By its first bytes, before anything is decoded. No SVG: one can name any other file, and Qt then opens that.
+    QFile picture(file.filePath());
+    if (!picture.open(QIODevice::ReadOnly)) return {};
+    QImageReader reader(&picture);
+    reader.setDecideFormatFromContent(true);
+    const QByteArray format = reader.format();
+    if (format != "png" && format != "jpeg") return {};
+    const QSize size = reader.size();
+    return !size.isEmpty() && size.width() <= kPictureSide && size.height() <= kPictureSide ? file.filePath() : QString();
 }
 
 QString UIPluginManager::pluginIconUrl(const QString& pluginName) const
 {
     const QString filePath = pluginIconFile(pluginName);
-    if (filePath.isEmpty()) {
-        const QString iconPath = m_uiPluginMetadata.value(pluginName).value(QStringLiteral("icon")).toString();
-        return iconPath.startsWith(QLatin1String(":/")) ? QStringLiteral("qrc") + iconPath : QString();
-    }
+    if (filePath.isEmpty()) return {};
     const qint64 mtimeMs = QFileInfo(filePath).lastModified().toMSecsSinceEpoch();
     return QUrl::fromLocalFile(filePath).toString() + QStringLiteral("?v=") + QString::number(mtimeMs);
 }

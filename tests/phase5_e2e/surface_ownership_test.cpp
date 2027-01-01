@@ -20,6 +20,10 @@
 #include <QTest>
 #include <QWidget>
 
+#ifndef Q_OS_WIN
+#include <sys/stat.h>
+#endif
+
 #include <memory>
 #include <optional>
 
@@ -180,7 +184,8 @@ private slots:
                      QStringLiteral("owned_app's view failed: the view host broke off. It was closed; open it again."));
     }
 
-    // The workspace makes the tab from the view's widget, so the app's picture is on it by then. Only a file in the app's own folder counts.
+    // The workspace makes the tab from the view's widget, so the app's picture is on it by then. Only a small PNG or JPEG file in the app's own
+    // folder counts, and the sidebar and the sheets show the same one.
     void anAppsPictureIsOnItsViewAtOnce_data() {
         QTest::addColumn<QString>("icon");
         QTest::addColumn<bool>("counts");
@@ -190,11 +195,20 @@ private slots:
         QTest::newRow("not there") << QStringLiteral("icons/other.png") << false;
         QTest::newRow("its folder") << QStringLiteral("icons") << false;
         QTest::newRow("no picture") << QStringLiteral("icons/app.txt") << false;
+        QTest::newRow("a photo") << QStringLiteral("icons/app.jpg") << true;
+        QTest::newRow("a drawing, which can name other files") << QStringLiteral("icons/app.svg") << false;
+        QTest::newRow("a drawing under another name") << QStringLiteral("icons/drawing.png") << false;
+        QTest::newRow("as large as can be") << QStringLiteral("icons/largest.png") << true;
+        QTest::newRow("too wide") << QStringLiteral("icons/wide.png") << false;
+        QTest::newRow("too high") << QStringLiteral("icons/high.png") << false;
+        QTest::newRow("too many bytes") << QStringLiteral("icons/heavy.png") << false;
+        QTest::newRow("one of Basecamp's own") << QStringLiteral(":/icons/logos.png") << false;
         QTest::newRow("beside its folder") << QStringLiteral("../owned_app-other/app.png") << false;
         QTest::newRow("a full path") << m_dir.filePath(QStringLiteral("owned_app-other/app.png")) << false;
 #ifndef Q_OS_WIN
         QTest::newRow("a link out of its folder") << QStringLiteral("icons/link.png") << false;
         QTest::newRow("no file") << QStringLiteral("/dev/zero") << false;
+        QTest::newRow("a pipe in which nothing comes") << QStringLiteral("icons/pipe.png") << false;
 #endif
     }
     void anAppsPictureIsOnItsViewAtOnce() {
@@ -206,24 +220,47 @@ private slots:
             QVERIFY(QDir(m_dir.path()).mkpath(QString::fromLatin1(folder)));
             QVERIFY(red.save(m_dir.filePath(QString::fromLatin1(folder) + QStringLiteral("/app.png"))));
         }
-        QFile text(m_dir.filePath(QStringLiteral("owned_app/icons/app.txt")));
-        QVERIFY(text.open(QIODevice::WriteOnly) && text.write("x") == 1);
+        const auto own = [this](const char* name) { return m_dir.filePath(QStringLiteral("owned_app/icons/") + QLatin1String(name)); };
+        QVERIFY(red.save(own("app.jpg"), nullptr, 100));
+        QVERIFY(red.scaled(1024, 1024).save(own("largest.png")));
+        QVERIFY(red.scaled(1025, 16).save(own("wide.png")));
+        QVERIFY(red.scaled(16, 1025).save(own("high.png")));
+        const auto write = [&own](const char* name, const QByteArray& bytes) {
+            QFile file(own(name));
+            return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size();
+        };
+        const QByteArray drawing("<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16'><path fill='red' d='M0 0h16v16H0z'/></svg>");
+        QVERIFY(write("app.txt", "x") && write("app.svg", drawing) && write("drawing.png", drawing));
+        QFile picture(own("app.png"));
+        QVERIFY(picture.open(QIODevice::ReadOnly));
+        QVERIFY(write("heavy.png", picture.readAll() + QByteArray(2 * 1024 * 1024, '\0')));   // a whole picture at its start
         QFile::link(m_dir.filePath(QStringLiteral("owned_app-other/app.png")), m_dir.filePath(QStringLiteral("owned_app/icons/link.png")));
+#ifndef Q_OS_WIN
+        ::mkfifo(QFile::encodeName(own("pipe.png")).constData(), 0600);
+#endif
 
-        const QVariantList installed{QVariantMap{
-            {QStringLiteral("name"), kApp},
-            {QStringLiteral("view"), QStringLiteral("Main.qml")},
-            {QStringLiteral("icon"), icon},
-            {QStringLiteral("installDir"), m_dir.filePath(kApp)}}};
-        QVERIFY(QMetaObject::invokeMethod(m_manager.get(), "onUiPluginsFetched", Q_ARG(QVariantList, installed)));
+        const auto read = [this](const QString& named) {
+            const QVariantList installed{QVariantMap{
+                {QStringLiteral("name"), kApp},
+                {QStringLiteral("view"), QStringLiteral("Main.qml")},
+                {QStringLiteral("icon"), named},
+                {QStringLiteral("installDir"), m_dir.filePath(kApp)}}};
+            return QMetaObject::invokeMethod(m_manager.get(), "onUiPluginsFetched", Q_ARG(QVariantList, installed));
+        };
+        QVERIFY(read(icon));
         std::optional<bool> atOnce;
         connect(m_manager.get(), &UIPluginManager::pluginWindowRequested, this,
                 [&](QWidget* view) { atOnce = view->testAttribute(Qt::WA_SetWindowIcon); });
         m_surface->becomeReady();
         QCOMPARE(atOnce, std::optional(counts));
-        if (counts) QCOMPARE(m_surface->widget()->windowIcon().pixmap(16, 16).toImage().pixelColor(8, 8), QColor(Qt::red));
-        const QString shown = m_manager->pluginIconUrl(kApp);   // what the sidebar shows
-        QCOMPARE(shown.startsWith(QStringLiteral("file:")), counts || icon.endsWith(QStringLiteral(".txt")));
+        if (counts) {
+            const QColor seen = m_surface->widget()->windowIcon().pixmap(16, 16).toImage().pixelColor(8, 8);
+            QVERIFY2(seen.red() > 250 && seen.green() < 5 && seen.blue() < 5, qUtf8Printable(seen.name()));
+        }
+        const QString shown = m_manager->pluginIconUrl(kApp);
+        QVERIFY2(counts ? shown.startsWith(QStringLiteral("file:")) : shown.isEmpty(), qUtf8Printable(shown));
+        QVERIFY(read(QString()));   // the app has none any more
+        QVERIFY(!m_surface->widget()->testAttribute(Qt::WA_SetWindowIcon));
     }
 
     // Stopped by command, or ended by itself: the person gets the stopped panel in its place.

@@ -1012,7 +1012,11 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
 - **What counts as an app's picture:** the app names the file itself, and nobody checked the name. Now only a file inside the app's own folder
   counts, links followed. Before, an app could name any file of the computer; the shell would have read one without an end (`/dev/zero`) on the
   window's thread. The same rule holds for the sidebar and every other place that shows the picture, since they get it from one function.
-- **Not done:** a limit on the size of such a file. It is read from the installed package, on the window's thread, as before.
+- **Only a PNG or a JPEG,** of at most 1024 x 1024 and 2 MiB, by the file's first bytes and not by its name. An SVG can name another file, and Qt
+  then opens that one, a named pipe without an end too.
+- **None of Basecamp's own:** an app that named `:/icons/logos.png` was shown with Basecamp's logo in the sidebar and in the sheet where the
+  person picks the app that gets a request. Such a name now only means a file in the app's folder, as the older packages write it.
+- **Limit:** a file that is changed between the look at it and the reading. Who can write into an installed app's folder can do more than that.
 - **Verification:** `surface_ownership_test` (in `phase5-e2e-test`), `workspace_area_test` (in `unit-tests`, which has Qt's SVG plugin for it).
 
 ### G1513: No change of the node while an app is installed or removed, and three small things

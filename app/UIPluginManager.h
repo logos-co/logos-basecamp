@@ -129,7 +129,8 @@ private:
     void setCurrentVisibleApp(const QString& pluginName);
     QStringList findAvailableUiPlugins() const;
     void reloadLoadedPluginIcon(const QString& name, QWidget* widget) const;
-    // The app's picture, or nothing. Which file it is the app says itself, so only one that lies in its own folder counts, links followed.
+    // The app's picture, or nothing. Which file it is the app says itself, so only one that lies in its own folder counts, links followed,
+    // and only a PNG or a JPEG of at most 1024 x 1024 and 2 MiB.
     QString pluginIconFile(const QString& name) const;
     QString resolveQmlViewPath(const QVariantMap& meta) const;
     QString backendModuleOf(const QVariantMap& meta) const;
