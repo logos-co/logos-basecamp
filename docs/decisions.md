@@ -886,7 +886,8 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
     `error` is stopped, and one that runs is looked at again.
   - **The stop names the revision that was just read,** so the Runtime itself refuses it when something has changed since. Then the module is
     looked at again a second later, and so it is after a stop that failed or got no answer: only another look tells whether that one was
-    carried out. Six looks in all. After that there is a line in the log, and never a stop without a revision.
+    carried out. Six looks in all, and for a backend not more than two stops without an answer, since the person waits for its end. After that
+    there is a line in the log, and never a stop without a revision.
   - **A view that is there again before Basecamp has come to stop the old one is not looked at,** and neither is one whose app was closed:
     closing has a stop of its own. It is sent once. Until now a closed app's view was stopped a second time a moment later, when its surface was
     deleted.
@@ -910,7 +911,7 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
     for the one that failed. A start that the Runtime refused has no wish of its own, and what is ended then is the wish that stood in its way:
     mostly Basecamp's own earlier try, sometimes somebody else's.
   - The notice that an app did not start comes after the stop of its backend, so in the rare ways above it comes some seconds later. When
-    `logosd` takes a question and does not answer it, it can take minutes.
+    `logosd` takes a stop and does not answer it, it comes about a minute later.
   - When a view's late stop is left out, its channel to the window is not closed by the shell. The channel's host closes it as soon as the
     view's process ends, with its file operations. It stays only for a view that runs on, until that ends or the app is closed.
 - **Verification:** `tst_late_stop` (in `b1-unit-tests`) with a played Runtime, `surface_ownership_test` and `failed_start_test` (in

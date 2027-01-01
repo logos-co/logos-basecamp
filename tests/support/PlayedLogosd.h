@@ -182,10 +182,11 @@ public:
             return true;
         };
     }
-    // The next question of this kind gets no answer: its connection just ends. The Runtime can have done what it asks for all the same.
-    void noAnswerTo(const std::string& what, bool isDone) {
+    // The next questions of this kind get no answer: their connection just ends. The Runtime can have done what they ask for all the same.
+    void noAnswerTo(const std::string& what, bool isDone, int times = 1) {
         std::lock_guard<std::mutex> lock(m_mu);
         m_silent = what;
+        m_silentTimes = times;
         m_silentIsDone = isDone;
     }
     std::vector<std::string> retired() {
@@ -320,8 +321,8 @@ private:
         {
             std::unique_lock<std::mutex> lock(m_mu);
             m_asked.push_back(what);
-            silent = m_silent == what;
-            if (silent) m_silent.clear();
+            silent = m_silent == what && m_silentTimes > 0;
+            if (silent) --m_silentTimes;
             if (silent && !m_silentIsDone) return;
             const Value* deadline = command->find("deadline_ms");
             m_deadlines[what] = deadline ? std::int64_t(deadline->arg()) : 0;
@@ -376,6 +377,7 @@ private:
     std::vector<std::pair<std::string, std::string>> m_made;
     std::string m_refused;
     std::string m_silent;
+    int m_silentTimes = 0;
     bool m_silentIsDone = false;
     std::vector<std::string> m_asked;
     std::map<std::string, std::int64_t> m_deadlines;

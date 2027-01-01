@@ -207,21 +207,29 @@ private slots:
         QCOMPARE(m_logosd->stopped(), stopped ? std::vector{kInstance} : std::vector<std::string>{});
     }
 
-    // Nobody knows then whether it was carried out, so the module is looked at again.
+    // Nobody knows then whether it was carried out, so the module is looked at again. Each of them can take as long as Basecamp waits for an
+    // answer, and the person waits too: after the second one it is left.
     void aStopWithoutAnAnswerIsLookedAtAgain_data() {
         QTest::addColumn<bool>("isDone");
-        QTest::newRow("it was not carried out") << false;
-        QTest::newRow("it was carried out") << true;
+        QTest::addColumn<int>("unanswered");
+        QTest::addColumn<int>("asked");
+        QTest::addColumn<bool>("stopped");
+        QTest::newRow("it was not carried out") << false << 1 << 2 << true;
+        QTest::newRow("it was carried out") << true << 1 << 1 << true;
+        QTest::newRow("none is answered") << false << 100 << 2 << false;
     }
     void aStopWithoutAnAnswerIsLookedAtAgain() {
         QFETCH(bool, isDone);
+        QFETCH(int, unanswered);
+        QFETCH(int, asked);
+        QFETCH(bool, stopped);
         m_logosd->startsAs(kBackend.toStdString(), kFails);
-        m_logosd->noAnswerTo("stop_module", isDone);
+        m_logosd->noAnswerTo("stop_module", isDone, unanswered);
         QSignalSpy notice(m_manager.get(), &UIPluginManager::pluginLoadFailedNotice);
         m_manager->loadUiModule(kApp);
         QTRY_COMPARE_WITH_TIMEOUT(notice.count(), 1, 60000);
-        QCOMPARE(m_logosd->stopped(), std::vector{kInstance});
-        QCOMPARE(m_logosd->asked("stop_module"), isDone ? 1 : 2);
+        QCOMPARE(m_logosd->stopped(), stopped ? std::vector{kInstance} : std::vector<std::string>{});
+        QCOMPARE(m_logosd->asked("stop_module"), asked);
     }
 
     // An app that came with no package says itself what its backend is. That one stays as it is, whatever else the app says.

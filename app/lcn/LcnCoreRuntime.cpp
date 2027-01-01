@@ -230,9 +230,11 @@ std::optional<std::uint64_t> executionNumber(const QVariantMap& said, const char
 }
 
 // The stop of a module whose start for `wish` has failed: that wish ends, and no later one [G1501]. It waits between its looks.
+// A stop can take 30 s to stay without an answer, and the person waits for the end of this: after the second one it is given up.
 void stopFailed(const DaemonCtlClient& ctl, const QString& module, const QString& instance, std::optional<std::uint64_t> wish) {
     QString why, saw = QStringLiteral("(it could not be looked at)");
-    for (int looks = 0; looks < kMostLooks; ++looks) {
+    int unanswered = 0;
+    for (int looks = 0; looks < kMostLooks && unanswered < 2; ++looks) {
         if (looks > 0) QThread::msleep(kLookAgainMs);
         const QVariantMap now = readinessOf(ctl, module, instance);
         if (now.isEmpty()) {
@@ -252,6 +254,7 @@ void stopFailed(const DaemonCtlClient& ctl, const QString& module, const QString
         const QVariantMap refused = rep.ok ? decodeCborMapToVariant(rep.result_cbor).value(QStringLiteral("error")).toMap() : QVariantMap();
         const QString refusal = refused.value(QStringLiteral("code")).toString();
         if (rep.ok && refusal.isEmpty()) return;
+        if (rep.no_answer) ++unanswered;
         why = !rep.ok                                        ? QStringLiteral("its stop failed: ") + QString::fromStdString(rep.error_message)
               : refusal == QLatin1String(kStaleRevision) ? QStringLiteral("it has changed meanwhile")
                                                          : refusal;
