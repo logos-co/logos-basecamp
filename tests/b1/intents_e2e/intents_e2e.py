@@ -1639,17 +1639,21 @@ def test():
         assert file_answer(asked) == "CANCELLED"
 
     if not WINDOWS:   # it needs the mouse
-        @step("side by side: the app that is clicked may ask for a file, and so may the one that stays when the other is closed")
-        def _():
-            def other_layout():
-                person.press(person.find(MAIN_WINDOW)[0], ["ctrl+shift+l"])
-                time.sleep(1)
+        def other_layout():
+            person.press(person.find(MAIN_WINDOW)[0], ["ctrl+shift+l"])
+            time.sleep(1)
 
+        def beside_the_other():
+            """The app is opened beside the probe's. Where the probe's picture is."""
             open_app()
             until(30, SHIPPED_VIEW + " runs", lambda: runs(SHIPPED_VIEW), every=0.3)
             time.sleep(1)
             other_layout()
-            x, y = until(10, "the probe's view beside the other", lambda: person.look_for(PROBE_BLUE, 93, 40), every=0.5)
+            return until(10, "the probe's view beside the other", lambda: person.look_for(PROBE_BLUE, 93, 40), every=0.5)
+
+        @step("side by side: the app that is clicked may ask for a file, and so may the one that stays when the other is closed")
+        def _():
+            x, y = beside_the_other()
             other, close_other = (980, 1262) if x < 683 else (386, 669)
             no_file()                    # the other was opened last
             person.click(x, y + 100)
@@ -1664,6 +1668,32 @@ def test():
             gets_a_file()
             other_layout()
             gets_a_file()
+
+        if not FORM_B:   # else the view is a part of the window's process, and ends as fast as that goes on
+            @step("an app that is opened again while its view still ends, two seconds after the X: it opens")
+            def _():
+                def views():
+                    return {h["pid"] for h in must("host-stats")["hosts"] if program_of(h["pid"]) == "lcn-qt-view-host"}
+                must("module", "stop", PROBE_VIEW)
+                until(10, "the view has ended", lambda: not any(m["module"] == PROBE_VIEW and m["state"] != "unloaded" for m in modules().values()))
+                others = views()
+                starts_again(PROBE_VIEW)
+                view, = views() - others
+                time.sleep(1)
+                x, _ = beside_the_other()
+                os.kill(view, signal.SIGSTOP)
+                goes_on = threading.Timer(2, os.kill, (view, signal.SIGCONT))
+                goes_on.start()
+                person.click(669 if x < 683 else 1262, 36)
+                until(1, "its view is to end", lambda: any(m["module"] == PROBE_VIEW and m["state"] == "stopping" for m in modules().values()))
+                start = time.monotonic()
+                link("basecamp://app/" + PROBE_APP)
+                until(15, "it is there again", lambda: runs(PROBE_VIEW) and person.look_for(PROBE_BLUE, 93, 40), every=0.2)
+                print(f"   it was there after {time.monotonic() - start:.1f} s")
+                goes_on.join()
+                other_layout()
+                show_probe()
+                gets_a_file()
 
     @step("the app whose tab comes to the front because the one before it is gone may ask for a file")
     def _():

@@ -50,6 +50,7 @@
 #include <chrono>
 #include <cstring>
 #include <iostream>
+#include <array>
 #include <map>
 #include <string>
 #if !defined(_WIN32)
@@ -151,26 +152,30 @@ void testOpeningInTheSharedWindow() {
     assert(olderThen.started(false, "loader-realization-failed") == OpeningStep::StartAgain);
     assert(olderThen.started(false, older) == OpeningStep::NeedsRestart);
 
-    // Core takes nobody new in while another app is just leaving [G1477]: the same start again, longer than an app may take to leave.
-    using logos::shell::groupIsBusy;
+    // Core takes nobody new in while another app is just leaving [G1477], nor starts a view whose last run has not ended [G1515]: the same
+    // start again, longer than an app may take to leave.
+    using logos::shell::passesByItself;
     const std::string leaving = "a member of host group ui is stopping";
     const std::string noAnswer = "the authorization of a member of host group ui could not be asked for again";
     const std::string stale = "the decisions on the members of its host group kept going stale";
+    const std::string itself = "the module instance is stopping", cleanup = "cleanup of the previous realization is pending";
     static_assert(logos::shell::kTryEveryMs * logos::shell::kMostTries > 10'000 && logos::shell::kTryEveryMs * logos::shell::kMostTries < 20'000);
     SharedWindowOpening busy;
     for (int i = 0; i < logos::shell::kMostTries; ++i)
-        assert(busy.started(false, i % 3 == 0 ? leaving : i % 3 == 1 ? noAnswer : stale) == OpeningStep::TryAgainSoon);
-    assert(busy.started(false, leaving) == OpeningStep::Failed);
+        assert(busy.started(false, std::array{leaving, noAnswer, stale, itself, cleanup}[i % 5]) == OpeningStep::TryAgainSoon);
+    assert(busy.started(false, leaving) == OpeningStep::Failed && busy.started(false, itself) == OpeningStep::Failed);
     // Each answer counts for itself: it opens, it could not leave after all, or something else is wrong.
     const std::map<std::string, OpeningStep> next{{"", OpeningStep::Wait}, {older, OpeningStep::NeedsRestart}, {"initialization-failed", OpeningStep::Failed}};
     for (const auto& [why, step] : next) {
-        SharedWindowOpening then;
-        assert(then.started(false, leaving) == OpeningStep::TryAgainSoon && then.started(why.empty(), why) == step);
+        for (const std::string& first : {leaving, itself, cleanup}) {
+            SharedWindowOpening then;
+            assert(then.started(false, first) == OpeningStep::TryAgainSoon && then.started(why.empty(), why) == step);
+        }
     }
     // Not these: an app that cannot leave, and what core says about the app itself.
     for (const char* why : {"running Module Host for host group ui predates the group's current definition, and its member x cannot leave it",
-                            "execution in host group ui is not authorised", "the module instance is stopping", "the Runtime is shutting down", ""})
-        assert(!groupIsBusy(why));
+                            "execution in host group ui is not authorised", "the Runtime is shutting down", ""})
+        assert(!passesByItself(why));
 
     // The window has just restarted for this app, so nobody is asked for the same again.
     SharedWindowOpening after(true);

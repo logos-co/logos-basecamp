@@ -1067,6 +1067,21 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
   there. It said that it was, also when it had never been written.
 - **Verification:** `request_end_test`, `confirmation_queue_test`. The lock has no test: no check here runs with a thread sanitizer.
 
+### G1515: An app that is opened again while it still closes
+- **Kind:** IMPL · **Specs:** RUNTIME §9.1, `start_module`: while the instance is `stopping` it has to fail, and nothing starts it later by itself.
+- **Before:** the start of an app whose view had not ended yet was refused, and nobody asked again. On Linux, where a view has a process of its own, no
+  tab came: the app's icon in the sidebar kept turning for 30 seconds, and then "Couldn't Load App" said "Timed out waiting for …". On macOS and Windows
+  it said "… did not start: the module instance is stopping". A backend's start was asked for again already, and so was a view's while another app was leaving the window's program (G1476).
+- **When:** the person opens the app again within its view's end. On a quick machine that takes 0.15 s, in which nobody does it. But a view has up to
+  ten seconds for it, and takes them when it is busy or hangs.
+- **Decision.** The view's end is waited for: the start is asked for again every half second, for 12 s. So it is while core cleans up after a view that
+  failed. If the app is closed meanwhile, nobody asks any more.
+- **Limit:** after any other failure of its start a view on Linux still has the 30 seconds, and the words do not give the reason.
+- **Verification:** the step of `intents-e2e-test` that closes an app by its X and opens it again while its view stands still for two seconds.
+  `tst_form_b_trusted_dialog` (in `b1-unit-tests`) has the answers, and the check `opening-words` holds core's sentences. Where the views are in the window's
+  process it was tried by hand, on Linux, with a shell that was changed to stop the view right before its start.
+- **Status:** built.
+
 ### G1512: No call of the shell holds the window
 - **Kind:** IMPL · **Specs:** none.
 - **Why:** while `logosd` stood still, the window stopped painting and took no click, and a Quit was carried out whenever `logosd` went on. In the

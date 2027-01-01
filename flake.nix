@@ -1557,7 +1557,8 @@ PY
         # core's sentences (SharedWindowOpening.h). Without the first one the notice "Restart window" would not come any more.
         opening-words = pkgs.runCommand "logos-basecamp-opening-words" { } ''
           for words in "predates the group's current definition" "a member of host group " " is stopping" \
-            " could not be asked for again" "the decisions on the members of its host group kept going stale"; do
+            " could not be asked for again" "the decisions on the members of its host group kept going stale" \
+            "the module instance is stopping" "cleanup of the previous realization is pending"; do
             echo "looking for: $words"
             grep -qF "\"$words\"" ${./shell/SharedWindowOpening.h}
             grep -vE "^ *#" ${logos-core-nim}/src/logos_core/runtime/engine.nim | grep -E "[\" ]$words\"" | tee -a $out

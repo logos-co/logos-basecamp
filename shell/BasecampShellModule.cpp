@@ -303,12 +303,7 @@ private:
         if (!backendInst.isEmpty()) {
             m_runtime->startModuleAsync(backendInst);
         }
-        const auto rec = m_runtime->findByInstance(viewInst);
-        if (rec && rec->state == QLatin1String("error")) {
-            m_runtime->recoverModuleAsync(viewInst);
-        } else {
-            m_runtime->startModuleAsync(viewInst);
-        }
+        startView();
 
         QPointer<FormASurfaceHost> self(this);
         QTimer::singleShot(30000, this, [self]() {
@@ -318,6 +313,24 @@ private:
                     QStringLiteral("Timed out waiting for %1 Form A view surface").arg(self->m_appName));
             }
         });
+    }
+
+    // A refusal that passes by itself is waited out [G1515]. After any other failure the time limit counts, since logosd may try again.
+    void startView() {
+        const auto answered = [self = QPointer<FormASurfaceHost>(this)](bool ok, const QString& why) {
+            if (ok || !self || !self->m_container || self->m_wasLoaded) return;
+            if (!logos::shell::passesByItself(why.toStdString()) || ++self->m_tries > logos::shell::kMostTries) return;
+            qInfo().noquote() << "basecamp_shell:" << self->m_appName << "waits a moment:" << why;
+            QTimer::singleShot(logos::shell::kTryEveryMs, self, [self]() {
+                if (!self->m_runtime) return;
+                self->m_runtime->refreshModulesAsync([self](bool) {
+                    if (self && self->m_container && !self->m_wasLoaded) self->startView();   // not closed meanwhile
+                });
+            });
+        };
+        const auto rec = m_runtime->findByInstance(m_viewInstance);
+        if (rec && rec->state == QLatin1String("error")) m_runtime->recoverModuleAsync(m_viewInstance, answered);
+        else m_runtime->startModuleAsync(m_viewInstance, answered);
     }
 
     void onMounted(const QString& mod, const QString& inst, QWidget* w) {
@@ -357,6 +370,7 @@ private:
     QPointer<QWidget> m_surfaceWidget;
     bool m_loaded = false;
     bool m_wasLoaded = false;   // the view has been there, also when it is gone again
+    int m_tries = 0;
 };
 #endif
 

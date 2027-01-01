@@ -15,14 +15,17 @@ inline constexpr std::string_view kProgramIsOlder = "predates the group's curren
 inline constexpr std::string_view kLoaderEnded = "loader-realization-failed";
 
 // A refusal that passes by itself. Core takes nobody new into the running program while another app is just leaving it, while the
-// authority gives no answer about an app in it, or while those answers go stale again and again [G1477].
-inline constexpr bool groupIsBusy(std::string_view why) {
+// authority gives no answer about an app in it, or while those answers go stale again and again [G1477]. And it starts no view whose own
+// last run has not ended yet [SPEC RUNTIME §9.1 start_module]: the app was closed and is opened again at once [G1515]. That holds for a view
+// in a process of its own too.
+inline constexpr bool passesByItself(std::string_view why) {
     const auto says = [why](std::string_view words) { return why.find(words) != std::string_view::npos; };
     return (says("a member of host group ") && (says(" is stopping") || says(" could not be asked for again"))) ||
-           says("the decisions on the members of its host group kept going stale");
+           says("the decisions on the members of its host group kept going stale") ||
+           why == "the module instance is stopping" || why == "cleanup of the previous realization is pending";
 }
-// An app has ten seconds to leave (core's default, and Basecamp sets no other). If it cannot, core says so with `kProgramIsOlder`.
-// The tries last a little longer than that, so they end with a real answer.
+// An app has ten seconds to leave (core's default, and Basecamp sets no other). If it cannot, core says so, for another app with
+// `kProgramIsOlder`. The tries last a little longer than that, so they end with a real answer.
 inline constexpr int kTryEveryMs = 500;
 inline constexpr int kMostTries = 24;
 
@@ -60,7 +63,7 @@ public:
             m_startedAgain = true;
             return OpeningStep::StartAgain;
         }
-        if (groupIsBusy(why) && m_tries < kMostTries) {
+        if (passesByItself(why) && m_tries < kMostTries) {
             ++m_tries;
             return OpeningStep::TryAgainSoon;
         }
