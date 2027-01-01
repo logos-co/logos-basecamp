@@ -980,7 +980,7 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
   `unit-tests`). Both are red with the uninstall of before.
   `store_order_test` and `kept_state_calls_test` have the install over what is left, and `request_end_test` the sheet that an opening brings. With
   a real `logosd`: the step of `intents-e2e-test` with an app whose install stopped in between.
-- **Status:** built. Not run on Linux and Windows yet.
+- **Status:** built. Not run on Windows yet.
 
 ### G1508: An install takes what the app stored before, if the person wants it
 - **Kind:** IMPL-DECISION · **Specs:** `RUNTIME` §9.3 (a retired instance's state goes to another one only by a separately authorized
