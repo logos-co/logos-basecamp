@@ -1234,6 +1234,8 @@ void TestStoreOrder::whatIsLeftAndCannotGoStays() {
     QVERIFY(!o.ok);
     QVERIFY2(o.message.startsWith(QStringLiteral("chat_ui 1.2.0 was not set up: what was left of an earlier try could not be taken away: ")) &&
              o.message.contains(QStringLiteral("it has changed meanwhile")), qUtf8Printable(o.message));
+    QVERIFY2(!o.message.contains(QStringLiteral("not removed")), qUtf8Printable(o.message));   // nobody wanted the package to go
+    QCOMPARE(n.calls.count(QStringLiteral("at revision 7")), 1);   // a revision does not come back
     QCOMPARE(n.live.value(QStringLiteral("chat_ui_backend")), QStringLiteral("m-old"));
     QVERIFY(n.calls.filter(QStringLiteral("create ")).isEmpty() && n.calls.filter(QStringLiteral("remove ")).isEmpty());
     // Nothing stopped it, so the next try takes it for what it is.

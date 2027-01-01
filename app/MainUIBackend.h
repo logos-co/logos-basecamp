@@ -636,13 +636,13 @@ private:
     void askInstallerApp(const QString& intent, const QVariantMap& params,
                          std::function<void()> orElse);
     void showPackageDetailsFallback(const QString& packageName);
-    int beginAppLaunch(const QString& dispatchId, const QVariantMap& params);
+    int beginAppLaunch(const QString& dispatchId, const QVariantMap& params, const QString& requesterName);
     bool isKnownApp(const QString& appName) const;
     void launchApp(const QString& appName);
     // For an app whose install stopped in between (PackageCoordinator::unfinished): the install sheet once more, then the order, then the app
     // opens. The shell asks for it itself, so no app hears of it (G1507). False: it is not one, or not now, since an install under way passes
     // through the same.
-    bool finishSettingUp(const QString& appName);
+    bool finishSettingUp(const QString& appName, const QString& requesterName);
     void sayNotSetUp(const QString& appName, const QString& why);
 
     // A link named an app that is not installed. Raises the SHELL's install

@@ -906,10 +906,10 @@ private slots:
 
         // Who asked hears the same as for each app, whatever the person does.
         int asked = 0;
-        const auto launched = [&] {
+        const auto launched = [&](const char* app = "chat_ui") {
             const QString handle = QStringLiteral("l%1").arg(++asked);
             plugins->setWorkspaceApp(QStringLiteral("another_app"));
-            m_module->launch(handle, QStringLiteral("chat_ui"));
+            m_module->launch(handle, QLatin1String(app));
             look();
             QElapsedTimer waited;
             waited.start();
@@ -918,7 +918,30 @@ private slots:
             QVERIFY2(m_module->answers.last().at(1).contains(QStringLiteral("\"ok\":true")), qUtf8Printable(m_module->answers.last().at(1)));
             m_module->end(handle);
         };
+        launched("no_such_app");
+        QTRY_COMPARE_WITH_TIMEOUT(shown<TrustedNoticeDialog>().size(), 1, 20000);   // after the lists were read; the person hears that it is not there
+        QVERIFY(sheets().isEmpty());
+        shown<TrustedNoticeDialog>().first()->reject();
+        QTRY_VERIFY(shown<TrustedNoticeDialog>().isEmpty());
 
+        // The order would leave what is there as it is, so nobody is asked for a yes that changes nothing: its backend came with another
+        // package, or logosd keeps states, and then it is not known whether an instance has taken one over (G1508).
+        for (const bool keepsStates : {false, true}) {
+            logosd.addInstance("m-left", "chat_ui_backend", keepsStates ? "chat_ui" : "another", "1.2.0");
+            if (keepsStates) logosd.keepsStates({});
+            launched();
+            QTRY_COMPARE_WITH_TIMEOUT(shown<TrustedNoticeDialog>().size(), 1, 20000);
+            const QString wayOut = words(shown<TrustedNoticeDialog>().first());
+            QVERIFY2(wayOut.contains(QStringLiteral("chat_ui is not fully set up yet. What its install left cannot be used any more. Uninstall "
+                                                    "it, then install it again.")), qUtf8Printable(wayOut));
+            QVERIFY(sheets().isEmpty());
+            shown<TrustedNoticeDialog>().first()->reject();
+            QTRY_VERIFY(shown<TrustedNoticeDialog>().isEmpty());
+            logosd.takeInstance("m-left");
+            logosd.keepsNoStates();
+        }
+
+        QTest::ignoreMessage(QtInfoMsg, "basecamp: app_manager_ui asked for chat_ui whose install stopped in between");
         launched();
         QTRY_COMPARE_WITH_TIMEOUT(sheets().size(), 1, 20000);
         auto* sheet = qobject_cast<TrustedInstallDialog*>(sheets().first());
@@ -980,6 +1003,8 @@ private slots:
         launched();
         QTRY_VERIFY_WITH_TIMEOUT(opened(), 20000);
         QVERIFY(sheets().isEmpty());
+        launched();   // an app that the shell knows now
+        QVERIFY(opened() && sheets().isEmpty());
     }
 
     // Each plan of an uninstall has its request's id, that for several packages too, which only an app in the shell asks for.

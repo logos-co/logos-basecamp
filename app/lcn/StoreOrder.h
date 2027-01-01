@@ -40,6 +40,7 @@
 #include "UninstallOrder.h"
 
 #include <QByteArray>
+#include <QHash>
 #include <QJsonObject>
 #include <QMap>
 #include <QString>
@@ -49,6 +50,7 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <vector>
 
 namespace logos::lcn {
 
@@ -211,6 +213,17 @@ struct StoreOps {
     // manifest root that the person approved. Null where views have programs of their own.
     std::function<bool(const InstallPlan& plan, const QMap<QString, QString>& createdInstances, QString* err)> admitViews;
 };
+
+// What the modules of an installed package have of an earlier setup, for an install that goes on over it (G1507).
+struct LeftOver {
+    // Nothing: no instance. Free: what an install that stopped in between made, and nobody used; it can go. Kept: a whole app, or something
+    // of it that ran, was stopped, or came with another package; an install leaves it as it is. Unknown: it could not be read, and `why`.
+    enum class Is { Nothing, Free, Kept, Unknown } is = Is::Nothing;
+    std::vector<UninstallInstance> instances;   // the views first
+    QHash<QString, std::uint64_t> revisions;    // of the reading that says so, by instance
+    QString why;
+};
+LeftOver leftOver(const StoreOps& ops, const QString& package, const QString& version, const QStringList& modules);
 
 enum class InstallStep { Installing, Comparing, Pinning, Creating };
 

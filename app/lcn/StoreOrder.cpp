@@ -1,6 +1,5 @@
 #include "StoreOrder.h"
 
-#include <QHash>
 #include <QJsonArray>
 #include <QStringList>
 #include <QRegularExpression>
@@ -251,6 +250,36 @@ std::optional<ChangeNotice> toldWhole(const InstallOutcome& outcome) {
     return ChangeNotice{titleOf(outcome), outcome.toPerson.isEmpty() ? withoutPaths(outcome.message) : outcome.toPerson};
 }
 
+LeftOver leftOver(const StoreOps& ops, const QString& package, const QString& version, const QStringList& modules) {
+    LeftOver left;
+    QStringList set;   // the modules with an instance
+    for (const QString& module : modules) {
+        const auto has = ops.hasInstance(module, &left.why);
+        if (!has) {
+            left.is = LeftOver::Is::Unknown;
+            return left;
+        }
+        if (*has) set << module;
+    }
+    if (set.isEmpty()) return left;
+    left.is = LeftOver::Is::Kept;
+    if (set.size() == modules.size() || !ops.instancesOf || !ops.retireAt || !ops.takeBack) return left;
+    for (auto m = set.crbegin(); m != set.crend(); ++m) {
+        const auto instances = ops.instancesOf(*m, &left.why);
+        if (!instances) {
+            left.is = LeftOver::Is::Unknown;
+            return left;
+        }
+        for (const LeftInstance& i : *instances) {
+            if (!i.isUntouched || i.package != package || i.version != version) return left;
+            left.instances.push_back({i.instance, *m});
+            left.revisions.insert(i.instance, i.revision);
+        }
+    }
+    left.is = LeftOver::Is::Free;
+    return left;
+}
+
 ConfirmRoute routeAnswer(bool approved, bool storeOrdered, bool planHeld) {
     if (!approved) return ConfirmRoute::AsIs;
     if (planHeld) return ConfirmRoute::StoreStep;
@@ -392,48 +421,28 @@ InstallOutcome runApprovedInstall(const StoreOps& ops, const InstallPlan& plan,
 
     // A running instance of ANY target module keeps its pin: moving it under the app is an
     // upgrade, which closes the app's screen and stops it first (Fable's order) and is not built.
-    const auto notReadable = [&](const QString& why) {
+    const LeftOver left = leftOver(ops, plan.package, plan.version, targetModules);
+    if (left.is == LeftOver::Is::Unknown) {
         undo();
-        return fail(QStringLiteral("failed"), QStringLiteral("%1 %2 cannot be set up: %3").arg(plan.package, plan.version, why));
-    };
-    QStringList set;   // the modules with an instance
-    for (const QString& mod : targetModules) {
-        QString runErr;
-        const auto running = ops.hasInstance(mod, &runErr);
-        if (!running) return notReadable(runErr);
-        if (*running) set << mod;
+        return fail(QStringLiteral("failed"), QStringLiteral("%1 %2 cannot be set up: %3").arg(plan.package, plan.version, left.why));
     }
-    if (!set.isEmpty()) {
-        // An install that stopped in between left some of the modules with an instance, and the others without. What it made goes, and
-        // this one begins anew; an app that is whole, or that ran, stays (G1507).
-        std::vector<UninstallInstance> left;
-        QHash<QString, std::uint64_t> revisions;
-        bool isLeft = !added && set.size() < targetModules.size() && ops.instancesOf && ops.retireAt && ops.takeBack;
-        for (auto m = set.crbegin(); isLeft && m != set.crend(); ++m) {   // the views first
-            QString readErr;
-            const auto instances = ops.instancesOf(*m, &readErr);
-            if (!instances) return notReadable(readErr);
-            for (const LeftInstance& i : *instances) {
-                isLeft = isLeft && i.isUntouched && i.package == plan.package && i.version == plan.version;
-                left.push_back({i.instance, *m});
-                revisions.insert(i.instance, i.revision);
-            }
-        }
-        if (!isLeft) {
-            out.alreadyRunning = true;
-            undo();
-            return fail(QStringLiteral("failed"),
-                        (added ? QStringLiteral("%1 is running already; changing a running app's version is not supported yet.")
-                               : QStringLiteral("%1 is set up already, and nothing was changed. If it does not open, "
-                                                "uninstall it, then install it again."))
-                            .arg(plan.package));
-        }
+    if (left.is == LeftOver::Is::Kept || (added && left.is == LeftOver::Is::Free)) {
+        out.alreadyRunning = true;
+        undo();
+        return fail(QStringLiteral("failed"),
+                    (added ? QStringLiteral("%1 is running already; changing a running app's version is not supported yet.")
+                           : QStringLiteral("%1 is set up already, and nothing was changed. If it does not open, "
+                                            "uninstall it, then install it again."))
+                        .arg(plan.package));
+    }
+    if (left.is == LeftOver::Is::Free) {   // it goes, and this install begins anew (G1507)
         UninstallOps away = *ops.takeBack;
         away.stop = nullptr;   // a stopped instance is not untouched any more: the next try would leave it
         away.removePackage = nullptr;
-        away.retire = [&](const QString& instance, QString* why) { return ops.retireAt(instance, revisions.value(instance), why); };
+        away.retire = [&](const QString& instance, QString* why) { return ops.retireAt(instance, left.revisions.value(instance), why); };
+        away.retireTries = 1;   // a revision does not come back
         QString why;
-        if (!runUninstall(left, plan.package, plan.version, away, &why))
+        if (!runUninstall(left.instances, plan.package, plan.version, away, &why))
             return fail(QStringLiteral("failed"), QStringLiteral("%1 %2 was not set up: what was left of an earlier try could not be taken away: %3")
                                                       .arg(plan.package, plan.version, why));
     }

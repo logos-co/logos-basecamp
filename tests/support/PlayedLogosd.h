@@ -155,6 +155,10 @@ public:
         std::lock_guard<std::mutex> lock(m_mu);
         m_made.push_back({instance, module, package, version});
     }
+    void takeInstance(const std::string& instance) {
+        std::lock_guard<std::mutex> lock(m_mu);
+        std::erase_if(m_made, [&](const Made& m) { return m.instance == instance; });
+    }
     void setState(std::string state) {
         std::lock_guard<std::mutex> lock(m_mu);
         m_state = std::move(state);
@@ -187,6 +191,10 @@ public:
     void keepsStates(std::vector<Value> states) {
         std::lock_guard<std::mutex> lock(m_mu);
         m_kept = std::move(states);
+    }
+    void keepsNoStates() {
+        std::lock_guard<std::mutex> lock(m_mu);
+        m_kept.reset();
     }
     // The next `upgrade-instance`, in place of a move to the instance m-moved: this outcome, and whether it moved the state all the same.
     void nextMove(Value outcome, bool isDone = false) {

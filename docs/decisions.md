@@ -961,15 +961,18 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
     not know reads them again first. Where one of them cannot be read nobody is asked. The sheet is the install sheet, with the publisher's key
     and "Set Up" for the yes; after that the order runs and the app opens. A no says nothing, and the next opening asks again. Why a setup failed
     the person reads in a notice.
+  - **Where the order would leave everything as it is, nobody is asked for a yes.** The shell looks at what is left as the order does, before the
+    sheet. If something of it ran, or came with another package, a notice says so and names the way out: uninstall the app and install it again.
   - **It goes by what is installed, and not by the catalogue.** The package's commitment, its signer and its modules come from the Package
     Manager's record. So it works without a network, and for an app that the catalogue does not have any more or has in another build.
   - **The shell asks for it itself.** No app hears that there was a sheet: whoever asked for the launch is answered after the same 400 ms as for
     each other name, before the lists are there.
-- **Limits:** an app that asks for the launch again and again brings the sheet back as often, as with the sheet of each request. An install that
+- **Limits:** an app that asks for the launch again and again brings the sheet back as often, as with the sheet of each request. This sheet does not
+  say who asked, since it was for a launch; the shell's log does. Where the lists cannot be read again, those of before count. An install that
   stopped after the view's instance, and before the end, has an app that is shown and does not open; its way on is the uninstall. After an
   uninstall of the higher of two versions, the lower one is installed without an instance. Of two versions neither can be uninstalled while
   another package needs one of them. Before the installed packages have been read the sheet asks, and what stands in the way is said after the
-  yes.
+  yes. A package that has just come and needs this one is found after the yes, and not in the sheet.
 - **Verification:** `unread_packages_test` (in `phase5-e2e-test`) with a played `logosd` and `lcn_call`, `uninstall_order_test` (in
   `unit-tests`). Both are red with the uninstall of before.
   `store_order_test` and `kept_state_calls_test` have the install over what is left, and `request_end_test` the sheet that an opening brings. With

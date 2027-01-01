@@ -815,7 +815,7 @@ int MainUIBackend::deliverShellIntent(const QString& dispatchId, const QString& 
     // must answer on a timing floor. A `case` in ContentViews' switch
     // could do none of that.
     if (intent == kAppLaunchIntent)
-        return beginAppLaunch(dispatchId, params);
+        return beginAppLaunch(dispatchId, params, requesterName);
 
 #ifndef LOGOS_BASECAMP_SHELL_MODULE
     // C++-owned sensitive passphrase entry ([BC-C10]): never pass secrets through QML!
@@ -1532,7 +1532,8 @@ void MainUIBackend::offerInstallForUnknownApp(const QString& appName)
 }
 
 int MainUIBackend::beginAppLaunch(const QString& dispatchId,
-                                  const QVariantMap& params)
+                                  const QVariantMap& params,
+                                  const QString& requesterName)
 {
     // The shell's `provides` carries no `params` — registerShellProvider takes
     // no spec — so nothing upstream has type-checked this. Validate here, and
@@ -1557,7 +1558,7 @@ int MainUIBackend::beginAppLaunch(const QString& dispatchId,
     if (appName.isEmpty() || !m_packageCoordinator || isKnownApp(appName))
         launchApp(appName);
     else
-        m_packageCoordinator->whenInstalledRead([this, appName]() { if (!finishSettingUp(appName)) launchApp(appName); });
+        m_packageCoordinator->whenInstalledRead([this, appName, requesterName]() { if (!finishSettingUp(appName, requesterName)) launchApp(appName); });
 
     constexpr int kLaunchAnswerFloorMs = 400;
     QTimer::singleShot(kLaunchAnswerFloorMs, this, [this, dispatchId]() {
@@ -1587,7 +1588,7 @@ void MainUIBackend::launchApp(const QString& appName)
     }
 }
 
-bool MainUIBackend::finishSettingUp(const QString& appName)
+bool MainUIBackend::finishSettingUp(const QString& appName, const QString& requesterName)
 {
     if (!m_settingUp.key(appName).isEmpty()) return true;   // the sheet is on its way, or answered
     const auto left = m_packageCoordinator->unfinished(appName);
@@ -1595,10 +1596,12 @@ bool MainUIBackend::finishSettingUp(const QString& appName)
     if (left.version.isEmpty() || !m_storeOrder || !lcn || !nodeChangeRefusal().isEmpty()) return false;
     const QString id = QStringLiteral("setup-") + QUuid::createUuid().toString(QUuid::WithoutBraces);
     m_settingUp.insert(id, appName);
+    qInfo().noquote() << "basecamp:" << requesterName << "asked for" << appName << "whose install stopped in between";
+    const auto wayOut = std::make_shared<QString>();
     // What is installed is what the sheet shows and what is set up: it needs no catalogue, which may have another build, or none.
     m_storeOrder->prepare(
         id, appName, left.version, std::nullopt,
-        [this, id, appName, version = left.version](bool ok, const QString& why) {
+        [this, id, appName, version = left.version, wayOut](bool ok, const QString& why) {
             const QString asker = QStringLiteral("main_ui");
             const QString refused = ok ? turnedAway(asker) : QString();
             if (ok && refused.isEmpty()) {
@@ -1610,11 +1613,20 @@ bool MainUIBackend::finishSettingUp(const QString& appName)
             m_settingUp.remove(id);
             m_storeOrder->forget(id);
             if (ok) qWarning().noquote() << "The sheet to finish the setup of" << appName << "cannot be shown now:" << refused;
-            else sayNotSetUp(appName, logos::lcn::withoutPaths(why));
+            else sayNotSetUp(appName, wayOut->isEmpty() ? logos::lcn::withoutPaths(why) : *wayOut);
         },
-        [lcn, view = left.viewModule](const QString& package, const QString& version, const std::optional<logos::lcn::PackageSource>&, QString* err) {
+        [lcn, view = left.viewModule, wayOut](const QString& package, const QString& version, const std::optional<logos::lcn::PackageSource>&, QString* err) {
+            using logos::lcn::LeftOver;
             auto seen = lcn->inspectInstalled(package, version, view, err);
-            if (seen) seen->kept = lcn->keptFor(package, version, *seen);
+            if (!seen) return seen;
+            // The order would end there, after the person's yes.
+            const LeftOver left = logos::lcn::leftOver(lcn->storeOps(), package, version, seen->modules.programs + seen->modules.views);
+            if (left.is == LeftOver::Is::Kept) *wayOut = QStringLiteral("What its install left cannot be used any more. Uninstall it, then install it again.");
+            if (left.is == LeftOver::Is::Kept || left.is == LeftOver::Is::Unknown) {
+                *err = left.why;
+                return decltype(seen)();
+            }
+            seen->kept = lcn->keptFor(package, version, *seen);
             return seen;
         });
     return true;
