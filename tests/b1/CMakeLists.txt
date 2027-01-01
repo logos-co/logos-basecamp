@@ -377,6 +377,9 @@ if(WIN32)
     target_include_directories(tst_workspace_area PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../src" "${CMAKE_CURRENT_SOURCE_DIR}/../../app")
     target_link_libraries(tst_workspace_area PRIVATE Qt6::Widgets Qt6::Quick Qt6::QuickWidgets Qt6::Test LcnQt::guard_widgets
         Logos::DesignSystem)
+    # The picture of a tab whose app has none, as in tests/CMakeLists.txt.
+    qt_add_resources(tst_workspace_area neutral_icon PREFIX /qt/qml/Basecamp/Icons/Basecamp/Icons
+        BASE "${CMAKE_CURRENT_SOURCE_DIR}/../../src/Basecamp/Icons" FILES "${CMAKE_CURRENT_SOURCE_DIR}/../../src/Basecamp/Icons/module.svg")
     add_executable(tst_window_parts ../window_parts_test.cpp ../../src/WindowParts.cpp ../../src/WorkspaceArea.cpp ../../src/ShellDevQml.cpp)
     target_include_directories(tst_window_parts PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../src" "${CMAKE_CURRENT_SOURCE_DIR}/../../app")
     target_link_libraries(tst_window_parts PRIVATE Qt6::Widgets Qt6::Quick Qt6::QuickWidgets Qt6::Test LcnQt::guard_widgets
