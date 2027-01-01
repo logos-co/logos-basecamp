@@ -35,6 +35,8 @@
 namespace {
 
 // What a record of the Package Manager's, or a dependency in one, is about: `package` or `version`.
+QString couldNotBeRead() { return QStringLiteral("The installed packages could not be read. Try again in a moment."); }
+
 QString identityOf(const QVariant& record, const char* part) {
     return record.toMap().value(QStringLiteral("identity")).toMap().value(QLatin1String(part)).toString();
 }
@@ -477,9 +479,10 @@ void PackageCoordinator::cascadeUnloadForPackage(const QString& moduleName,
         unloadAndRemove(moduleName, std::move(done));
         return;
     }
-    // Asked before the app is closed (G1507), and of the lists of now: another package can have come that needs it.
+    // Asked before the app is closed (G1507), and of the lists of now: another package can have come that needs it. Without an answer the
+    // Package Manager would not remove it at the end either.
     whenInstalledRead([this, moduleName, done = std::move(done)] {
-        if (const QString why = whyNotRemoved(moduleName); why.isEmpty()) unloadAndRemove(moduleName, done);
+        if (const QString why = m_lastReadingFailed ? couldNotBeRead() : whyNotRemoved(moduleName); why.isEmpty()) unloadAndRemove(moduleName, done);
         else done(false, why + QStringLiteral(" Nothing was removed."));
     });
 }
@@ -729,6 +732,7 @@ void PackageCoordinator::takeInstalled(QVariantList installed, const QString& wh
         // No answer is not "nothing is installed": what was known stays. A node without a Package Manager has no packages, once it has
         // answered: before that its settings may not even have been read.
         read = why.isEmpty() || (lcn->hasAnswered() && !lcn->hasPackageManager());
+        m_lastReadingFailed = !read;
         if (!read) {
             qWarning().noquote() << "PackageCoordinator: the installed packages could not be read, and are asked for again:" << why;
             installed = m_installedPackagesCache;
@@ -1146,10 +1150,7 @@ QString PackageCoordinator::whyNotRemoved(const QString& name, const QStringList
     // No package, whatever its own file says.
     if (m_installTypeByModule.value(name) == QLatin1String("embedded"))
         return QStringLiteral("%1 comes with Logos Basecamp and is not uninstalled.").arg(name);
-    if (installedVersion(name).isEmpty())
-        return m_dependencyDataReady
-                   ? QStringLiteral("%1 is not among the installed packages.").arg(name)
-                   : QStringLiteral("Logos Basecamp does not know yet which version of %1 is installed. Try again in a moment.").arg(name);
+    if (installedVersion(name).isEmpty()) return QStringLiteral("%1 is not among the installed packages.").arg(name);
     QStringList needing = neededBy(name);
     needing.removeIf([&together](const QString& n) { return together.contains(n); });
     return needing.isEmpty() ? QString() : QStringLiteral("%1 is needed by %2.").arg(name, needing.join(QStringLiteral(", ")));
@@ -1169,9 +1170,10 @@ QStringList PackageCoordinator::neededBy(const QString& name) const
 QString PackageCoordinator::sayNotRemoved(bool askerIsOwn, const QString& name, const QString& why)
 {
     const QString said = why.isEmpty() ? QStringLiteral("a step failed") : why;
-    if (neededBy(name).isEmpty() && !said.contains(QLatin1String("package-in-use"))) return said;   // the Package Manager's word for the same
+    const bool isUnread = said.startsWith(couldNotBeRead());   // what was known before says nothing then
+    if (!isUnread && neededBy(name).isEmpty() && !said.contains(QLatin1String("package-in-use"))) return said;   // the Package Manager's word for the same
     emit changeNotice(QStringLiteral("Not uninstalled"), name, said);
-    return askerIsOwn ? said : QStringLiteral("another app needs it");
+    return askerIsOwn || isUnread ? said : QStringLiteral("another app needs it");
 }
 
 QVariantMap PackageCoordinator::installedRecord(const QString& name) const

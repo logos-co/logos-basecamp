@@ -314,6 +314,7 @@ private:
     QString m_storageError;
     bool m_appsLoading = false;
     bool m_dependencyDataReady = false;
+    bool m_lastReadingFailed = false;   // what is known then is from before
     bool m_installedUnknown = false;
     bool m_readingInstalled = false;
     bool m_installedAsked = false;   // since the reading that is out began

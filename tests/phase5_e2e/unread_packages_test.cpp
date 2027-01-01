@@ -300,9 +300,21 @@ private slots:
         Shell s;
         s.logosd->addInstance("m-1", "half_app");
         const QString heard = s.uninstalls({"half_app"});
-        QVERIFY2(heard.contains(QStringLiteral("does not know yet which version of half_app is installed. Try again in a moment. Nothing was removed.")), qUtf8Printable(heard));
+        QCOMPARE(heard, QStringLiteral("half_app was not uninstalled: The installed packages could not be read. Try again in a moment. Nothing was removed."));
         QCOMPARE(s.notPossible, QString());
         nothingWent(s);
+    }
+    // The reading after the yes fails: nothing goes by the lists of before, whatever they say. The person hears it, and whoever asked too.
+    void withoutAListOfNowNothingIsTouched() {
+        const QString says = QStringLiteral("The installed packages could not be read. Try again in a moment. Nothing was removed.");
+        for (const bool wasNeeded : {false, true}) {
+            Shell s;
+            s.has({"2.1.0"}, {"half_module"}, "half_module", wasNeeded ? "2.1.0" : QString());
+            s.meanwhile = [&] { s.lcnCall->works = false; };
+            QCOMPARE(s.uninstalls({"half_app"}, /*byBasecampsOwn=*/false), QStringLiteral("half_app was not uninstalled: ") + says);
+            QCOMPARE(s.notice, QStringList{says});
+            nothingWent(s);
+        }
     }
     // It is no package, whatever its own file says.
     void anAppOfBasecampsOwnIsNotTouched() {

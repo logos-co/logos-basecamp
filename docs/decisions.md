@@ -932,7 +932,8 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
     person hears why and that nothing was removed: the installed packages cannot be read, the package is not among them, or another
     installed package needs it. That is in the records too (`resolved_dependencies`). The uninstall order asks for the version once more itself.
   - **After the yes the shell reads the lists again, and goes by them.** Packages come and go by other ways than its window, by command for one,
-    and nobody tells it. A package that came so was "not among the installed packages" until the next reading.
+    and nobody tells it. A package that came so was "not among the installed packages" until the next reading. Where they cannot be read nothing
+    begins: the Package Manager, which has to remove the package at the end, does not answer then either.
   - **Where the shell knows that before the person is asked, its sheet says so and does not ask.** It names the packages that need this one, and can
     only be closed. It reads the lists once more before it says so, for the same reason. Whoever asked for the uninstall gets the answer of a person who says no, after the same while, so it does not learn what is
     installed (HC-8). Of several packages that are to go together, those that only need each other are no reason.
@@ -968,7 +969,9 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
   - **The shell asks for it itself.** No app hears that there was a sheet: whoever asked for the launch is answered after the same 400 ms as for
     each other name, before the lists are there.
 - **Limits:** an app that asks for the launch again and again brings the sheet back as often, as with the sheet of each request. This sheet does not
-  say who asked, since it was for a launch; the shell's log does. Where the lists cannot be read again, those of before count. An install that
+  say who asked, since it was for a launch; the shell's log does. Where the lists cannot be read again for the sheet of an
+  uninstall, those of before count there, and after the yes the uninstall ends. Several packages are put in their order by the lists from before each
+  reading, so one that came by another way and needs another of them can keep that one from going; the next try takes it. An install that
   stopped after the view's instance, and before the end, has an app that is shown and does not open; its way on is the uninstall. After an
   uninstall of the higher of two versions, the lower one is installed without an instance. Of two versions neither can be uninstalled while
   another package needs one of them. Before the installed packages have been read the sheet asks, and what stands in the way is said after the

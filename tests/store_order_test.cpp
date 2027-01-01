@@ -1212,6 +1212,12 @@ void TestStoreOrder::nothingElseIsTakenForWhatAStoppedInstallLeft_data() {
         n.versionsBefore = QStringList{};
         n.installedSigner.clear();
     }) << QStringLiteral("chat_ui is running already");
+    QTest::newRow("the package was not there, and it could not be read") << Change([](FakeNode& n) {
+        n.installedBefore = QJsonObject{};
+        n.versionsBefore = QStringList{};
+        n.installedSigner.clear();
+        n.read.clear();
+    }) << QStringLiteral("cannot be set up: every worker is busy");
     QTest::newRow("it could not be read") << Change([](FakeNode& n) { n.read.clear(); }) << QStringLiteral("cannot be set up: every worker is busy");
 }
 
