@@ -215,7 +215,10 @@ signals:
     void intentsEventReceived(const QString& eventName);
 
 private:
-    // `onGui` is told once, later, and not after shutdown().
+    // `onGui` is told once, later, and not after shutdown(). `notReady`: the Runtime refused it with that code.
+    RuntimeLane::Number submitRcCall(const std::string& method,
+                                     const logos::sdk::cbor::Value& params,
+                                     std::function<void(bool ok, std::vector<std::uint8_t> respCbor, std::string err, bool notReady)> onGui);
     RuntimeLane::Number submitRcCall(const std::string& method,
                                      const logos::sdk::cbor::Value& params,
                                      std::function<void(bool ok, std::vector<std::uint8_t> respCbor, std::string err)> onGui);
@@ -223,8 +226,9 @@ private:
     void openIntentsRoute();
     void startAsListed(const QString& instance, std::chrono::steady_clock::time_point until, bool again,
                        std::function<void(bool ok, const QString& error)> onDone);
-    void answerStart(bool ok, const std::vector<std::uint8_t>& answer, const QString& error, const QString& instance,
+    void answerStart(bool ok, const std::vector<std::uint8_t>& answer, const QString& error, bool notReady, const QString& instance,
                      const std::function<void(bool ok, const QString& error)>& onDone);
+    bool stillEnds(const QString& instance) const;
     void readModules();
     void readNextPage();
     void takeModules(const std::vector<logos::sdk::cbor::Value>& records);

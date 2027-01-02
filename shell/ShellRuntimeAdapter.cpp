@@ -1,4 +1,5 @@
 #include "ShellRuntimeAdapter.h"
+#include "SharedWindowOpening.h"
 
 #include "../app/lcn/LateStop.h"
 #include "../app/lcn/ModuleList.h"
@@ -139,14 +140,23 @@ RuntimeLane::Number ShellRuntimeAdapter::submitRcCall(
     const std::string& method,
     const Value& params,
     std::function<void(bool ok, std::vector<std::uint8_t> respCbor, std::string err)> onGui) {
+    return submitRcCall(method, params, [onGui = std::move(onGui)](bool ok, std::vector<std::uint8_t> respCbor, std::string err, bool) {
+        if (onGui) onGui(ok, std::move(respCbor), std::move(err));
+    });
+}
+
+RuntimeLane::Number ShellRuntimeAdapter::submitRcCall(
+    const std::string& method,
+    const Value& params,
+    std::function<void(bool ok, std::vector<std::uint8_t> respCbor, std::string err, bool notReady)> onGui) {
     if (m_shuttingDown.load(std::memory_order_acquire)) {
-        if (onGui) onGui(false, {}, "shell adapter shutting down");
+        if (onGui) onGui(false, {}, "shell adapter shutting down", false);
         return 0;
     }
     return m_lane.call(method, logos::sdk::cbor::encode(params), [onGui = std::move(onGui)](const logos::sdk::Result<RuntimeLane::Bytes>& said) {
         if (!onGui) return;
-        if (said) onGui(true, *said, {});
-        else onGui(false, {}, said.error().message.value_or("runtime control call failed"));
+        if (said) onGui(true, *said, {}, false);
+        else onGui(false, {}, said.error().message.value_or("runtime control call failed"), said.error().code == logos::sdk::ErrorCode::NotReady);
     });
 }
 
@@ -291,20 +301,34 @@ void ShellRuntimeAdapter::startModuleAsync(const QString& instanceId,
         Entry{Value::text("module"), Value::text(modName.toStdString())},
     });
     submitRcCall("start_module", params,
-                 [this, instId, modName, onDone = std::move(onDone)](bool ok, std::vector<std::uint8_t> answer, std::string err) {
+                 [this, instId, modName, onDone = std::move(onDone)](bool ok, std::vector<std::uint8_t> answer, std::string err, bool notReady) {
                      if (!ok) {
                          std::fprintf(stderr, "basecamp_shell: start_module failed for %s (%s): %s\n",
                                       modName.toUtf8().constData(), instId.toUtf8().constData(), err.c_str());
                          std::fflush(stderr);
                      }
-                     answerStart(ok, answer, QString::fromStdString(err), instId, onDone);
+                     answerStart(ok, answer, QString::fromStdString(err), notReady, instId, onDone);
                  });
 }
 
-// The class of a failure is in the list of modules.
-void ShellRuntimeAdapter::answerStart(bool ok, const std::vector<std::uint8_t>& answer, const QString& error, const QString& instance,
-                                      const std::function<void(bool ok, const QString& error)>& onDone) {
+// The list does not say who shares the one program of the views, so there any module counts that ends.
+bool ShellRuntimeAdapter::stillEnds(const QString& instance) const {
+    return std::ranges::any_of(cachedModules(), [&](const ShellModuleRecord& rec) {
+        return rec.state == QLatin1String("stopping") && (m_useFormBGroup || rec.instance == instance);
+    });
+}
+
+// The class of a failure is in the list of modules. Another logosd than Basecamp's own may refuse a start in words that nobody here knows:
+// what its "not ready" means is there too, in the list before it or in the one after, when the view has just ended [G1515].
+void ShellRuntimeAdapter::answerStart(bool ok, const std::vector<std::uint8_t>& answer, const QString& error, bool notReady,
+                                      const QString& instance, const std::function<void(bool ok, const QString& error)>& onDone) {
     if (!onDone) return;
+    if (notReady && !isKnownRefusal(error.toStdString())) {
+        refreshModulesAsync([this, instance, error, onDone, ended = stillEnds(instance)](bool) {
+            onDone(false, ended || stillEnds(instance) ? QString::fromUtf8(kStillEnds) : error);
+        });
+        return;
+    }
     const StartAnswer said = ok ? readStartAnswer(answer) : StartAnswer{};
     if (!said.endedInError) {
         onDone(ok && said.refusal.isEmpty(), ok ? said.refusal : error);
@@ -373,7 +397,8 @@ void ShellRuntimeAdapter::recoverModuleAsync(const QString& instanceId,
     });
     const auto until = std::chrono::steady_clock::now() + m_limits.calls.answer;
     submitRcCall("recover_module", params,
-                 [this, instId, modName, onDone = std::move(onDone), againIfStale, until](bool ok, std::vector<std::uint8_t> answer, std::string err) {
+                 [this, instId, modName, onDone = std::move(onDone), againIfStale, until](bool ok, std::vector<std::uint8_t> answer, std::string err,
+                                                                                          bool notReady) {
                      if (!ok) {
                          qWarning().noquote() << "basecamp_shell: recover_module failed for"
                                               << modName << "(" << instId << "):"
@@ -382,7 +407,7 @@ void ShellRuntimeAdapter::recoverModuleAsync(const QString& instanceId,
                          startAsListed(instId, until, true, onDone);
                          return;
                      }
-                     answerStart(ok, answer, QString::fromStdString(err), instId, onDone);
+                     answerStart(ok, answer, QString::fromStdString(err), notReady, instId, onDone);
                  });
 }
 

@@ -36,6 +36,8 @@ public:
         std::uint64_t revision = 1;
         std::optional<std::uint64_t> wish;
         int others = 0;   // so many instances stand before it in the list
+        std::string othersAre = "unloaded";
+        const char* refuses = nullptr;   // "not ready" to each start, in these words
 
         void started() {   // by somebody's command
             wish = ++revision;
@@ -208,8 +210,9 @@ private:
                            field("mode", Value::text("direct")), field("state", Value::text(m.state)),
                            field("execution", Value::map(std::move(execution)))});
     }
-    static Value other(int i) {
+    static Value other(int i, const std::string& state) {
         Module m;
+        m.state = state;
         m.instance = "m-0000-" + std::to_string(i);
         m.module = "another_" + std::to_string(i);
         return record(m);
@@ -284,7 +287,7 @@ private:
             if (cursor || all > 100) m_lists.emplace_back(number, then);   // the one that was used last is the last
             if (m_lists.size() > 8) m_lists.pop_front();
             std::vector<Value> page;
-            for (int i = from; i < all && i < from + 100; ++i) page.push_back(i < then.others ? other(i) : record(then));
+            for (int i = from; i < all && i < from + 100; ++i) page.push_back(i < then.others ? other(i, then.othersAre) : record(then));
             std::vector<::logos::sdk::cbor::Entry> says{field("modules", Value::array(std::move(page)))};
             if (from + 100 < all) says.push_back(field("next_cursor", Value::text(of.substr(0, colon + 1) + std::to_string(from + 100))));
             return {LOGOS_OK, Value::map(std::move(says))};
@@ -294,6 +297,7 @@ private:
             return {LOGOS_OK, Value::map({field("error", Value::map({field("code", Value::text("stale-revision")),
                                                                      field("current_revision", Value::uint(m.revision))}))})};
         const bool runs = m.state == "loaded" || m.state == "ready";
+        if (m.refuses && (call.method == "start_module" || call.method == "recover_module")) return {LOGOS_ERR_NOT_READY, {}, m.refuses};
         if (call.method == "stop_module") {
             ++m_stops;
             if (m.wish) m.stopped();

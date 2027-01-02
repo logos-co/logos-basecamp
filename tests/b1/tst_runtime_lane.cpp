@@ -2,6 +2,7 @@
 #include "../support/PlayedLogosd.h"
 #include "../support/PlayedRuntimeControl.h"
 
+#include "SharedWindowOpening.h"
 #include "ShellRuntimeAdapter.h"
 #include "lcn/WorkerThreads.h"
 
@@ -69,11 +70,11 @@ struct Shell {
     std::thread watch;
     std::atomic<bool> over{false};
 
-    explicit Shell(const char* name, AdapterLimits limits = within(60'000), const std::string& socket = "/nowhere/none.sock")
+    explicit Shell(const char* name, AdapterLimits limits = within(60'000), const std::string& socket = "/nowhere/none.sock", bool oneProgram = true)
         : runtime(running()) {
         g_case = name;
         adapter = std::make_unique<ShellRuntimeAdapter>(logos::sdk::RouteSet::from_raw(&runtime.binding, releases, &service, nullptr),
-                                                        socket, "managed", nullptr, true, limits);
+                                                        socket, "managed", nullptr, oneProgram, limits);
         // The window's thread may hang in what it should never wait for. Then the test goes on and says so.
         watch = std::thread([this] {
             for (int i = 0; i < 1000 && !over; ++i) std::this_thread::sleep_for(milliseconds(10));
@@ -355,6 +356,49 @@ void aStartThatComesTooLateIsNone() {
     }
 }
 
+// A view that still ends is not started, and the opening waits for its end [G1515]. It knows that by core's words, and with words of another
+// core by the code and by what the list says.
+void aStartWhileAViewEnds() {
+    constexpr const char* kOthersWords = "come back later";
+    struct Case {
+        const char* name;
+        std::string view, viewThen, others;   // the states: when it is asked, in the list after that, and of the other modules
+        bool oneProgram, isRecovery, answers, waits;
+    };
+    for (const Case& c : std::initializer_list<Case>{
+             {"it ends", "stopping", "stopping", "ready", false, false, true, true},
+             {"it has ended by the time of the list", "stopping", "unloaded", "ready", false, false, true, true},
+             {"another app leaves the one program", "unloaded", "unloaded", "stopping", true, false, true, true},
+             {"another app ends in a program of its own", "unloaded", "unloaded", "stopping", false, false, true, false},
+             {"nobody ends", "unloaded", "unloaded", "ready", true, false, true, false},
+             {"a failed one is recovered while it ends", "stopping", "error", "ready", false, true, true, true},
+             {"no answer", "stopping", "stopping", "ready", false, false, false, false},
+         }) {
+        Shell s(c.name, within(60'000), "/nowhere/none.sock", c.oneProgram);
+        s.runtime.before("list_modules", [&c](Module& m) {
+            m.wish.reset();
+            m.comesTo(c.view);
+            m.others = 3;
+            m.othersAre = c.others;
+            m.refuses = "come back later";
+        });
+        s.through();
+        const char* method = c.isRecovery ? "recover_module" : "start_module";
+        if (!c.answers) s.runtime.failNext(method);
+        s.runtime.before("list_modules", [&c](Module& m) { m.state = c.viewThen; });
+        QStringList heard;
+        const auto hears = [&heard](bool ok, const QString& why) { heard.append(ok ? QStringLiteral("started") : why); };
+        if (c.isRecovery) s.adapter->recoverModuleAsync(kView, hears);
+        else s.adapter->startModuleAsync(kView, hears);
+        CHECK(comes([&heard] { return !heard.isEmpty(); }));
+        s.through();
+        if (heard.size() != 1) std::cerr << qPrintable(heard.join(QStringLiteral("; "))) << "\n";
+        CHECK(heard.size() == 1 && logos::shell::passesByItself(heard.value(0).toStdString()) == c.waits);
+        CHECK(c.waits || !c.answers || heard == QStringList{QString::fromLatin1(kOthersWords)});
+        CHECK(s.runtime.asked(method) == 1);
+    }
+}
+
 // The Runtime Control events are subscribed on the lane too, and a list that is asked for afterwards comes after them.
 void theEventsComeFirst() {
     Shell s("the events");
@@ -496,6 +540,7 @@ int main(int argc, char** argv) {
     theListIsFromAfterTheQuestion();
     eachIsToldByItself();
     aStartThatComesTooLateIsNone();
+    aStartWhileAViewEnds();
     theEventsComeFirst();
     aQuitWhileLogosdStandsStill();
     aQuitDoesNotWaitForASlowStop();

@@ -14,6 +14,8 @@ inline constexpr std::string_view kProgramIsOlder = "predates the group's curren
 // so this is for the Loader's other ends.
 inline constexpr std::string_view kLoaderEnded = "loader-realization-failed";
 
+// Core's words for a view that still ends, and the adapter's for a refusal in other words that means the same (ShellRuntimeAdapter::answerStart).
+inline constexpr std::string_view kStillEnds = "the module instance is stopping";
 // A refusal that passes by itself. Core takes nobody new into the running program while another app is just leaving it, while the
 // authority gives no answer about an app in it, or while those answers go stale again and again [G1477]. And it starts no view whose own
 // last run has not ended yet [SPEC RUNTIME §9.1 start_module]: the app was closed and is opened again at once [G1515]. That holds for a view
@@ -22,8 +24,9 @@ inline constexpr bool passesByItself(std::string_view why) {
     const auto says = [why](std::string_view words) { return why.find(words) != std::string_view::npos; };
     return (says("a member of host group ") && (says(" is stopping") || says(" could not be asked for again"))) ||
            says("the decisions on the members of its host group kept going stale") ||
-           why == "the module instance is stopping" || why == "cleanup of the previous realization is pending";
+           why == kStillEnds || why == "cleanup of the previous realization is pending";
 }
+inline constexpr bool isKnownRefusal(std::string_view why) { return passesByItself(why) || why.find(kProgramIsOlder) != std::string_view::npos; }
 // An app has ten seconds to leave (core's default, and Basecamp sets no other). If it cannot, core says so, for another app with
 // `kProgramIsOlder`. The tries last a little longer than that, so they end with a real answer.
 inline constexpr int kTryEveryMs = 500;
