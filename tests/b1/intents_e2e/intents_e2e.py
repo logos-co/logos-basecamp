@@ -306,6 +306,10 @@ class OnXServer:
         run("xdotool", "key", "--delay", "80", *keys, check=True)
 
     def click(self, x, y, button=1, times=1):
+        """`y` below zero: from the lower edge of Basecamp's window. That is higher once the window was hidden, and openbox has fitted it in."""
+        if y < 0:
+            _, top, _, height = self.place(main_window()[0])
+            y += top + height
         run("xdotool", "mousemove", str(x), str(y), check=True)
         time.sleep(0.3)   # the page sees the pointer come before it is pressed
         run("xdotool", "click", "--repeat", str(times), "--delay", "80", str(button), check=True)
@@ -615,8 +619,8 @@ def settled(manager, name):
 # ── the managers' pages, as a person uses them: with the mouse, by what they show ──
 
 INSTALL, UNINSTALL = "ed7b58", "fb3748"   # the design system's `primary`, a button's, and `error`, the words "Uninstall"
-WORKSPACE, SETTINGS = (48, 125), (48, 765)   # the sidebar's first button and its last one
-APP_MANAGER = (48, 653)
+WORKSPACE, SETTINGS = (48, 125), (48, -87)   # the sidebar's first button and its last one. Its lower part goes with the window's lower edge.
+APP_MANAGER = (48, -187)
 DASHBOARD, APPS_INSPECTOR, MODULE_INSPECTOR = (180, 198), (194, 238), (201, 278)   # the first of the settings' sections
 DETAILS = 834, 600                        # where the details have their buttons: right of the list, and at the bottom
 PACKAGE_UNINSTALL = 1183, 745             # Package Manager's, which has no colour of its own
