@@ -970,8 +970,20 @@ public:
         }
         QStringList openInstances(openSet.cbegin(), openSet.cend());
         if (m_runtime) {
-            m_runtime->requestQuit(openInstances);
+            m_runtime->requestQuit(openInstances, [this] { return whatTheQuitEndsToo(); });
         }
+    }
+
+    QStringList whatTheQuitEndsToo() {
+        if (m_stopping.load(std::memory_order_acquire) || !m_window || !m_window->backend()) return {};
+        QSet<QString> listed, running;
+        for (const auto& m : m_runtime->cachedModules()) {
+            listed.insert(m.module);
+            if (m.running) running.insert(m.module);
+        }
+        QStringList modules = m_window->backend()->endedByAQuit(running);
+        modules.removeIf([&listed](const QString& m) { return !listed.contains(m); });
+        return modules;
     }
 
     // logosd has refused the Quit or did not answer it. Whoever quit has the window again, which says so, and can quit again.

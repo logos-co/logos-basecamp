@@ -755,6 +755,25 @@ void UIPluginManager::leftOut(const QString& viewModule)
     if (!app.isEmpty() && !isUiAppLoaded(app) && !m_pluginLoader->isLoading(app)) endModulesOf(app);
 }
 
+QStringList UIPluginManager::endedByAQuit(const QSet<QString>& running)
+{
+    QHash<QString, QStringList> ending = m_closedApps->notEnded();
+    for (const QString& app : m_surfaces.keys() + m_pluginLoader->loadingPlugins()) {
+        if (isShellInternalApp(app) || logos::builtin::isBuiltIn(app)) continue;
+        ending.insert(app, ownModulesOf(app));
+        if (m_pluginLoader->isLoading(app)) teardownUiPluginWidget(app);
+    }
+    // What another package needs goes on, and what that one needs then does too.
+    for (bool again = true; again;) {
+        again = false;
+        for (const QString& app : ending.keys())
+            if (!usedBy(app, running, ending).isEmpty()) again = ending.remove(app);
+    }
+    QStringList modules;
+    for (const QStringList& its : std::as_const(ending)) modules << its;
+    return modules;
+}
+
 // Without its view, its backend first. A package's are in the Package Manager's record of it, whatever they are called. Of an app from a local
 // folder only the app's own word is there, and that may name another's module: it counts where the module is called after the app.
 QStringList UIPluginManager::ownModulesOf(const QString& app) const
@@ -768,11 +787,11 @@ QStringList UIPluginManager::ownModulesOf(const QString& app) const
     return modules;
 }
 
-QString UIPluginManager::usedBy(const QString& app, const QSet<QString>& running) const
+QString UIPluginManager::usedBy(const QString& app, const QSet<QString>& running, const QHash<QString, QStringList>& ending) const
 {
     if (!m_packageCoordinator) return {};
     for (const QString& other : m_packageCoordinator->neededBy(app)) {
-        if (other == app) continue;
+        if (other == app || ending.contains(other)) continue;
         if (isUiAppLoaded(other) || m_pluginLoader->isLoading(other)) return other;
         const QStringList modules = m_packageCoordinator->modulesOf(other);
         if (std::any_of(modules.cbegin(), modules.cend(), [&running](const QString& m) { return running.contains(m); })) return other;

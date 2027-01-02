@@ -199,6 +199,7 @@ public:
     QString      viewInstanceOf(const QString& app) const;
     void         closeWhatIsGone(const QStringList& instances);
     void         leftOut(const QString& viewModule);
+    QStringList  endedByAQuit(const QSet<QString>& running);
     QStringList  loadingModules() const;
     QStringList  stoppedApps() const;
     QStringList  waitingApps() const { return m_waitingApps; }

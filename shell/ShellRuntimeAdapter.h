@@ -196,13 +196,14 @@ public:
         std::function<void(bool ok, std::vector<std::uint8_t> respCbor, std::string err)> onGui);
 
     // [B1-C5, B1B-R1] Clean Quit flow, once `logosd` has answered a `daemon-info`:
-    //   1. Stops all `openViewInstances` asynchronously via `stop_module` (both Form A & Form B).
+    //   1. Stops all `openViewInstances` asynchronously via `stop_module` (both Form A & Form B), and right behind them the modules that
+    //      `others` names then, without waiting for the views' end: a shutdown of logosd does not either [G1547].
     //   2. Managed mode (Form A & Form B) -> sends `shutdown_runtime` directly on `logosctl.sock`.
     //   3. External/Remote Form B -> leaves `logosd` running and sends `stop-group("ui")`.
     //   4. External/Remote Form A -> leaves `logosd` running and sends `stop_module("shell")`.
     // One at a time. quitFailed() tells of one that logosd refused or did not answer, and the next one is asked for again.
     // The stops have a time together. After it the Quit goes on without them if logosd still answers, and is given up if not [G1512].
-    void requestQuit(const QStringList& openViewInstances);
+    void requestQuit(const QStringList& openViewInstances, std::function<QStringList()> others = {});
     // At once, or, while Basecamp quits, when that has failed.
     void whenNotQuitting(QObject* who, std::function<void()> then);
 
@@ -233,7 +234,7 @@ private:
     void readNextPage();
     void takeModules(const std::vector<logos::sdk::cbor::Value>& records);
     void askWhetherItAnswers(int mostMs, std::function<void(bool answers)> then);
-    void stopViewsAndQuit(const QStringList& openViewInstances);
+    void stopAppsAndQuit(const QStringList& instances);
     void quitWithoutTheStops();
     void finishQuitOffThread();
     void giveUpTheQuit();

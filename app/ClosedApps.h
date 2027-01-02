@@ -40,6 +40,7 @@ public:
     // The app is opened. Empty if it can go on at once; else its modules are being stopped, and this calls what it is given once they have ended.
     std::function<void(Then)> openedAgain(const QString& app);
     void lookAgain();   // at those that another package needed
+    QHash<QString, QStringList> notEnded() const;   // the apps that were closed and run still, each with its modules
     // The window ends. Nothing more is stopped: after a crash or a stop by command its apps come back, and a Quit ends them all.
     void shutdown();
 

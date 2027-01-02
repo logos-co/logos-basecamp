@@ -493,6 +493,7 @@ QString      MainUIBackend::appOfView(const QString& module) const { return m_ui
 QString      MainUIBackend::viewInstanceOf(const QString& app) const { return m_uiPluginManager->viewInstanceOf(app); }
 void         MainUIBackend::closeWhatIsGone(const QStringList& instances) { m_uiPluginManager->closeWhatIsGone(instances); }
 void         MainUIBackend::leftOut(const QString& viewModule) { m_uiPluginManager->leftOut(viewModule); }
+QStringList  MainUIBackend::endedByAQuit(const QSet<QString>& running) { return m_uiPluginManager->endedByAQuit(running); }
 QStringList  MainUIBackend::loadingModules() const   { return m_uiPluginManager->loadingModules(); }
 QStringList  MainUIBackend::stoppedApps() const      { return m_uiPluginManager->stoppedApps(); }
 

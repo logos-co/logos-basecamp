@@ -158,7 +158,11 @@ public:
     // The stops that were taken, not the refused ones.
     int stops() {
         const std::lock_guard<std::mutex> lock(m_mu);
-        return m_stops;
+        return static_cast<int>(m_stopped.size());
+    }
+    std::vector<std::string> stopped() {   // the instances that they named
+        const std::lock_guard<std::mutex> lock(m_mu);
+        return m_stopped;
     }
 
 private:
@@ -299,7 +303,7 @@ private:
         const bool runs = m.state == "loaded" || m.state == "ready";
         if (m.refuses && (call.method == "start_module" || call.method == "recover_module")) return {LOGOS_ERR_NOT_READY, {}, m.refuses};
         if (call.method == "stop_module") {
-            ++m_stops;
+            m_stopped.emplace_back(asked->find("instance")->text_view());
             if (m.wish) m.stopped();
         } else if (call.method == "start_module") {
             if (!runs) m.started();
@@ -326,7 +330,7 @@ private:
     std::vector<std::string> m_asked;
     std::deque<std::pair<int, Module>> m_lists;   // the kept ones: the number of each, and what it was made from
     int m_listsMade = 0;
-    int m_stops = 0;
+    std::vector<std::string> m_stopped;
     bool m_busy = false, m_ends = false;
     logos_runtime_control_vtable_t m_vtable{};
     std::thread m_thread;   // last: it uses the others

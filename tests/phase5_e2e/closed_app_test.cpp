@@ -33,7 +33,11 @@ const std::string kBoardBackend = "board_engine", kBoardView = "board_ui_view";
 const QString kBoardViewInstance = QStringLiteral("m-0123-4");
 const QString kClock = QStringLiteral("logos-clock-ui");   // has to do with none of them
 const std::string kClockView = "clock_ui_view", kClockBackend = "clock_ui_backend";
+const QString kHall = QStringLiteral("logos-hall-ui");   // needs the board's package
+const std::string kHallView = "hall_ui_view", kHallBackend = "hall_ui_backend";
 const std::string kStore = "store_module";   // of another package, which has no view
+
+const std::vector<std::string> kAll{kView, kBackend, kIndex, kBoardView, kBoardBackend, kClockView, kClockBackend, kHallView, kHallBackend, kStore};
 
 using Did = std::vector<std::string>;
 
@@ -117,6 +121,15 @@ class ClosedAppTest : public QObject {
         return since;
     }
     std::size_t m_had = 0;
+    Did quitEnds() {
+        QSet<QString> running;
+        for (const std::string& module : kAll)
+            if (m_logosd->runs(module)) running.insert(QString::fromStdString(module));
+        Did modules;
+        for (const QString& m : m_manager->endedByAQuit(running)) modules.push_back(m.toStdString());
+        std::sort(modules.begin(), modules.end());
+        return modules;
+    }
 
 private slots:
     void initTestCase() {
@@ -132,13 +145,14 @@ private slots:
         m_logosd->setModules({});
         m_logosd->listsWhatRuns();
         int n = 0;
-        for (const std::string& module : {kView, kBackend, kIndex, kBoardView, kBoardBackend, kClockView, kClockBackend, kStore})
+        for (const std::string& module : kAll)
             m_logosd->addInstance("m-0123-" + std::to_string(++n), module);
         Surface::s_runs = [this](const std::string& view) { m_logosd->starts(view); };
         m_lcnCall = std::make_unique<played::LcnCall>(m_dir->path() + QStringLiteral("/run/lcn_call.sock"));
-        m_lcnCall->setInstalled(QStringLiteral("[%1,%2,%3]").arg(record(kNotes, {kView, kIndex, kBackend}),
-                                                                 record(kBoard, {kBoardView, kBoardBackend}, kNotes),
-                                                                 record(kClock, {kClockView, kClockBackend})).toUtf8(), QByteArray());
+        m_lcnCall->setInstalled(QStringLiteral("[%1,%2,%3,%4]").arg(record(kNotes, {kView, kIndex, kBackend}),
+                                                                    record(kBoard, {kBoardView, kBoardBackend}, kNotes),
+                                                                    record(kClock, {kClockView, kClockBackend}),
+                                                                    record(kHall, {kHallView, kHallBackend}, kBoard)).toUtf8(), QByteArray());
         m_lcnCall->works = true;
         logos::lcn::NodeConnectionConfig c;
         c.mode = logos::lcn::NodeConnectionMode::ExternalLocal;
@@ -343,6 +357,28 @@ private slots:
         QVERIFY(m_manager->loadingModules().isEmpty());
         QCOMPARE(did(), Did{});
         QCOMPARE(notice.count(), 0);
+    }
+
+    // What the tabs would have ended, all of them together: that another app which ends too needs it holds nothing back.
+    void aQuit() {
+        QCOMPARE(quitEnds(), (Did{kIndex, kBackend}));
+        open(kBoard);
+        close(kNotes);   // a moment before, and it waits for the board
+        QCOMPARE(quitEnds(), (Did{kBoardBackend, kIndex, kBackend}));
+        m_logosd->starts(kHallBackend);   // by command: it goes on, with the board that it needs, and the notes that the board needs
+        open(kClock);
+        QCOMPARE(quitEnds(), Did{kClockBackend});
+    }
+
+    void aQuitWhileAnAppOpens() {
+        m_logosd->holdEach("start_module");
+        m_manager->loadUiModule(kClock);
+        QTRY_COMPARE(m_logosd->asked("start_module"), 2);   // the notes' backend was the first
+        QCOMPARE(quitEnds(), (Did{kClockBackend, kIndex, kBackend}));
+        QVERIFY(m_manager->loadingModules().isEmpty());
+        m_logosd->letAnswer();
+        QTest::qWait(700);
+        QVERIFY(!m_logosd->runs(kClockView));
     }
 
     // After the second crash in a short time the window shows no app again: each is closed, as by the person.

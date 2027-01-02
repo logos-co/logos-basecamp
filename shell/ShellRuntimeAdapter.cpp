@@ -557,13 +557,13 @@ bool executeQuitAction(QuitAction action, logos::lcn::DaemonCtlClient& ctl, cons
     return false;
 }
 
-void ShellRuntimeAdapter::requestQuit(const QStringList& openViewInstances) {
+void ShellRuntimeAdapter::requestQuit(const QStringList& openViewInstances, std::function<QStringList()> others) {
     if (m_quitInProgress.exchange(true, std::memory_order_acq_rel)) return;
 
     // logosd does what it was sent whenever it comes to it: a Quit too, long after the person has read that Basecamp could not quit. So it
     // gets neither that nor the stop of an app before it has answered a question that changes nothing [G1483].
-    askWhetherItAnswers(15000, [this, openViewInstances](bool answers) {
-        if (answers) stopViewsAndQuit(openViewInstances);
+    askWhetherItAnswers(15000, [this, openViewInstances, others = std::move(others)](bool answers) {
+        if (answers) stopAppsAndQuit(others ? openViewInstances + others() : openViewInstances);
         else giveUpTheQuit();
     });
 }
@@ -580,14 +580,14 @@ void ShellRuntimeAdapter::askWhetherItAnswers(int mostMs, std::function<void(boo
     });
 }
 
-void ShellRuntimeAdapter::stopViewsAndQuit(const QStringList& openViewInstances) {
-    // [B1-C5, B1B-R1] Stop all open non-bootstrap views asynchronously first (both Form A and Form B),
+void ShellRuntimeAdapter::stopAppsAndQuit(const QStringList& instances) {
+    // [B1-C5, B1B-R1] Stop what the open apps run asynchronously first, the views before the rest (both Form A and Form B),
     // then run the selected quit wire action on a worker thread (never exiting host directly!).
-    if (openViewInstances.isEmpty()) {
+    if (instances.isEmpty()) {
         finishQuitOffThread();
         return;
     }
-    for (const QString& inst : openViewInstances) {
+    for (const QString& inst : instances) {
         const auto number = std::make_shared<RuntimeLane::Number>(0);
         *number = stopModuleAsync(inst, [this, number](bool, const QString&) {
             if (m_quitStops.erase(*number) == 0 || !m_quitStops.empty()) return;   // of a Quit that is over, or not the last

@@ -1269,9 +1269,16 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
     window that is hidden, one that crashes or is stopped by command, whose apps come back, and an uninstall, which ends the app in its own way.
   - **Opened again:** before the stop is sent, the modules go on as they ran. After it the opening waits for their end, and then they start.
   - **Nothing waits for it in the window's thread.** A stop that is refused or not answered leaves the tab closed, and is in the log.
+  - **A Quit closes every app,** and so does the end of the computer's session where it comes as a Quit (G1483). `logosd` keeps the wish of what
+    runs when it ends itself (RUNTIME §10.2) and starts that again the next time, where no tab would have it. So the Quit stops the modules of each
+    app that is open or was closed a moment before, right behind the views, in the one time that all its stops have (G1512). It does not wait for
+    the views' end: `logosd`'s own end does not either. An app that is still opening is given up. Somebody else's `logosd` goes on without the
+    apps. Where the session's end only ends `logosd`, as on most Linux desktops, nobody has quit: the app comes back with its tab (G1517).
 - **Limits:** nobody starts again what another package needs, so an app that is opened after the one whose package it needs was closed meets that
-  package as after a fresh install. No app needs another app's package today. A Quit ends the apps with logosd; where somebody else started logosd
-  they go on.
+  package as after a fresh install. No app needs another app's package today. After a crash or a power cut right after a tab was closed nobody
+  has sent the stop, and the app's modules come back without a tab. So they do after a Quit that went on before its stops were answered.
+  Where the views share the window's process no app comes back by itself after a crash of the window: its background part runs on without a tab
+  until the app is opened again.
 - **Verification:** `closed_app_test` (in `phase5-e2e-test`) with a played logosd: an app whose backend has another name than the app, two apps on one
   package's modules, an app that is opened again before its stop and during it, a start by command in between, a stop that gets no answer, and the
   window's end, which waits for none of it. The apps tests (`intents-e2e-test`, `intents-form-b-e2e-test`, and on Windows) with a real `logosd`:

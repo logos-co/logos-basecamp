@@ -88,6 +88,13 @@ void ClosedApps::ended(const QString& name, quint64 turn)
     lookAgain();
 }
 
+QHash<QString, QStringList> ClosedApps::notEnded() const
+{
+    QHash<QString, QStringList> apps;
+    for (const Entry& entry : m_apps) apps.insert(entry.app.name, entry.app.modules);
+    return apps;
+}
+
 void ClosedApps::lookAgain()
 {
     for (const QString& other : m_apps.keys())

@@ -482,6 +482,23 @@ void aQuitWhoseAppsStopInTime() {
     CHECK(q.logosd->asked("shutdown_runtime") == 1 && q.logosd->asked("daemon-info") == 1 && q.failed == 0);
 }
 
+// The modules of the open apps are asked for once logosd has answered, and are stopped right behind the views.
+void aQuitEndsTheAppsModulesToo() {
+    Quit q("the apps' modules");
+    int named = 0;
+    q.logosd->holdEach("daemon-info");
+    q.shell->adapter->requestQuit({kView}, [&named] {
+        ++named;
+        return QStringList{QStringLiteral("notes_ui_backend"), QStringLiteral("notes_index")};
+    });
+    runFor(300);
+    CHECK(named == 0);
+    q.logosd->letAnswer();
+    CHECK(comes([&q] { return q.isSent(); }));
+    CHECK(named == 1 && q.failed == 0);
+    CHECK(q.shell->runtime.stopped() == std::vector<std::string>({kView.toStdString(), "notes_ui_backend", "notes_index"}));
+}
+
 // The shell ends while an operation is held, and while a release waits behind one. Shell's own end checks that nothing is left at the Runtime.
 void theShellEnds() {
     for (const char* held : {"prepare", "release", "subscribe", "unsubscribe", "a release behind a prepare"}) {
@@ -549,6 +566,7 @@ int main(int argc, char** argv) {
     aQuitWhileLogosdStandsStill();
     aQuitDoesNotWaitForASlowStop();
     aQuitWhoseAppsStopInTime();
+    aQuitEndsTheAppsModulesToo();
     theShellEnds();
     if (g_wrong > 0) {
         std::cerr << "tst_runtime_lane: " << g_wrong << " WRONG\n";

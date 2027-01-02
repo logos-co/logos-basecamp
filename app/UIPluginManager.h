@@ -73,6 +73,9 @@ public:
     void closeWhatIsGone(const QStringList& instances);
     // The app of this view was open when the window crashed, and its view is stopped and not shown again: it is closed [G1517, G1547].
     void leftOut(const QString& viewModule);
+    // A Quit closes every app, and logosd keeps the wish for what runs when it ends itself: the modules that are to be stopped first, by the
+    // modules that run now [G1547]. An app that is opening is opened no further.
+    QStringList endedByAQuit(const QSet<QString>& running);
     QString backendOfApp(const QString& app) const;
 
     bool isUiAppLoaded(const QString& moduleName) const;
@@ -158,7 +161,7 @@ private:
     void viewEnded(const QString& app);
     void endModulesOf(const QString& app);
     QStringList ownModulesOf(const QString& app) const;
-    QString usedBy(const QString& app, const QSet<QString>& running) const;
+    QString usedBy(const QString& app, const QSet<QString>& running, const QHash<QString, QStringList>& ending = {}) const;
     static bool isBackendNameFor(const QString& appName, const QString& backend);
     static bool isOwnBackend(const QVariantMap& meta);
     QVariantMap buildAppRow(const QString& pluginName) const;

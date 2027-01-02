@@ -962,6 +962,12 @@ def show_probe():
     time.sleep(1)
 
 
+def came_not_back():
+    """After a Quit with the probe's app open. What logosd starts again by itself is there before the managers' pages are."""
+    left = {m["module"]: m["state"] for m in modules().values() if m["module"] in (PROBE, PROBE_VIEW)}
+    assert left == {PROBE: "unloaded", PROBE_VIEW: "unloaded"}, f"an app that ended with Basecamp: {left}"
+
+
 def probe_instance():
     return next(i for i, m in modules().items() if m["module"] == PROBE)
 
@@ -1058,6 +1064,11 @@ def archive_of(view):
 def shell_log():
     return "".join(open(os.path.join(d, f), encoding="utf-8", errors="replace").read()
                    for d, _, files in os.walk(SESS + "/logs") for f in files)
+
+
+def tabs():
+    """The apps that got a tab since Basecamp's start: each begins a new log."""
+    return re.findall(r'Added plugin dock to WorkspaceArea: .* \(module: "(.*?)"', shell_log())
 
 
 def print_log(what):
@@ -2073,15 +2084,18 @@ def test():
         assert shell_process() == process, "another window"
 
     with only(not WINDOWS, "Windows has no such key"):
-        @step("Ctrl+Q ends Basecamp")
+        @step("Ctrl+Q ends Basecamp, and an app that is open then, its background part too")
         def _():
-            window, start = with_window(), time.monotonic()
+            window = with_window()
+            show_probe()
+            start = time.monotonic()
             person.press(window, ["ctrl+q"])
             until(10, "the window goes", lambda: not main_window(), every=0.05)
             soon("the window's end", start)
             has_ended("Ctrl+Q")
             assert "did not end Basecamp at the Quit" not in shell_log()
             ended_in_order(started_again)
+            came_not_back()
 
         @step("a Quit that logosd does not answer: the X takes the window away all the same; then it comes back and says so, and Basecamp goes on")
         def _():
@@ -2125,13 +2139,19 @@ def test():
         assert shell_process() == process and main_window(), "Basecamp ends after \"Keep open\""
         assert runs(PROBE_VIEW), modules()
 
-    @step("the end of the computer's session ends Basecamp, with its window hidden too, and the next start shows the window")
+    @step("the end of the computer's session ends Basecamp, with its window hidden too, and the next start shows the window"
+          + (", without the app that was open" if WINDOWS else " and the app that was open"))
     def _():
         window = with_window()
+        show_probe()
         close_the_window()
         person.log_out(window)
         has_ended("the session's end")
         ended_in_order(started_again)
+        if WINDOWS:
+            came_not_back()
+        else:   # logosd was told to end, and nobody has quit Basecamp
+            until(20, "the app's tab", lambda: tabs() == [PROBE_APP] and runs(PROBE) and runs(PROBE_VIEW), every=0.5)
         until(5, "the window", main_window)
 
     def says_no():
@@ -2333,9 +2353,6 @@ def test():
                 assert file_answer(asked) == "CANCELLED"
                 assert opened() == before + 1, "it is not open under the app's own name"
             stop()
-
-    def tabs():   # each start of Basecamp begins a new log
-        return re.findall(r'Added plugin dock to WorkspaceArea: .* \(module: "(.*?)"', shell_log())
 
     @step("an app that somebody starts by command while the window runs is the person's app: in one tab under its own name, behind what "
           "they have opened since, and it gets a file once they come to it")
