@@ -711,7 +711,9 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
     comes no other sheet opens by itself either. An app that asks meanwhile has the icon's mark and one message as with a hidden window, and its
     question waits for the same 30 minutes; the person reads first what became of their Quit. On Windows a window that was
     maximised comes back then as an ordinary one. One that waited in the taskbar is as wide as the screen and has forgotten the size that it had
-    before it was maximised: the person maximises it again, or draws it to the size they want.
+    before it was maximised: the person maximises it again, or draws it to the size they want. One that the person had closed is an ordinary one
+    too, in the size from before: to show a window without the keys Qt uses `SW_SHOWNOACTIVATE`, and Windows has no such way for a maximised
+    one. (By Qt's source, 6.12.1; nobody has looked at it.) With Basecamp in front it comes back maximised.
   - **Another start brings the window back.** The launcher sends the shell the plain link `basecamp://`, which `open_link` has always taken
     as "raise the window and nothing else". So there is no new method, and a shell of an older package understands it too. A web page can
     open that link as well, after its browser has asked: it brings the window back, as every `basecamp://` link does, and nothing else.
