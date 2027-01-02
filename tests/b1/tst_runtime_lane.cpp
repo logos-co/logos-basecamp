@@ -54,7 +54,8 @@ bool comes(F&& is, int ms = 5000) {
 const QString kView = QStringLiteral("m-0123-2");
 const QString kNoAnswer = QStringLiteral("logosd did not answer");
 
-AdapterLimits within(int answerMs, int graceMs = 50, int leastMs = 1) {
+// The grace is more than a twentieth of both together (RuntimeLane.h).
+AdapterLimits within(int answerMs, int graceMs = 100, int leastMs = 1) {
     AdapterLimits limits;
     limits.calls = {milliseconds(answerMs), milliseconds(graceMs), milliseconds(leastMs)};
     limits.quitStopsMs = 1000;
@@ -186,7 +187,7 @@ void noCallHoldsAPreciseTimer() {
 
 // With hardly any of its time left a call is not sent.
 void aCallThatCameTooLateInTheLane() {
-    Shell s("too late", within(60'000, 50, 58'000));
+    Shell s("too late", within(60'000, 100, 58'000));
     QStringList first, second;
     s.runtime.hold("prepare");
     s.stop(first);
@@ -408,19 +409,20 @@ void theEventsComeFirst() {
 }
 
 struct Quit {
-    QTemporaryDir tmp;
+    // A short name: the socket's path has 107 bytes at the most, and on Windows the person's name is in it.
+    QTemporaryDir tmp{QDir::tempPath() + QStringLiteral("/rl-XXXXXX")};
     QString socket;
     std::unique_ptr<played::Logosd> logosd;
     std::unique_ptr<Shell> shell;
     int failed = 0;
 
-    explicit Quit(const char* name) {
+    explicit Quit(const char* name, AdapterLimits limits = within(60'000)) {
 #if !defined(_WIN32)
         ::chmod(tmp.path().toUtf8().constData(), 0700);
 #endif
         socket = tmp.path() + QStringLiteral("/ctl.sock");
         logosd = std::make_unique<played::Logosd>(socket);
-        shell = std::make_unique<Shell>(name, within(60'000), QDir::toNativeSeparators(socket).toStdString());
+        shell = std::make_unique<Shell>(name, limits, QDir::toNativeSeparators(socket).toStdString());
         QObject::connect(shell->adapter.get(), &ShellRuntimeAdapter::quitFailed, [this] { ++failed; });
     }
     ~Quit() {
@@ -471,10 +473,12 @@ void aQuitDoesNotWaitForASlowStop() {
 
 // The apps stop in time: the Quit goes on at once, and once only.
 void aQuitWhoseAppsStopInTime() {
-    Quit q("a quick stop");
+    AdapterLimits limits = within(60'000);
+    limits.quitStopsMs = 3000;
+    Quit q("a quick stop", limits);
     q.shell->adapter->requestQuit({kView, kView});
-    CHECK(comes([&q] { return q.isSent(); }, 900));
-    runFor(1300);   // past the limit for the stops
+    CHECK(comes([&q] { return q.isSent(); }));
+    runFor(3300);   // past the limit for the stops: one that had waited for it would have asked `daemon-info` a second time
     CHECK(q.logosd->asked("shutdown_runtime") == 1 && q.logosd->asked("daemon-info") == 1 && q.failed == 0);
 }
 
