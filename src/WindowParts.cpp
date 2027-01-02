@@ -5,6 +5,7 @@
 #include <QQuickItem>
 #include <QQuickWidget>
 #include <QQuickWindow>
+#include <QTimer>
 #include <QWidget>
 #include <QWindow>
 
@@ -60,6 +61,10 @@ WindowParts::WindowParts(QWidget* inWindow, std::function<QList<QWidget*>()> par
 
 bool WindowParts::eventFilter(QObject* watched, QEvent* event)
 {
+    if (event->type() == QEvent::WindowDeactivate && m_inWindow && watched == m_inWindow->window()) {
+        // The held key's end goes to the window that the person is in now. Not at once: an app that had the keyboard may do this by its end.
+        QTimer::singleShot(0, this, [this] { if (!m_inWindow || !m_inWindow->isActiveWindow()) m_closedBy = 0; });
+    }
     if (event->type() != QEvent::ShortcutOverride && event->type() != QEvent::KeyPress && event->type() != QEvent::KeyRelease) return false;
     const auto* key = static_cast<QKeyEvent*>(event);
     if (!m_inWindow || watched != m_inWindow->window()->windowHandle()) return false;
@@ -72,11 +77,16 @@ bool WindowParts::eventFilter(QObject* watched, QEvent* event)
 
 bool WindowParts::takesClose(const QKeyEvent* key)
 {
-    const bool held = m_closedBy && (key->key() == m_closedBy || (m_closedAt && theKey(key) == m_closedAt));
-    if (held && (key->type() == QEvent::KeyRelease || !isClose(key))) {   // Ctrl may be up before it
-        if (key->isAutoRepeat()) return true;
+    bool held = m_closedBy && (key->key() == m_closedBy || (m_closedAt && theKey(key) == m_closedAt));
+#ifdef Q_OS_MACOS
+    if (held && key->type() != QEvent::KeyRelease && !key->isAutoRepeat()) {   // pressed again: under Cmd macOS tells of no key's end
         m_closedBy = 0;
-        return key->type() == QEvent::KeyRelease;   // else it is pressed again: macOS tells of no end of a key under Cmd
+        held = false;
+    }
+#endif
+    if (held) {   // also when Ctrl is up before it. On Windows a repeat is no repeat then: Qt tells of a press, with no end before it
+        if (key->type() == QEvent::KeyRelease && !key->isAutoRepeat()) m_closedBy = 0;
+        return true;
     }
     if (key->type() == QEvent::KeyRelease || !isClose(key)) return false;
     if (key->type() == QEvent::KeyPress) {

@@ -308,12 +308,55 @@ private slots:
         key(QEvent::KeyPress, after, {}, false);
         key(QEvent::KeyRelease, after, {}, false);
         QCOMPARE(notes->heard.size(), 2);
-        key(QEvent::KeyPress, Qt::Key_W, Qt::ControlModifier, false);   // macOS tells of no end of a key under Cmd
-        QCOMPARE(w.closed.size(), 2);
+
+        // Without an end of the key a press is a new one on macOS, which tells of none under Cmd. Elsewhere it is the key that is held: on
+        // Windows Qt makes a new press of its repeat when Ctrl comes up, and when it goes down again.
         AppView* wallet = w.open(QStringLiteral("Wallet"));
         wallet->setFocus();
+        key(QEvent::KeyPress, Qt::Key_W, Qt::ControlModifier, false);
+        QCOMPARE(w.closed.size(), 2);
+        notes->setFocus();
         key(QEvent::KeyPress, after, {}, false);
-        QCOMPARE(wallet->heard.size(), 1);
+#ifdef Q_OS_MACOS
+        QCOMPARE(notes->heard.size(), 3);
+        key(QEvent::KeyRelease, after, {}, false);
+        QCOMPARE(notes->heard.size(), 4);
+        w.open(QStringLiteral("Maps"));
+        key(QEvent::KeyPress, Qt::Key_W, Qt::ControlModifier, false);
+        QCOMPARE(w.closed.size(), 3);
+        w.open(QStringLiteral("Mail"));
+        key(QEvent::KeyPress, Qt::Key_W, Qt::ControlModifier, false);
+        QCOMPARE(w.closed.size(), 4);
+#else
+        QCOMPARE(notes->heard.size(), 2);
+        key(QEvent::KeyPress, Qt::Key_W, Qt::ControlModifier, false);
+        QCOMPARE(w.closed.size(), 2);
+        key(QEvent::KeyRelease, Qt::Key_W, Qt::ControlModifier, false);
+        key(QEvent::KeyPress, after, {}, false);
+        QCOMPARE(notes->heard.size(), 3);
+#endif
+    }
+
+    // The end of the key may go to another window. Then the next press is the app's.
+    void aHeldKeyIsForgottenWithTheWindow()
+    {
+        TheWindow w;
+        AppView* notes = w.open(QStringLiteral("Notes"));
+        w.open(QStringLiteral("Chat"))->setFocus();
+        QVERIFY(QTest::qWaitForWindowActive(&w.window));
+        QTest::keyPress(w.window.windowHandle(), Qt::Key_W, Qt::ControlModifier);
+        w.settle();
+        QCOMPARE(w.closed, QStringList{QStringLiteral("Chat")});
+        QWidget other;
+        other.show();
+        other.activateWindow();
+        QVERIFY(QTest::qWaitForWindowActive(&other));
+        w.settle();
+        w.window.activateWindow();
+        QVERIFY(QTest::qWaitForWindowActive(&w.window));
+        notes->setFocus();
+        w.press(Qt::Key_W);
+        QCOMPARE(notes->heard, (QStringList{QStringLiteral("W"), QStringLiteral("up W")}));
     }
 
     void notBehindASheet()

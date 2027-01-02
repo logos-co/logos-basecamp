@@ -1176,7 +1176,9 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
 - **Decision.**
   - **The tab in front always shows its cross,** besides the one under the mouse.
   - **Ctrl+W closes the app in front, Cmd+W on macOS,** and Ctrl+F4 too on Windows, as the cross on its tab does. It closes one app for each
-    press, however long the key is held. Side by side it is the app that the person works in. The welcome page stays.
+    press, however long the key is held, also when Ctrl goes up and down meanwhile. Side by side it is the app that the person works in. The welcome
+    page stays. The press is over with the key's end, or when the window is not in use any more. macOS tells of no end under Cmd, so there a press
+    that is no repeat is a new one. On Windows it is not: Qt tells of such a press in the middle of one, once Ctrl goes up or down.
   - **The key works from inside an app, and no app ever hears it,** nor the end of the press, nor its repeats when Ctrl comes up before W, also where
     the keyboard has another letter there then. The shell takes it at its window, before any app and any shortcut, as it takes F6. So an app that has
     a use of its own for Ctrl+W, as a terminal or an editor, needs another key for that. If such an app had it first, a person could not close the app
