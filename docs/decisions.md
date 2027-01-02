@@ -1145,11 +1145,12 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
   - **They come back once.** One of them may be what the window crashed on. An app that ended the window each time did so nine times in two minutes;
     then core started no window any more (its rule is eight tries, with a minute at most before each). So the shell writes down when they
     came back (`AppsComeBack.h`, in the session's folder) before it takes their channels. It writes down the start of its `logosd` too: the first
-    window of a `logosd` has no crash behind it, also where `logosd` had an app up before that window looked. After a power cut that can be: both
-    wait for the Package Manager, and either may be first. What comes by itself in a window's first two minutes counts as come back. Another
-    window that starts within two minutes of the apps' return leaves the channels of all apps unread that come by themselves in that time, stops
-    their views as for a closed tab, and tells the person that the apps were not opened again and that a click in the sidebar opens one. App
-    Manager's and Package Manager's pages come as ever. Another `logosd` begins anew.
+    window of a `logosd` has no crash behind it, also where `logosd` had an app up before that window looked. That can be after each end that was
+    no Quit, as a power cut or a stop by command, since only a Quit stops the open apps: both wait for the Package Manager, and either may be
+    first. On 2 January 2027 three steps of one full run on GitHub were red because the app was. What comes by itself in a window's first two
+    minutes counts as come back. Another window that starts within two minutes of the apps' return leaves the channels of all apps unread that
+    come by themselves in that time, stops their views as for a closed tab, and tells the person that the apps were not opened again and that a
+    click in the sidebar opens one. App Manager's and Package Manager's pages come as ever. Another `logosd` begins anew.
 - **Limits:** an app that ends the window more than two minutes after it came back comes back each time. An app that somebody starts by command in
   the two minutes in which none may come back is stopped like the others; a click opens it. A view whose channel is lost for another
   reason still has no second one. That needs core or `logos-qt-host`. Of several apps that come back, the one in front need not be the one from
