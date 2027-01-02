@@ -138,18 +138,50 @@ PluginLoader::PluginLoader(CoreModuleManager* coreModuleManager, QObject* parent
     connect(m_openViewsCheck, &QTimer::timeout, this, &PluginLoader::pollOpenViews);
 }
 
-void PluginLoader::load(const PluginLoadRequest& request)
+void PluginLoader::load(const PluginLoadRequest& incoming)
 {
-    if (isLoading(request.name)) {
-        qDebug() << "Plugin" << request.name << "is already loading";
+    if (isLoading(incoming.name)) {
+        qDebug() << "Plugin" << incoming.name << "is already loading";
         return;
     }
 
-    setLoading(request.name, true);
+    PluginLoadRequest request = incoming;
+    request.over = std::make_shared<std::atomic<bool>>(false);
+    {
+        QMutexLocker lock(&m_mutex);
+        m_loading.insert(request.name, {request.over, {}});
+    }
+    emit loadingChanged();
 
     QTimer::singleShot(spinnerPaintDelayMs(), this, [this, request]() {
-        startLoad(request);
+        if (!*request.over) startLoad(request);
     });
+}
+
+bool PluginLoader::giveUp(const QString& name)
+{
+    Opening opening;
+    {
+        QMutexLocker lock(&m_mutex);
+        const auto it = m_loading.constFind(name);
+        if (it == m_loading.cend()) return false;
+        opening = it.value();
+    }
+    *opening.over = true;
+    if (auto* surface = qobject_cast<logos::views::IViewSurfaceHost*>(opening.surface.data())) {
+        surface->disconnect(this);
+        surface->unload();
+        surface->deleteLater();
+    }
+    notLoading(name);
+    return true;
+}
+
+void PluginLoader::isOpenedBy(const QString& name, logos::views::IViewSurfaceHost* surface)
+{
+    QMutexLocker lock(&m_mutex);
+    const auto it = m_loading.find(name);
+    if (it != m_loading.end()) it->surface = surface;
 }
 
 bool PluginLoader::isLoading(const QString& name) const
@@ -161,17 +193,14 @@ bool PluginLoader::isLoading(const QString& name) const
 QStringList PluginLoader::loadingPlugins() const
 {
     QMutexLocker lock(&m_mutex);
-    return m_loading.values();
+    return m_loading.keys();
 }
 
-void PluginLoader::setLoading(const QString& name, bool loading)
+void PluginLoader::notLoading(const QString& name)
 {
     {
         QMutexLocker lock(&m_mutex);
-        if (loading)
-            m_loading.insert(name);
-        else
-            m_loading.remove(name);
+        m_loading.remove(name);
     }
     emit loadingChanged();
 }
@@ -198,13 +227,13 @@ void PluginLoader::startLoad(const PluginLoadRequest& request)
         QString failedDir;
         const auto problem = logos::integrity::problemWithAny(opened, root, &failedDir);
         QMetaObject::invokeMethod(qApp, [self, request, problem, failedDir]() {
-            if (!self) return;
+            if (!self || *request.over) return;
             if (problem.isEmpty()) {
                 self->startLoadVerified(request);
                 return;
             }
             qWarning().noquote() << "Refusing to load" << request.name << "-" << problem.what;
-            self->setLoading(request.name, false);
+            self->notLoading(request.name);
             emit self->pluginLoadFailed(request.name, logos::integrity::refusalMessage(
                 request.name, request.name, failedDir, problem));
         }, Qt::QueuedConnection);
@@ -235,7 +264,7 @@ void PluginLoader::startLoadVerified(const PluginLoadRequest& incoming)
     if (!request.backendModule.isEmpty()) {
         auto refuse = [this, &request](const QString& why) {
             qWarning() << "Refusing the backend of" << request.name << ":" << why;
-            setLoading(request.name, false);
+            notLoading(request.name);
             emit pluginLoadFailed(request.name,
                 QStringLiteral("Could not register the backend of ") + request.name);
         };
@@ -251,7 +280,7 @@ void PluginLoader::startLoadVerified(const PluginLoadRequest& incoming)
         const auto pair = lcn ? lcn->viewPairFor(request.name, &pairErr) : std::nullopt;
         if (!pair) {
             qWarning().noquote() << "Refusing to load" << request.name << ":" << pairErr;
-            setLoading(request.name, false);
+            notLoading(request.name);
             emit pluginLoadFailed(request.name,
                 pairErr.isEmpty() ? QStringLiteral("%1 has no view pairing").arg(request.name) : pairErr);
             return;
@@ -289,7 +318,7 @@ void PluginLoader::loadCoreDependencies(const PluginLoadRequest& request)
         if (entry.kind == logos::DependencyEntryKind::Unrecognised) {
             qWarning() << "Unrecognised core dependency entry" << dep
                        << "for" << request.name << "- refusing to load";
-            setLoading(request.name, false);
+            notLoading(request.name);
             emit pluginLoadFailed(request.name,
                 QStringLiteral("Unrecognised dependency entry in ")
                     + request.name + QStringLiteral("'s manifest"));
@@ -310,10 +339,10 @@ void PluginLoader::loadCoreDependencies(const PluginLoadRequest& request)
     }
 
     m_depLoader->enqueue(depNames, optionalDepNames,
-        [core = m_coreModuleManager, name = request.name,
+        [core = m_coreModuleManager, name = request.name, over = request.over,
          own = !request.ownBackend ? QString() : request.backendInstance.isEmpty() ? request.backendModule : request.backendInstance](
             const QString& dep, bool required) {
-            if (!core) return false;
+            if (!core || *over) return false;
             if (core->loadModule(dep)) return true;
 #ifndef LOGOS_MOCK_BACKEND
             // The app's own backend only: other apps may use a module of another package. Here and not with the notice, on the window's
@@ -327,12 +356,13 @@ void PluginLoader::loadCoreDependencies(const PluginLoadRequest& request)
             return false;
         },
         [this, request]() {
-            mountSurface(request);
+            if (!*request.over) mountSurface(request);
         },
         [this, request](const QString& failedDependency) {
+            if (*request.over) return;
             qWarning() << "Failed to load core dependency" << failedDependency
                        << "for" << request.name;
-            setLoading(request.name, false);
+            notLoading(request.name);
             const auto refused = m_coreModuleManager
                 ? m_coreModuleManager->lastRefusal(failedDependency)
                 : logos::integrity::Preflight();
@@ -362,7 +392,7 @@ void PluginLoader::mountSurface(const PluginLoadRequest& request)
     // Form A (`FormAViewManager` + `C2` `"surface"` channel). Never fall back to in-process QML!
     auto& factory = formASurfaceFactorySlot();
     if (!factory) {
-        setLoading(request.name, false);
+        notLoading(request.name);
         emit pluginLoadFailed(request.name, QStringLiteral("Form A view host is not initialized"));
         return;
     }
@@ -376,7 +406,7 @@ void PluginLoader::mountSurface(const PluginLoadRequest& request)
 
     logos::views::IViewSurfaceHost* surface = factory(this);
     if (!surface) {
-        setLoading(request.name, false);
+        notLoading(request.name);
         emit pluginLoadFailed(request.name, QStringLiteral("Could not allocate Form A view surface for %1").arg(request.name));
         return;
     }
@@ -392,7 +422,7 @@ void PluginLoader::mountSurface(const PluginLoadRequest& request)
             [this, surface](const QString& name, const QString& error) {
                 if (endIfHandedOver(name, surface, QStringLiteral("%1's view failed: %2.").arg(name, error))) return;
                 surface->deleteLater();
-                setLoading(name, false);
+                notLoading(name);
                 emit pluginLoadFailed(name, error);
             });
     connect(surface, &logos::views::IViewSurfaceHost::backendCrashed, this,
@@ -402,11 +432,12 @@ void PluginLoader::mountSurface(const PluginLoadRequest& request)
     // The view ended by itself, or was stopped by command: the stopped panel takes its place.
     connect(surface, &logos::views::IViewSurfaceHost::surfaceCrashed, this,
             [this](const QString& name) { emit moduleBackendStopped(name); });
+    isOpenedBy(appName, surface);
     surface->load(spec);
     return;
 #else
     if (request.qmlViewPath.isEmpty() || !QFile::exists(request.qmlViewPath)) {
-        setLoading(request.name, false);
+        notLoading(request.name);
         emit pluginLoadFailed(request.name,
             QStringLiteral("QML view file not found: ") + request.qmlViewPath);
         return;
@@ -425,7 +456,7 @@ void PluginLoader::mountSurface(const PluginLoadRequest& request)
 
     spec.viewKey = request.viewKey;
     auto fail = [this, &request](const QString& why) {
-        setLoading(request.name, false);
+        notLoading(request.name);
         emit pluginLoadFailed(request.name, why);
     };
 
@@ -587,7 +618,7 @@ void PluginLoader::mountSurface(const PluginLoadRequest& request)
                         surface->unload();
                         surface->deleteLater();
                     });
-                    setLoading(name, false);
+                    notLoading(name);
                     emit pluginLoadFailed(name, changed + QStringLiteral(" It was closed; open it again."));
                     return;
                 }
@@ -605,7 +636,7 @@ void PluginLoader::mountSurface(const PluginLoadRequest& request)
             [this, surface](const QString& name, const QString& error) {
                 if (endIfHandedOver(name, surface, QStringLiteral("%1's view failed: %2.").arg(name, error))) return;
                 surface->deleteLater();
-                setLoading(name, false);
+                notLoading(name);
                 emit pluginLoadFailed(name, error);
             });
     connect(surface, &logos::views::IViewSurfaceHost::backendCrashed, this,
@@ -619,6 +650,7 @@ void PluginLoader::mountSurface(const PluginLoadRequest& request)
         fail(changed + QStringLiteral(" It was not opened; open it again."));
         return;
     }
+    isOpenedBy(appName, surface);
     surface->load(spec);
 #endif
 }
@@ -626,7 +658,7 @@ void PluginLoader::mountSurface(const PluginLoadRequest& request)
 void PluginLoader::handOver(const QString& name, logos::views::IViewSurfaceHost* surface)
 {
     surface->setProperty(kHandedOver, true);
-    setLoading(name, false);
+    notLoading(name);
     emit surfaceLoaded(name, surface);
 }
 

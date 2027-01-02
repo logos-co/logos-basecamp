@@ -145,6 +145,47 @@ private slots:
         QVERIFY(m_manager->loadingModules().isEmpty());
     }
 
+    void anAppThatIsUninstalledWhileItOpens_data() {
+        QTest::addColumn<bool>("early");
+        QTest::newRow("right after the click") << true;
+        QTest::newRow("while its view is waited for") << false;
+    }
+
+    // The shell tries a view's start again for 12 s [G1515] and waits 30 s for its picture. None of it may meet the uninstall's stop.
+    void anAppThatIsUninstalledWhileItOpens() {
+        QFETCH(bool, early);
+        QSignalSpy notice(m_manager.get(), &UIPluginManager::pluginLoadFailedNotice);
+        if (early) {
+            m_surface->fail(QStringLiteral("no answer"));
+            letTheLoopRun();
+            notice.clear();
+            m_surface = nullptr;
+            m_manager->loadUiModule(kApp);
+            m_manager->teardownUiPluginWidget(kApp);
+            QTest::qWait(300);   // the spinner's time is over by then
+            QVERIFY2(!m_surface, "the uninstalled app was opened");
+        } else {
+            const auto record = m_record;
+            const QPointer<FakeSurface> old = m_surface;
+            record->deletedLate = true;
+            m_manager->teardownUiPluginWidget(kApp);
+            QCOMPARE(record->unloads, 1);   // its tries end with it, and its view is stopped
+            letTheLoopRun();
+            QVERIFY(old);
+            old->becomeReady();   // too late
+            old->fail(QStringLiteral("too late"));
+            letTheLoopRun();
+        }
+        QVERIFY(m_manager->loadingModules().isEmpty());
+        QVERIFY(!m_manager->surfaceFor(kApp));
+        QCOMPARE(notice.count(), 0);
+
+        startLoading();   // installed again
+        m_surface->becomeReady();
+        QCOMPARE(m_manager->surfaceFor(kApp), m_surface.data());
+        QCOMPARE(m_record->unloads, 0);
+    }
+
     void anOpenViewThatFailsEndsOnce_data() {
         QTest::addColumn<QString>("next");
         QTest::addColumn<bool>("atOnce");

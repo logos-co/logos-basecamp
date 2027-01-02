@@ -1076,11 +1076,13 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
 - **When:** the person opens the app again within its view's end. On a quick machine that takes 0.15 s, in which nobody does it. But a view has up to
   ten seconds for it, and takes them when it is busy or hangs.
 - **Decision.** The view's end is waited for: the start is asked for again every half second, for 12 s. So it is while core cleans up after a view that
-  failed. If the app is closed meanwhile, nobody asks any more.
+  failed. If the app is closed meanwhile, nobody asks any more. An uninstall or a new version of it ends the opening too, in each of its steps: a
+  start that is asked for after the uninstall's stop would bring the view back while its files go.
 - **Limit:** after any other failure of its start a view on Linux still has the 30 seconds, and the words do not give the reason.
 - **Verification:** the step of `intents-e2e-test` that closes an app by its X and opens it again while its view stands still for two seconds.
   `tst_form_b_trusted_dialog` (in `b1-unit-tests`) has the answers, and the check `opening-words` holds core's sentences. Where the views are in the window's
-  process it was tried by hand, on Linux, with a shell that was changed to stop the view right before its start.
+  process it was tried by hand, on Linux, with a shell that was changed to stop the view right before its start. The uninstall in between:
+  `surface_ownership_test` (in `phase5-e2e-test`), and a step of `intents-e2e-test`.
 - **Status:** built.
 
 ### G1512: No call of the shell holds the window

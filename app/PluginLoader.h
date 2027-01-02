@@ -3,12 +3,17 @@
 #include "lcn/ViewPairs.h"
 
 #include <QElapsedTimer>
-#include <functional>
+#include <QHash>
 #include <QMutex>
 #include <QObject>
+#include <QPointer>
 #include <QSet>
 #include <QStringList>
 #include <QVariantList>
+
+#include <atomic>
+#include <functional>
+#include <memory>
 
 class CoreModuleManager;
 class QTimer;
@@ -44,6 +49,8 @@ struct PluginLoadRequest {
     QString expectedContractRootHex;  // Optional BLAKE3-256 contract root hex
     QStringList prefetchModels;
     QString hotReloadDir;    // Standalone --qml-source: rebuild the view on save
+
+    std::shared_ptr<std::atomic<bool>> over;   // PluginLoader's: true once this opening has been given up, on any thread
 };
 
 // PluginLoader — verifies installed app integrity (BLAKE3-256), loads declared
@@ -63,6 +70,9 @@ public:
     void setIntentsModuleHost(IntentsModuleHost* host) { m_intentsHost = host; }
 
     void load(const PluginLoadRequest& request);
+    // The app is taken away while it opens: nothing of that opening goes on, its view is stopped, and the person is told nothing.
+    // False if it was not opening. A view that was handed over is its holder's to end.
+    bool giveUp(const QString& name);
 
     void setInstalledAppsRoot(const QString& dir) { m_installedAppsRoot = dir; }
 
@@ -98,7 +108,8 @@ private:
     void startLoadVerified(const PluginLoadRequest& request);
     void loadCoreDependencies(const PluginLoadRequest& request);
     void mountSurface(const PluginLoadRequest& request);
-    void setLoading(const QString& name, bool loading);
+    void notLoading(const QString& name);
+    void isOpenedBy(const QString& name, logos::views::IViewSurfaceHost* surface);
     // Gives an open view to whoever takes surfaceLoaded. From then on it is theirs, and nothing here
     // deletes it: when it fails, endIfHandedOver reports its end by openViewNoLongerHolds.
     void handOver(const QString& name, logos::views::IViewSurfaceHost* surface);
@@ -117,7 +128,11 @@ private:
     QSet<QString> m_registeredBackends;
 
     mutable QMutex m_mutex;
-    QSet<QString> m_loading;
+    struct Opening {
+        std::shared_ptr<std::atomic<bool>> over;
+        QPointer<QObject> surface;   // an IViewSurfaceHost, from its making until it is handed over
+    };
+    QHash<QString, Opening> m_loading;
     logos::lcn::OpenViewDecisions m_openViews;
     // [IMPL] Nothing tells the shell that logosctl changed the installed set: while a view is open,
     // view-pairs is read again every kOpenViewsCheckMs, off the GUI thread (one ctl call, up to 10 s

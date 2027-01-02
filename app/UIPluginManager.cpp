@@ -433,7 +433,9 @@ void UIPluginManager::letGo(logos::views::IViewSurfaceHost* surface)
 
 void UIPluginManager::teardownUiPluginWidget(const QString& moduleName)
 {
-    if (!m_surfaces.contains(moduleName) && !m_uiModuleWidgets.contains(moduleName))
+    // An app can be on its way still, and what opens it would go on beside the uninstall.
+    const bool wasOpening = m_pluginLoader->giveUp(moduleName);
+    if (!wasOpening && !m_surfaces.contains(moduleName) && !m_uiModuleWidgets.contains(moduleName))
         return;
 
     QPointer<QWidget> widget(m_uiModuleWidgets.take(moduleName));

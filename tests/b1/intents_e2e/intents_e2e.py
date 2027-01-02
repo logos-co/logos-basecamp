@@ -191,6 +191,11 @@ def kill(pid):
         os.kill(pid, signal.SIGKILL)
 
 
+def view_processes():
+    """Where each view has a process of its own."""
+    return {h["pid"] for h in must("host-stats")["hosts"] if program_of(h["pid"]) == "lcn-qt-view-host"}
+
+
 def snapshot(manager):
     return call(manager, "apps_snapshot" if manager == APPS else "packages_snapshot", {"offset": 0, "limit": 100})
 
@@ -1682,13 +1687,11 @@ def test():
         if not FORM_B:   # else the view is a part of the window's process, and ends as fast as that goes on
             @step("an app that is opened again while its view still ends, two seconds after the X: it opens")
             def _():
-                def views():
-                    return {h["pid"] for h in must("host-stats")["hosts"] if program_of(h["pid"]) == "lcn-qt-view-host"}
                 must("module", "stop", PROBE_VIEW)
                 until(10, "the view has ended", lambda: not any(m["module"] == PROBE_VIEW and m["state"] != "unloaded" for m in modules().values()))
-                others = views()
+                others = view_processes()
                 starts_again(PROBE_VIEW)
-                view, = views() - others
+                view, = view_processes() - others
                 time.sleep(1)
                 x, _ = beside_the_other()
                 os.kill(view, signal.SIGSTOP)
@@ -1756,6 +1759,35 @@ def test():
             person.click(*WORKSPACE)
             time.sleep(1)
             gets_a_file()
+
+        if not FORM_B:   # else the view is a part of the window's process
+            @step("an app that is uninstalled while it opens again and its view of before still ends: it is gone, and nothing opens it any more")
+            def _():
+                install(SHIPPED)
+                others = view_processes()
+                open_app()
+                until(30, SHIPPED_VIEW + " runs", lambda: runs(SHIPPED_VIEW), every=0.3)
+                view, = view_processes() - others
+                time.sleep(1)
+                os.kill(view, signal.SIGSTOP)
+                goes_on = threading.Timer(6, os.kill, (view, signal.SIGCONT))
+                goes_on.start()
+                person.press(main_window()[0], ["ctrl+w"])
+                until(2, "its view is to end", lambda: shipped_state() == "stopping")
+                waits = f"basecamp_shell: {SHIPPED} waits a moment"
+                before = shell_log().count(waits)
+                link("basecamp://app/" + SHIPPED)
+                until(5, "Basecamp waits for the view's end", lambda: shell_log().count(waits) > before)
+                ask(PACKAGES, "request_uninstall", SHIPPED, "Uninstall")
+                answer("Uninstall", "yes")
+                assert settled(PACKAGES, SHIPPED)[0] == 2, row(PACKAGES, SHIPPED)
+                tries = shell_log().count(waits)
+                goes_on.join()
+                until(30, SHIPPED + " is gone", lambda: shipped_state() is None, every=0.3)
+                time.sleep(2)
+                assert shell_log().count(waits) == tries, "it is still tried"
+                assert not person.find("Couldn.t Load App"), "a notice about an app that was uninstalled"
+                gets_a_file()
 
     @step("an app that asks for a secret waits until somebody opens it, behind a manager's page and behind the settings")
     def _():
