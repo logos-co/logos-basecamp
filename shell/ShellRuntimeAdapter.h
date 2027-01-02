@@ -36,6 +36,7 @@
 #include <QTimer>
 
 #include <atomic>
+#include <chrono>
 #include <functional>
 #include <map>
 #include <memory>
@@ -140,7 +141,8 @@ public:
 
     // Async Runtime Control operations (`S1` `RouteSet::prepare_rc_raw`, marshalled to GUI thread).
     // The list is read whole, page by page, and is taken with its last page. Until then, and where a page fails, the one before stays.
-    // Of two readings the one that was asked for later holds, whichever ends first. After `ok` the list is from after this call [G1546].
+    // After `ok` the list is from after this call. One is read at a time, and who asks meanwhile is answered with all the others who do, by the
+    // one after it: each event asks, many come at once, and the Runtime keeps the further pages of eight lists [G1546].
     void refreshModulesAsync(std::function<void(bool ok)> onDone = {});
     // A start or a recovery that began and failed is not `ok` either: `error` is then the failure's class, else the Runtime's words.
     void startModuleAsync(const QString& instanceId,
@@ -152,7 +154,8 @@ public:
                                         std::optional<std::uint64_t> onlyAt = std::nullopt,
                                         const QString& module = {});
     // A recovery names the revision that the list has shown. When that is too old, the list is read again, and what is there then says
-    // whether it takes a recovery or a start: once, and the second answer is the answer [G1501].
+    // whether it takes a recovery or a start: once, and the second answer is the answer [G1501]. A list that fails is read once more. None of
+    // it after the time of an answer: the app's surface has given up by then, and its stop is on the way.
     void recoverModuleAsync(const QString& instanceId,
                             std::function<void(bool ok, const QString& error)> onDone = {},
                             bool againIfStale = true);
@@ -218,10 +221,12 @@ private:
                                      std::function<void(bool ok, std::vector<std::uint8_t> respCbor, std::string err)> onGui);
     void startSubscriptions();
     void openIntentsRoute();
+    void startAsListed(const QString& instance, std::chrono::steady_clock::time_point until, bool again,
+                       std::function<void(bool ok, const QString& error)> onDone);
     void answerStart(bool ok, const std::vector<std::uint8_t>& answer, const QString& error, const QString& instance,
                      const std::function<void(bool ok, const QString& error)>& onDone);
-    struct Reading;
-    void readModules(std::shared_ptr<Reading> reading);
+    void readModules();
+    void readNextPage();
     void takeModules(const std::vector<logos::sdk::cbor::Value>& records);
     void askWhetherItAnswers(int mostMs, std::function<void(bool answers)> then);
     void stopViewsAndQuit(const QStringList& openViewInstances);
@@ -245,7 +250,10 @@ private:
     mutable std::mutex m_mu;
     std::string m_localRuntimeId;
     std::vector<ShellModuleRecord> m_modules;
-    std::uint64_t m_lastReading = 0, m_modulesAreOf = 0;   // the window's thread alone
+    // The window's thread alone: the list that is read, who waits for it, and who waits for the next one.
+    struct Reading;
+    std::shared_ptr<Reading> m_reading;
+    std::vector<std::function<void(bool ok)>> m_nextListFor;
 
     std::unique_ptr<RuntimeEvents> m_events;
     std::optional<logos::sdk::RouteRequest> m_intentsRequest;  // its provider: the one that m_intents asks for

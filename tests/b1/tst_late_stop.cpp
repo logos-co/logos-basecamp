@@ -315,19 +315,22 @@ void aRecoveryThatComesTooLateIsAStart() {
         CHECK(s.runtime.now().state == "ready");
         CHECK(s.runtime.asked("recover_module") == row.recoveries && s.runtime.asked("start_module") == row.starts);
     }
-    // How it stands now cannot be read. The old row says nothing about that, so it decides nothing.
-    Module failed = running();
-    failed.comesTo("error");
-    Shell s("no list after it came too late", failed);
-    bool listed = false, runs = false;
-    std::optional<QString> why;
-    s.adapter->refreshModulesAsync([&](bool) { listed = true; });
-    assert(comes([&] { return listed; }));
-    s.runtime.before("recover_module", [](Module& m) { m.stopped(); });
-    s.runtime.failNext("list_modules");
-    s.adapter->recoverModuleAsync(s.instance, [&](bool ok, const QString& error) { runs = ok; why = error; });
-    CHECK(comes([&] { return why.has_value(); }) && !runs && *why == QLatin1String("logosd did not answer"));
-    CHECK(s.runtime.asked("recover_module") == 1 && s.runtime.asked("start_module") == 0);
+    // How it stands now cannot be read at first, or not at all. The old row says nothing about that, so it decides nothing.
+    for (const int fail : {1, 2}) {
+        Module failed = running();
+        failed.comesTo("error");
+        Shell s(fail == 1 ? "one list fails after it came too late" : "no list after it came too late", failed);
+        bool listed = false, runs = false;
+        std::optional<QString> why;
+        s.adapter->refreshModulesAsync([&](bool) { listed = true; });
+        assert(comes([&] { return listed; }));
+        s.runtime.before("recover_module", [](Module& m) { m.stopped(); });
+        for (int i = 0; i < fail; ++i) s.runtime.failNext("list_modules");
+        s.adapter->recoverModuleAsync(s.instance, [&](bool ok, const QString& error) { runs = ok; why = error; });
+        CHECK(comes([&] { return why.has_value(); }) && runs == (fail == 1) && *why == QLatin1String(runs ? "" : "logosd did not answer"));
+        CHECK(s.runtime.asked("recover_module") == 1 && s.runtime.asked("start_module") == (runs ? 1 : 0));
+        CHECK(s.lists() == 3);
+    }
 }
 
 }  // namespace

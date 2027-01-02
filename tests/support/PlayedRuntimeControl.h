@@ -1,7 +1,8 @@
 #pragma once
 // Runtime Control that is played for the shell module, with one module instance that is started, stopped and recovered as the Runtime does
 // it: each change gives a new revision, a start gives a new wish, and a request that names an old revision changes nothing. Its list
-// comes in pages of 100 records, all of them from the moment of the first. [SPEC RUNTIME §9.1, §9.3]
+// comes in pages of 100 records, all of them from the moment of the first. As logosd it keeps the lists with a further page, the last eight
+// that were used, whether they have been read to their end or not. [SPEC RUNTIME §9.1, §9.3]
 
 #include <logos/sdk/cbor.hpp>
 #include <logos/sdk/consumer.hpp>
@@ -272,11 +273,16 @@ private:
         if (call.method == "list_modules") {
             const auto request = ::logos::sdk::cbor::decode(call.params);
             const Value* cursor = request ? request->find("cursor") : nullptr;
-            const std::string of = cursor ? std::string(cursor->text_view()) : std::to_string(m_lists.size()) + ":0";
-            if (!cursor) m_lists.push_back(m);
+            const std::string of = cursor ? std::string(cursor->text_view()) : std::to_string(m_listsMade++) + ":0";
             const auto colon = of.find(':');
-            const Module& then = m_lists.at(std::stoul(of.substr(0, colon)));
-            const int from = std::stoi(of.substr(colon + 1)), all = then.others + 1;
+            const int number = std::stoi(of.substr(0, colon)), from = std::stoi(of.substr(colon + 1));
+            const auto kept = std::find_if(m_lists.begin(), m_lists.end(), [number](const auto& list) { return list.first == number; });
+            if (cursor && kept == m_lists.end()) return {LOGOS_ERR_INVALID_PARAMS, {}, "the cursor is not valid"};
+            const Module then = cursor ? kept->second : m;
+            const int all = then.others + 1;
+            if (cursor) m_lists.erase(kept);
+            if (cursor || all > 100) m_lists.emplace_back(number, then);   // the one that was used last is the last
+            if (m_lists.size() > 8) m_lists.pop_front();
             std::vector<Value> page;
             for (int i = from; i < all && i < from + 100; ++i) page.push_back(i < then.others ? other(i) : record(then));
             std::vector<::logos::sdk::cbor::Entry> says{field("modules", Value::array(std::move(page)))};
@@ -314,7 +320,8 @@ private:
     std::vector<Happens> m_before;
     std::vector<std::pair<std::string, int>> m_failing;
     std::vector<std::string> m_asked;
-    std::vector<Module> m_lists;   // what each list was made from, by its number
+    std::deque<std::pair<int, Module>> m_lists;   // the kept ones: the number of each, and what it was made from
+    int m_listsMade = 0;
     int m_stops = 0;
     bool m_busy = false, m_ends = false;
     logos_runtime_control_vtable_t m_vtable{};

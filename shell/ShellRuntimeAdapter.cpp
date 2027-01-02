@@ -20,6 +20,7 @@
 #include <functional>
 #include <map>
 #include <thread>
+#include <utility>
 
 namespace logos::shell {
 
@@ -112,6 +113,8 @@ void ShellRuntimeAdapter::shutdown() {
     m_intents.reset();
     m_events.reset();
     m_lane.close();
+    m_reading.reset();   // nobody is told any more
+    m_nextListFor.clear();
 
     {
         std::lock_guard<std::mutex> lock(m_callsMu);
@@ -171,8 +174,7 @@ void ShellRuntimeAdapter::startSubscriptions() {
 }
 
 struct ShellRuntimeAdapter::Reading {
-    std::uint64_t number = 0;
-    std::function<void(bool ok)> onDone;
+    std::vector<std::function<void(bool ok)>> wanted;
     logos::lcn::ModulePages pages;
 };
 
@@ -214,29 +216,34 @@ void ShellRuntimeAdapter::takeModules(const std::vector<Value>& records) {
 }
 
 void ShellRuntimeAdapter::refreshModulesAsync(std::function<void(bool ok)> onDone) {
-    readModules(std::make_shared<Reading>(Reading{++m_lastReading, std::move(onDone), logos::lcn::ModulePages{}}));
+    m_nextListFor.push_back(std::move(onDone));
+    if (!m_reading) readModules();
 }
 
-void ShellRuntimeAdapter::readModules(std::shared_ptr<Reading> reading) {
-    submitRcCall("list_modules", reading->pages.request(),
-                 [this, reading](bool ok, std::vector<std::uint8_t> bytes, std::string err) {
+void ShellRuntimeAdapter::readModules() {
+    m_reading = std::make_shared<Reading>(Reading{std::exchange(m_nextListFor, {}), logos::lcn::ModulePages{}});
+    readNextPage();
+}
+
+void ShellRuntimeAdapter::readNextPage() {
+    submitRcCall("list_modules", m_reading->pages.request(),
+                 [this](bool ok, std::vector<std::uint8_t> bytes, std::string err) {
                      QString why = QString::fromStdString(err);
                      if (ok) {
                          const auto said = logos::sdk::cbor::decode(bytes);
-                         ok = reading->pages.take(said ? *said : Value::map({}), &why);
-                         if (ok && !reading->pages.whole()) return readModules(reading);
+                         ok = m_reading->pages.take(said ? *said : Value::map({}), &why);
+                         if (ok && !m_reading->pages.whole()) return readNextPage();
                      }
                      if (!ok) {
                          std::fprintf(stderr, "basecamp_shell: list_modules failed: %s\n", why.toUtf8().constData());
                          std::fflush(stderr);
                      }
-                     // A reading of several pages may end after a later one, which then has what is new.
-                     if (reading->number < m_modulesAreOf) ok = true;
-                     else if (ok) {
-                         m_modulesAreOf = reading->number;
-                         takeModules(std::move(reading->pages).records());
-                     }
-                     if (reading->onDone) reading->onDone(ok);
+                     // The next one begins first: who is told may open a dialog here, and that waits for a person.
+                     const auto read = std::exchange(m_reading, nullptr);
+                     if (!m_nextListFor.empty()) readModules();
+                     if (ok) takeModules(std::move(read->pages).records());
+                     for (const auto& told : read->wanted)
+                         if (told) told(ok);
                  });
 }
 
@@ -359,29 +366,37 @@ void ShellRuntimeAdapter::recoverModuleAsync(const QString& instanceId,
         Entry{Value::text("instance"), Value::text(instId.toStdString())},
         Entry{Value::text("module"), Value::text(modName.toStdString())},
     });
+    const auto until = std::chrono::steady_clock::now() + m_limits.calls.answer;
     submitRcCall("recover_module", params,
-                 [this, instId, modName, onDone = std::move(onDone), againIfStale](bool ok, std::vector<std::uint8_t> answer, std::string err) {
+                 [this, instId, modName, onDone = std::move(onDone), againIfStale, until](bool ok, std::vector<std::uint8_t> answer, std::string err) {
                      if (!ok) {
                          qWarning().noquote() << "basecamp_shell: recover_module failed for"
                                               << modName << "(" << instId << "):"
                                               << QString::fromStdString(err);
                      } else if (againIfStale && readStartAnswer(answer).refusal == QLatin1String(logos::lcn::kStaleRevision)) {
-                         refreshModulesAsync([this, instId, onDone](bool listed) {
-                             if (!listed) {
-                                 if (onDone) onDone(false, QStringLiteral("logosd did not answer"));
-                                 return;
-                             }
-                             const auto now = findByInstance(instId);
-                             const bool failed = now && now->state == QLatin1String("error") && now->intentRevision;
-                             qInfo().noquote() << "basecamp_shell:" << instId << "has changed meanwhile:"
-                                               << (failed ? "it is recovered as it is now" : "it is started");
-                             if (failed) recoverModuleAsync(instId, onDone, false);
-                             else startModuleAsync(instId, onDone);
-                         });
+                         startAsListed(instId, until, true, onDone);
                          return;
                      }
                      answerStart(ok, answer, QString::fromStdString(err), instId, onDone);
                  });
+}
+
+void ShellRuntimeAdapter::startAsListed(const QString& instance, std::chrono::steady_clock::time_point until, bool again,
+                                        std::function<void(bool ok, const QString& error)> onDone) {
+    refreshModulesAsync([this, instance, until, again, onDone = std::move(onDone)](bool listed) {
+        const bool inTime = std::chrono::steady_clock::now() < until;
+        if (!listed && inTime && again) return startAsListed(instance, until, false, onDone);
+        if (!listed || !inTime) {
+            if (onDone) onDone(false, QStringLiteral("logosd did not answer"));
+            return;
+        }
+        const auto now = findByInstance(instance);
+        const bool failed = now && now->state == QLatin1String("error") && now->intentRevision;
+        qInfo().noquote() << "basecamp_shell:" << instance << "has changed meanwhile:"
+                          << (failed ? "it is recovered as it is now" : "it is started");
+        if (failed) recoverModuleAsync(instance, onDone, false);
+        else startModuleAsync(instance, onDone);
+    });
 }
 
 void ShellRuntimeAdapter::getExecutionSummaryPackageAsync(

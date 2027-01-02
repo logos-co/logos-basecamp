@@ -1212,11 +1212,16 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
   the others follow in no order that a name tells: so what the shell missed first were apps' programs and built-in parts. An update of Basecamp
   adds no record: the former built-in parts are retired and leave the list. The program outside the shell has always read all pages (`ModuleList.h`).
 - **Decision.** The shell reads page after page, by the same code, and takes the list with its last page. All pages come from the Runtime's one look at
-  its modules. Until the last one is there, and where a page fails, the list of before stays. Readings have numbers: one with several pages can
-  end after a later one that has fewer, and then changes nothing any more.
-- **Limits:** the Runtime keeps the further pages of eight readings of the shell. Where more are under way at once, the oldest one fails, and a later one
-  brings the list.
-- **Verification:** `tst_runtime_lane` (in `b1-unit-tests` and on Windows) over a Runtime that is played: a view behind the first page, a page that fails,
-  and an older list that ends after a later one. `module_list_test` (in `unit-tests`) for the pages. With a real
+  its modules. Until the last one is there, and where a page fails, the list of before stays.
+  - **One list is read at a time, and one waits.** Each event of the Runtime asks for a list, and many come at once. Who asks while one is read gets the
+    next one, together with all others who have asked by then: so a list is always from after the question for it. Before, each question had a reading
+    of its own. The Runtime keeps the further pages of eight lists for one caller, so the ninth took the first one's away ("the cursor is not valid").
+    That was so 52 times in 12 of 14 starts of the apps test on Windows. No step was red, but a click at such a moment went by the old list.
+  - **A start that was refused as out of date** goes by a new list. If that one fails, the shell reads one more before it gives up. After the
+    time that a start has for its answer it starts nothing: the app's tab has given up by then, and the app would run without one.
+- **Limits:** who else goes on after a list that failed goes on with the one of before.
+- **Verification:** `tst_runtime_lane` (in `b1-unit-tests` and on Windows) over a Runtime that is played and keeps eight lists too: a view behind the
+  first page, a page that fails, twelve questions at once, a question while a list is read, and a start that comes too late. `tst_late_stop`
+  (`b1-unit-tests`): one list that fails after a refused start, and two. `module_list_test` (in `unit-tests`) for the pages. With a real
   `logosd` the first run of the apps tests (`intents-e2e-test`, `intents-form-b-e2e-test`, and on Windows) has 97 modules more that nobody starts: the
   apps are on the second page there, open, and stay open while the list changes.

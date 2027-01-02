@@ -251,20 +251,76 @@ void aPageThatFails() {
     CHECK(lists == 1 && s.adapter->cachedModules().size() == 171 && !s.adapter->findByInstance(kView)->running);
 }
 
-// A list of two pages, and one of one page that is asked for after it and is there first: the older one changes nothing any more.
-void theLaterListHolds() {
-    Shell s("the later list");
-    s.runtime.before("list_modules", [](Module& m) { m.others = 150; m.stopped(); });
-    s.runtime.before("list_modules", [](Module& m) { m.others = 0; m.started(); });
-    int lists = 0;
-    QObject::connect(s.adapter.get(), &ShellRuntimeAdapter::modulesUpdated, s.adapter.get(), [&lists] { ++lists; });
-    QStringList heard;
-    for (const char* which : {"the older", "the later"})
-        s.adapter->refreshModulesAsync([&heard, which](bool ok) { heard.append(QLatin1String(which) + (ok ? "" : " not")); });
-    CHECK(comes([&heard] { return heard.size() == 2; }));
-    CHECK(heard == QStringList({QStringLiteral("the later"), QStringLiteral("the older")}));
-    CHECK(lists == 1 && s.adapter->cachedModules().size() == 1);
-    CHECK(s.adapter->findByInstance(kView) && s.adapter->findByInstance(kView)->running);
+// Each event of the Runtime asks for a list, and many come at once. The Runtime keeps the further pages of eight lists: so one is read at a
+// time, and one more for everybody who has asked meanwhile.
+void manyAskAtOnce() {
+    Shell s("many ask at once");
+    s.runtime.before("list_modules", [](Module& m) { m.others = 150; });
+    s.runtime.hold("answers");
+    QStringList heard, all;
+    for (int i = 0; i < 12; ++i) {
+        all.append(QStringLiteral("%1 listed").arg(i));
+        s.adapter->refreshModulesAsync([&heard, i](bool ok) { heard.append(QStringLiteral("%1 %2").arg(i).arg(ok ? "listed" : "not listed")); });
+    }
+    comes([&s] { return s.runtime.called("submit") == 12; }, 500);   // the questions that are sent at once, however many
+    s.runtime.letGo();
+    std::this_thread::sleep_for(milliseconds(100));   // their first pages are answered before any second one is asked for
+    CHECK(comes([&] { return heard.size() == all.size(); }));
+    if (heard != all) std::cerr << qPrintable(heard.join(QStringLiteral("; "))) << "\n";
+    CHECK(heard == all);
+    CHECK(s.runtime.asked("list_modules") == 2 + 2);
+    CHECK(s.adapter->cachedModules().size() == 151);
+}
+
+// A list says how it was after the question for it: who asks while one is read gets the next one, also where the one that is read fails.
+void theListIsFromAfterTheQuestion() {
+    for (const bool fails : {false, true}) {
+        Shell s(fails ? "the list that is read fails" : "the list that is read is older");
+        s.runtime.before("list_modules", [](Module& m) { m.others = 150; });
+        s.runtime.before("list_modules", [](Module& m) { m.stopped(); });   // between its two pages
+        if (fails) s.runtime.failNext("list_modules", 1);
+        int lists = 0;
+        QObject::connect(s.adapter.get(), &ShellRuntimeAdapter::modulesUpdated, s.adapter.get(), [&lists] { ++lists; });
+        QStringList heard;
+        const auto hears = [&](const char* who) {
+            return [&, who](bool ok) {
+                const auto view = s.adapter->findByInstance(kView);
+                heard.append(QStringLiteral("%1: %2").arg(who, !ok ? "no list" : !view ? "no view" : view->running ? "runs" : "stopped"));
+            };
+        };
+        s.adapter->refreshModulesAsync([&, first = hears("the first")](bool ok) {
+            first(ok);
+            s.adapter->refreshModulesAsync(hears("one in an answer"));
+        });
+        s.adapter->refreshModulesAsync(hears("one meanwhile"));
+        CHECK(comes([&heard] { return heard.size() == 3; }));
+        const QStringList as{fails ? QStringLiteral("the first: no list") : QStringLiteral("the first: runs"),
+                             QStringLiteral("one meanwhile: stopped"), QStringLiteral("one in an answer: stopped")};
+        if (heard != as) std::cerr << qPrintable(heard.join(QStringLiteral("; "))) << "\n";
+        CHECK(heard == as && lists == (fails ? 2 : 3));
+    }
+}
+
+// An app's start was refused as out of date, and then logosd stands still. Once it goes on the app is not started any more: its tab has
+// given up by then, and would not be there for it.
+void aStartThatComesTooLateIsNone() {
+    for (const bool behind : {false, true}) {
+        Shell s(behind ? "a late start, behind another list" : "a late start", within(1000));
+        s.through();
+        s.runtime.hold("answers");
+        s.runtime.before("recover_module", [](Module& m) { m.stopped(); });
+        QStringList heard;
+        s.adapter->recoverModuleAsync(kView, [&heard](bool ok, const QString& why) { heard.append(ok ? QStringLiteral("started") : why); });
+        CHECK(comes([&s] { return s.runtime.called("submit") == 2; }));
+        s.runtime.hold("prepare");
+        if (behind) s.adapter->refreshModulesAsync();
+        s.runtime.letGo("answers");
+        runFor(1300);
+        s.runtime.letGo();
+        CHECK(comes([&heard] { return !heard.isEmpty(); }));
+        s.through();
+        CHECK(heard == QStringList{kNoAnswer} && s.runtime.asked("start_module") == 0);
+    }
 }
 
 // The Runtime Control events are subscribed on the lane too, and a list that is asked for afterwards comes after them.
@@ -404,7 +460,9 @@ int main(int argc, char** argv) {
     theOrderStays();
     aListOfSeveralPages();
     aPageThatFails();
-    theLaterListHolds();
+    manyAskAtOnce();
+    theListIsFromAfterTheQuestion();
+    aStartThatComesTooLateIsNone();
     theEventsComeFirst();
     aQuitWhileLogosdStandsStill();
     aQuitDoesNotWaitForASlowStop();
