@@ -40,6 +40,16 @@ bool isClose(const QKeyEvent* key)
     return key->matches(QKeySequence::Close);
 }
 
+// The key itself. Its letter may change while it is held: with a Russian layout Qt has W for it on Linux while Ctrl is down, and another after.
+quint32 theKey(const QKeyEvent* key)
+{
+#ifdef Q_OS_MACOS
+    return key->nativeVirtualKey();   // no scan codes there
+#else
+    return key->nativeScanCode();
+#endif
+}
+
 } // namespace
 
 WindowParts::WindowParts(QWidget* inWindow, std::function<QList<QWidget*>()> parts, std::function<void()> closeTheApp)
@@ -62,17 +72,16 @@ bool WindowParts::eventFilter(QObject* watched, QEvent* event)
 
 bool WindowParts::takesClose(const QKeyEvent* key)
 {
-    if (key->type() == QEvent::KeyRelease) {   // Ctrl may be up before it
-        if (key->key() != m_closedBy) return false;
-        if (!key->isAutoRepeat()) m_closedBy = 0;
-        return true;
+    const bool held = m_closedBy && (key->key() == m_closedBy || (m_closedAt && theKey(key) == m_closedAt));
+    if (held && (key->type() == QEvent::KeyRelease || !isClose(key))) {   // Ctrl may be up before it
+        if (key->isAutoRepeat()) return true;
+        m_closedBy = 0;
+        return key->type() == QEvent::KeyRelease;   // else it is pressed again: macOS tells of no end of a key under Cmd
     }
-    if (!isClose(key)) {
-        if (key->key() == m_closedBy) m_closedBy = 0;   // macOS tells of no end of a key under Cmd
-        return false;
-    }
+    if (key->type() == QEvent::KeyRelease || !isClose(key)) return false;
     if (key->type() == QEvent::KeyPress) {
         m_closedBy = key->key();
+        m_closedAt = theKey(key);
         if (!key->isAutoRepeat()) m_closeTheApp();   // one app for each press
     }
     return true;

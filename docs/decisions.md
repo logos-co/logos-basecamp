@@ -1177,9 +1177,10 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
   - **The tab in front always shows its cross,** besides the one under the mouse.
   - **Ctrl+W closes the app in front, Cmd+W on macOS,** and Ctrl+F4 too on Windows, as the cross on its tab does. It closes one app for each
     press, however long the key is held. Side by side it is the app that the person works in. The welcome page stays.
-  - **The key works from inside an app, and no app ever hears it,** nor the end of the press. The shell takes it at its window, before any app and any
-    shortcut, as it takes F6. So an app that has a use of its own for Ctrl+W, as a terminal or an editor, needs another key for that. If such an app
-    had it first, a person could not close the app by keys. On macOS and Windows neither would get it: Qt fires no shortcut that two have.
+  - **The key works from inside an app, and no app ever hears it,** nor the end of the press, nor its repeats when Ctrl comes up before W, also where
+    the keyboard has another letter there then. The shell takes it at its window, before any app and any shortcut, as it takes F6. So an app that has
+    a use of its own for Ctrl+W, as a terminal or an editor, needs another key for that. If such an app had it first, a person could not close the app
+    by keys. On macOS and Windows neither would get it: Qt fires no shortcut that two have.
   - **App Manager's and Package Manager's pages do not close by it,** as they have no cross: they are pages of the window, and so is Settings. The key
     does nothing there. No app behind the page is closed, and the page does not hear the key either.
   - Settings → Appearance names the key beside F6.

@@ -29,5 +29,6 @@ private:
     QPointer<QWidget> m_inWindow;
     std::function<QList<QWidget*>()> m_parts;
     std::function<void()> m_closeTheApp;
-    int m_closedBy = 0;   // the key that is held since. Its end is not for the app that comes in front
+    int m_closedBy = 0;   // the key that is held since, by its letter and by itself. Nothing more of it is for the app that comes in front
+    quint32 m_closedAt = 0;
 };

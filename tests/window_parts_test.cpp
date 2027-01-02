@@ -275,6 +275,47 @@ private slots:
         QCOMPARE(w.closed.size(), 2);
     }
 
+    void aHeldKeyIsNobodysOnceCtrlIsUp_data()
+    {
+        QTest::addColumn<int>("after");
+        QTest::newRow("the same letter") << int(Qt::Key_W);
+        QTest::newRow("another letter") << 0x0426;   // a Russian layout on Linux: Qt has W for this key only while Ctrl is down
+    }
+    void aHeldKeyIsNobodysOnceCtrlIsUp()
+    {
+        QFETCH(int, after);
+        TheWindow w;
+        AppView* notes = w.open(QStringLiteral("Notes"));
+        AppView* chat = w.open(QStringLiteral("Chat"));
+        QVERIFY(QTest::qWaitForWindowActive(&w.window));
+        const auto key = [&](QEvent::Type type, int letter, Qt::KeyboardModifiers held, bool again) {
+            QKeyEvent event(type, letter, held, 25, 13, 0, {}, again);   // the key itself: X11's number for it, and macOS'
+            QCoreApplication::sendEvent(w.window.windowHandle(), &event);
+            w.settle();
+        };
+        chat->setFocus();
+        key(QEvent::KeyPress, Qt::Key_W, Qt::ControlModifier, false);
+        QCOMPARE(w.closed, QStringList{QStringLiteral("Chat")});
+        notes->setFocus();
+        for (int i = 0; i < 3; ++i) {   // X11 tells of an end before each
+            key(QEvent::KeyRelease, after, {}, true);
+            key(QEvent::KeyPress, after, {}, true);
+        }
+        QCOMPARE(notes->heard, QStringList());
+        key(QEvent::KeyRelease, after, {}, false);
+        QCOMPARE(notes->heard, QStringList());
+
+        key(QEvent::KeyPress, after, {}, false);
+        key(QEvent::KeyRelease, after, {}, false);
+        QCOMPARE(notes->heard.size(), 2);
+        key(QEvent::KeyPress, Qt::Key_W, Qt::ControlModifier, false);   // macOS tells of no end of a key under Cmd
+        QCOMPARE(w.closed.size(), 2);
+        AppView* wallet = w.open(QStringLiteral("Wallet"));
+        wallet->setFocus();
+        key(QEvent::KeyPress, after, {}, false);
+        QCOMPARE(wallet->heard.size(), 1);
+    }
+
     void notBehindASheet()
     {
         TheWindow w;
