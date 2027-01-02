@@ -2217,7 +2217,8 @@ def test():
             opened = lambda: shell_log().count(f'Successfully loaded UI app surface: "{PROBE_APP}"')
             power_goes()
             basecamp()
-            until(60, "logosd brings the app back", lambda: opened() > 0)   # each start of Basecamp begins a new log
+            there = 'Added plugin dock to WorkspaceArea: "intents_probe"'   # the window did not open it. Each start of Basecamp begins a new log
+            until(60, "logosd brings the app back", lambda: there in shell_log() and runs(PROBE_VIEW))
             back = opened()
             kill(shell_process())
             until(60, "the app comes back after the crash", lambda: opened() > back)
