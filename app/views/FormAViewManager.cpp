@@ -35,8 +35,33 @@ void FormAViewManager::channelTrampoline(void* user,
         return;
     }
     std::lock_guard<std::mutex> lock(self->m_channelMu);
-    if (self->m_takesChannels) self->m_channelHost->acceptChannelFromMemberThread(channelName, peerModule, peerInstanceId, fd);
+    if (self->m_takesChannels) self->take({channelName, peerModule, peerInstanceId, fd});
     else self->m_early.push_back({channelName, peerModule, peerInstanceId, fd});
+}
+
+void FormAViewManager::take(const EarlyChannel& c) {
+    if (!m_viewsAreNew) {
+        const QString module = QString::fromStdString(c.module), instance = QString::fromStdString(c.instance);
+        const bool shown = !m_mayBeShown || m_mayBeShown(module);
+        qInfo("FormAViewManager: the view %s (%s) was there before the window%s", c.module.c_str(), c.instance.c_str(), shown ? "" : " and is not shown");
+        if (!shown) {
+            if (c.fd >= 0) ::close(c.fd);
+            QMetaObject::invokeMethod(this, [this, module, instance] { emit viewLeftOut(module, instance); }, Qt::QueuedConnection);
+            return;
+        }
+        m_before.insert({module, instance});
+    }
+    m_channelHost->acceptChannelFromMemberThread(c.name.c_str(), c.module.c_str(), c.instance.c_str(), c.fd);
+}
+
+void FormAViewManager::nowTheViewsAreNew() {
+    std::lock_guard<std::mutex> lock(m_channelMu);
+    m_viewsAreNew = true;
+}
+
+bool FormAViewManager::wasThereBefore(const QString& moduleName, const QString& instanceId) const {
+    std::lock_guard<std::mutex> lock(m_channelMu);
+    return m_before.contains({moduleName, instanceId});
 }
 
 bool FormAViewManager::listen(QString* errorOut) {
@@ -49,7 +74,7 @@ bool FormAViewManager::listen(QString* errorOut) {
     return true;
 }
 
-bool FormAViewManager::start(QString* errorOut) {
+bool FormAViewManager::start(QString* errorOut, std::function<bool(const QString&)> mayBeShown) {
     if (m_stopped) {
         if (errorOut) *errorOut = QStringLiteral("FormAViewManager already shut down");
         return false;
@@ -107,11 +132,8 @@ bool FormAViewManager::start(QString* errorOut) {
 
     std::lock_guard<std::mutex> lock(m_channelMu);
     m_takesChannels = true;
-    for (const EarlyChannel& c : std::exchange(m_early, {})) {
-        qInfo("FormAViewManager: the view %s (%s) was there before the window", c.module.c_str(), c.instance.c_str());
-        m_before.insert({QString::fromStdString(c.module), QString::fromStdString(c.instance)});
-        m_channelHost->acceptChannelFromMemberThread(c.name.c_str(), c.module.c_str(), c.instance.c_str(), c.fd);
-    }
+    m_mayBeShown = std::move(mayBeShown);
+    for (const EarlyChannel& c : std::exchange(m_early, {})) take(c);
     return true;
 }
 

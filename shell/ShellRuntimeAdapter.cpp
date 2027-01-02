@@ -291,8 +291,9 @@ void ShellRuntimeAdapter::answerStart(bool ok, const std::vector<std::uint8_t>& 
 
 RuntimeLane::Number ShellRuntimeAdapter::stopModuleAsync(const QString& instanceId,
                                                          std::function<void(bool ok, const QString& error)> onDone,
-                                                         std::optional<std::uint64_t> onlyAt) {
-    QString modName = instanceId;
+                                                         std::optional<std::uint64_t> onlyAt,
+                                                         const QString& module) {
+    QString modName = module.isEmpty() ? instanceId : module;
     QString instId = QString::fromStdString(m_names.present(instanceId.toStdString()));
     if (auto rec = findByInstance(instanceId)) {
         if (!rec->module.isEmpty()) modName = rec->module;

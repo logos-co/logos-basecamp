@@ -144,9 +144,11 @@ public:
     void startModuleAsync(const QString& instanceId,
                           std::function<void(bool ok, const QString& error)> onDone = {});
     // With `onlyAt` it stops what the list has shown with this revision, or nothing: `error` is `kStaleRevision` then (LateStop.h).
+    // The list says whose instance it is. `module` does where the list may not have been read yet.
     RuntimeLane::Number stopModuleAsync(const QString& instanceId,
                                         std::function<void(bool ok, const QString& error)> onDone = {},
-                                        std::optional<std::uint64_t> onlyAt = std::nullopt);
+                                        std::optional<std::uint64_t> onlyAt = std::nullopt,
+                                        const QString& module = {});
     // A recovery names the revision that the list has shown. When that is too old, the list is read again, and what is there then says
     // whether it takes a recovery or a start: once, and the second answer is the answer [G1501].
     void recoverModuleAsync(const QString& instanceId,

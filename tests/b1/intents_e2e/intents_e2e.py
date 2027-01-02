@@ -2086,6 +2086,31 @@ def test():
                 assert opened() == before + 1, "it is not open under the app's own name"
             stop()
 
+    if not FORM_B:   # else no app comes back by itself
+        @step("an open app that ends the window each time comes back once; then it is closed, the person is told, and can open it")
+        def _():
+            started_again()
+            show_probe()
+            until(5, "the app's picture", lambda: person.look_for(PROBE_BLUE, 93, 40), every=0.5)
+            opened = lambda: shell_log().count(f'Successfully loaded UI app surface: "{PROBE_APP}"')
+            back = opened()
+            kill(shell_process())
+            until(60, "the app comes back", lambda: opened() > back)
+            back = opened()
+            kill(shell_process())
+            notice = until(60, "it says that the apps are closed", lambda: person.find("Apps Not Reopened"), every=0.5)[0]
+            until(20, "the app is closed", lambda: not runs(PROBE_VIEW), every=0.3)
+            time.sleep(5)
+            assert opened() == back, "it came back again"
+            person.close(notice)
+            time.sleep(1)
+            person.click(*APP_MANAGER)
+            until(15, "App Manager's page", app_managers_page, every=0.5)
+            show_probe()
+            until(5, "the app's picture", lambda: person.look_for(PROBE_BLUE, 93, 40), every=0.5)
+            gets_a_file()
+            stop()
+
     if not FORM_B:   # else the view is a part of the window's program
         @step("App Manager's page that did not come: the person presses its button again, and it is there")
         def _():

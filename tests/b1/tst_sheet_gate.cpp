@@ -6,6 +6,7 @@
 #include "dialogs/QuitFailedDialog.h"
 #include "dialogs/SheetGate.h"
 #include "lcn/ConsentPromptService.h"
+#include "lcn/AppsComeBack.h"
 #include "lcn/HiddenWindow.h"
 
 #include <QApplication>
@@ -205,6 +206,25 @@ private slots:
         QVERIFY(wasHidden(session) && wasTold(session));
         forgetHidden(session);
         QVERIFY(!wasHidden(session) && !wasTold(session));
+    }
+
+    void theAppsComeBackOnce() {
+        namespace fs = std::filesystem;
+        using namespace std::chrono_literals;
+        QTemporaryDir dir;
+        const fs::path session = dir.path().toStdU16String(), file = session / kAppsCameBackFile;
+        const auto ago = [&](std::chrono::seconds s) { fs::last_write_time(file, fs::file_time_type::clock::now() - s); };
+        QVERIFY(appsMayComeBack(session));
+        QVERIFY(!appsMayComeBack(session));
+        ago(110s);
+        QVERIFY(!appsMayComeBack(session));   // and this does not count as a time that they came
+        ago(121s);
+        QVERIFY(appsMayComeBack(session) && !appsMayComeBack(session));
+        ago(-3600s);   // the clock was set back
+        QVERIFY(appsMayComeBack(session) && !appsMayComeBack(session));
+        forgetAppsCameBack(session);
+        QVERIFY(!fs::exists(file) && appsMayComeBack(session));
+        QVERIFY(!appsMayComeBack({}) && !appsMayComeBack(session / "nowhere"));   // it cannot be written down
     }
 
     void withoutAnIconAnAppIsRefused() {

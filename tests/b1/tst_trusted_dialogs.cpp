@@ -293,6 +293,26 @@ void testAViewThatIsThereBeforeTheWindow() {
         views.push_back(comes("one_view"));
     }
     assert(host.fn == nullptr && isClosed(views.back()));
+    {   // One of them may not be shown.
+        logos::views::FormAViewManager formA(&table, nullptr, folder.path() + "/saves.cbor");
+        QStringList connected, leftOut;
+        QObject::connect(&formA, &logos::views::FormAViewManager::viewConnected, [&](const QString& view) { connected << view; });
+        QObject::connect(&formA, &logos::views::FormAViewManager::viewLeftOut, [&](const QString& view) { leftOut << view; });
+        assert(formA.listen());
+        views.push_back(comes("one_view"));
+        views.push_back(comes("other_view"));
+        assert(formA.start(nullptr, [](const QString& view) { return view == "other_view"; }));
+        assert(isClosed(views[views.size() - 2]));
+        views.push_back(comes("two_view"));   // the window was faster than core: it ran before all the same
+        assert(isClosed(views.back()));
+        assert(!formA.wasThereBefore("one_view", "one_view") && formA.wasThereBefore("other_view", "other_view"));
+        formA.nowTheViewsAreNew();
+        views.push_back(comes("one_view"));   // opened again, it is a view like any other
+        for (QDeadlineTimer wait(5000); connected.size() < 2 && !wait.hasExpired();) QApplication::processEvents(QEventLoop::AllEvents, 20);
+        connected.sort();
+        assert(connected == QStringList({"one_view", "other_view"}) && leftOut == QStringList({"one_view", "two_view"}));
+        assert(!isClosed(views.back()) && !formA.wasThereBefore("one_view", "one_view"));
+    }
     for (const int fd : views) ::close(fd);
     std::cout << "[PASS] testAViewThatIsThereBeforeTheWindow\n";
 }

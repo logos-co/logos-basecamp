@@ -1112,11 +1112,19 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
   - **An app that was open when the window's program ended comes back as the person's open app**, by the same door as a click on it. That waits until
     the installed apps are read, since the channel names a module, and so does the Runtime's list. Docked as it came, the app would be in a tab
     with the module's name, a click on the app would make a second tab, and the app could not ask for a file.
-- **Limits:** a view whose channel is lost for another reason still has no second one. That needs core or `logos-qt-host`. Of several apps that come
-  back, the one in front need not be the one from before. On macOS and Windows the views end with the window's program, and `logosd` brings back the
-  window alone: there the person opens the apps again.
+  - **They come back once.** One of them may be what the window crashed on. An app that ended the window each time did so nine times in two minutes;
+    then core started no window any more (its rule is eight tries, with a minute at most before each). So the shell writes down when they
+    came back (`AppsComeBack.h`, in the session's folder) before it takes their channels. A window that starts within two minutes of that leaves
+    the channels of all apps unread, stops their views as for a closed tab, and tells the person that the apps were not opened again and that a click in
+    the sidebar opens one. App Manager's and Package Manager's pages come as ever. A new start of Basecamp forgets it.
+- **Limits:** an app that ends the window more than two minutes after it came back comes back each time. A view whose channel is lost for another
+  reason still has no second one. That needs core or `logos-qt-host`. Of several apps that come back, the one in front need not be the one from
+  before. On macOS and Windows the views end with the window's program, and `logosd` brings back the window alone: there the person opens the apps
+  again.
 - **Verification:** `tst_trusted_dialogs` (in `b1-unit-tests`, Linux); `intents-e2e-test`: after a crash of the window's program App Manager's page
-  and the open app are in the next window under the app's own name, and the app may ask for a file. `intents-form-b-e2e-test`: App Manager's page is.
+  and the open app are in the next window under the app's own name, and the app may ask for a file; one that ends the window again is closed, the
+  person reads it, and opens it by hand. `tst_sheet_gate`: how long it is remembered. `intents-form-b-e2e-test`: App Manager's page is in the next
+  window.
 
 ### G1518: A manager's page that did not come is loaded again when the person chooses it again
 - **Kind:** IMPL · **Specs:** none.

@@ -26,6 +26,7 @@
 #include <QSet>
 #include <QString>
 
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -53,8 +54,11 @@ public:
     // and a view whose channel was closed runs on without a picture. What comes before `start()` is kept for it [G1517].
     bool listen(QString* errorOut = nullptr);
 
-    // Starts the socketless FormACompositor, sweeps stale Form A save temp files, and takes the channels.
-    bool start(QString* errorOut = nullptr);
+    // Starts the socketless FormACompositor, sweeps stale Form A save temp files, and takes the channels. Until `nowTheViewsAreNew()` each
+    // is of a view that ran already. Of these it takes the ones that `mayBeShown` allows, which is asked on any thread, one at a time. The
+    // others' are closed, unread, with `viewLeftOut`.
+    bool start(QString* errorOut = nullptr, std::function<bool(const QString& moduleName)> mayBeShown = {});
+    void nowTheViewsAreNew();
 
     // Ordered teardown (`G1109`): unregisters C2 channel handler, closes all open view channels,
     // and destroys channel host & compositor cleanly.
@@ -62,8 +66,8 @@ public:
 
     bool isRunning() const noexcept;
 
-    // The view's channel came before `start()`: it ran already when the window was made.
-    bool wasThereBefore(const QString& moduleName, const QString& instanceId) const { return m_before.contains({moduleName, instanceId}); }
+    // The view's channel came before `nowTheViewsAreNew()`: it ran already when the window was made.
+    bool wasThereBefore(const QString& moduleName, const QString& instanceId) const;
 
     void setActiveView(const QString& moduleName, const QString& instanceId);
     void clearActiveView();
@@ -87,6 +91,7 @@ signals:
     void viewDisconnected(const QString& moduleName, const QString& instanceId, const QString& reason);
     void viewUnresponsive(const QString& moduleName, const QString& instanceId);
     void viewResponsive(const QString& moduleName, const QString& instanceId);
+    void viewLeftOut(const QString& moduleName, const QString& instanceId);
 
 private:
     struct EarlyChannel {
@@ -99,6 +104,7 @@ private:
                                   const char* peerModule,
                                   const char* peerInstanceId,
                                   int fd);
+    void take(const EarlyChannel& channel);   // under `m_channelMu`
 
     const lcn_trusted_qt_host_v1_t* m_hostTable = nullptr;
     QWidget* m_parentWindow = nullptr;
@@ -106,9 +112,11 @@ private:
     bool m_channelRegistered = false;
     bool m_stopped = false;
 
-    std::mutex m_channelMu;   // the next two: channels come on the member's thread
+    mutable std::mutex m_channelMu;   // the next five: channels come on the member's thread
     bool m_takesChannels = false;
     std::vector<EarlyChannel> m_early;
+    bool m_viewsAreNew = false;
+    std::function<bool(const QString&)> m_mayBeShown;
     QSet<std::pair<QString, QString>> m_before;
 
     std::unique_ptr<::lcn::qt::embed::FormACompositor> m_compositor;

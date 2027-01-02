@@ -15,6 +15,7 @@
 #include "../app/intents/PresenterAnswer.h"
 #include "../app/interfaces/DefaultApps.h"
 #include "../app/lcn/ConsentPromptService.h"
+#include "../app/lcn/AppsComeBack.h"
 #include "../app/lcn/HiddenWindow.h"
 #include "../app/lcn/LcnCoreRuntime.h"
 #include "../app/lcn/StoreOrder.h"
@@ -1257,8 +1258,14 @@ private:
                     this, &ShellWindowController::onViewSurfaceUnmounted);
             connect(m_formA.get(), &logos::views::FormAViewManager::viewUnresponsive,
                     this, &ShellWindowController::onViewUnresponsive);
+            connect(m_formA.get(), &logos::views::FormAViewManager::viewLeftOut, this, &ShellWindowController::closeWhatIsLeftOut);
             QString formAErr;
-            if (!m_formA->start(&formAErr)) {
+            const auto mayBeShown = [this, may = std::optional<bool>()](const QString& module) mutable {
+                if (logos::builtin::isBuiltIn(appIdForModule(module, {}))) return true;
+                if (!may) may = logos::lcn::appsMayComeBack(logos::lcn::pathOf(QString::fromStdString(m_config.session_dir)));
+                return *may;
+            };
+            if (!m_formA->start(&formAErr, mayBeShown)) {
                 qCritical().noquote() << "basecamp_shell: FormAViewManager failed to start:" << formAErr;
             }
             PluginLoader::setFormASurfaceFactory([this](QObject* parent) -> logos::views::IViewSurfaceHost* {
@@ -1831,6 +1838,9 @@ private:
     void openWhatRanOn() {
         MainUIBackend* backend = m_window ? m_window->backend() : nullptr;
         if (!backend || !backend->dependencyDataReady()) return;
+#if defined(__linux__) && !defined(LOGOS_LINUX_FORM_B)
+        if (m_formA) m_formA->nowTheViewsAreNew();   // no app is opened before the installed ones are read
+#endif
         QStringList apps;
         for (const auto& [key, view] : m_mountedViews) {
             if (!m_ranOn.remove(key) || m_claimedViews.contains(key)) continue;
@@ -1839,6 +1849,15 @@ private:
             else apps << app;
         }
         for (const QString& app : apps) backend->loadUiModule(app);
+    }
+
+    // An app that came back to a window that soon ended too (AppsComeBack.h). It is closed, as by the person.
+    void closeWhatIsLeftOut(const QString& moduleName, const QString& instanceId) {
+        if (m_runtime) m_runtime->stopModuleAsync(instanceId, {}, std::nullopt, moduleName);
+        if (!m_window || !m_window->backend() || std::exchange(m_toldOfLeftOut, true)) return;
+        emit m_window->backend()->startupNoticeRequested(
+            QStringLiteral("Logos Basecamp — Apps Not Reopened"), QStringLiteral("Your open apps were closed"),
+            QStringLiteral("This window stopped twice in a short time, so your apps were not opened again. To open one, click it in the sidebar."));
     }
 
     void onViewUnresponsive(const QString& moduleName, const QString& instanceId) {
@@ -1923,6 +1942,7 @@ private:
     std::map<QString, QString> m_instanceAppIds;
     QSet<QString> m_claimedViews;
     QSet<QString> m_ranOn;   // mounted, and not open as an app yet
+    bool m_toldOfLeftOut = false;
     QStringList m_lastKnownInstances;
 };
 
