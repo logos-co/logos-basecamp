@@ -31,7 +31,6 @@
 #include <QShortcut>
 #include <QShowEvent>
 #include <QPainter>
-#include <QStyle>
 #include <QTabBar>
 #include <QTimer>
 #include <QToolButton>
@@ -46,6 +45,25 @@ QQuickWidget* appQuickWidget(QWidget* w)
     if (auto* qw = qobject_cast<QQuickWidget*>(w)) return qw;
     return w ? w->findChild<QQuickWidget*>(QString(), Qt::FindDirectChildrenOnly) : nullptr;
 }
+
+// The cross that closes a tab, in the theme's colour: the style's own picture of one is black on some systems.
+class TabCross : public QToolButton {
+public:
+    using QToolButton::QToolButton;
+
+protected:
+    void paintEvent(QPaintEvent* event) override
+    {
+        QToolButton::paintEvent(event);
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(QPen(ThemeColours::color(underMouse() ? "text" : "textSecondary"), 1.5, Qt::SolidLine, Qt::RoundCap));
+        const qreal inset = width() * 0.3;
+        const QRectF cross = QRectF(rect()).adjusted(inset, inset, -inset, -inset);
+        painter.drawLine(cross.topLeft(), cross.bottomRight());
+        painter.drawLine(cross.topRight(), cross.bottomLeft());
+    }
+};
 
 class ZeroTitleWidget : public QWidget {
 public:
@@ -827,10 +845,8 @@ void WorkspaceArea::installTabBarCloseButtons(QTabBar* tabBar)
     for (int i = 0; i < tabBar->count(); ++i) {
         if (isTabOf(m_welcomeDock, tabBar, i) || isTabOf(m_tabBarSpacer, tabBar, i)) continue;
         if (tabBar->tabButton(i, closeSide)) continue;
-        auto* btn = new QToolButton(tabBar);
-        btn->setIcon(qApp->style()->standardIcon(QStyle::SP_TitleBarCloseButton));
+        auto* btn = new TabCross(tabBar);
         const int closeSize = ThemeColours::metric("size.iconXSmall");
-        btn->setIconSize(QSize(closeSize, closeSize));
         btn->setFixedSize(closeSize, closeSize);
         btn->setCursor(Qt::PointingHandCursor);
         ThemeColours::bind(btn, [btn, closeSize] {
@@ -847,9 +863,9 @@ void WorkspaceArea::installTabBarCloseButtons(QTabBar* tabBar)
                 }
             }
         });
-        btn->setVisible(false);  // hover-show only
         btn->installEventFilter(this);
-        tabBar->setTabButton(i, closeSide, btn);
+        tabBar->setTabButton(i, closeSide, btn);   // which shows it
+        btn->setVisible(false);                    // hover-show only
     }
     tabBar->setMouseTracking(true);
     hideSpacerTab(tabBar);

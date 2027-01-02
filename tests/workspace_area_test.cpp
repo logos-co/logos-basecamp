@@ -761,6 +761,53 @@ private slots:
         }
     }
 
+    // A tab's cross is there under the mouse alone, and in a colour that a person can see: on Windows the style's own cross was
+    // black on dark grey, and every tab showed one.
+    void aTabsCrossShowsUnderTheMouse()
+    {
+        QObject backend;
+        WorkspaceArea ws(&backend);
+        ws.resize(1100, 600);
+        ws.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&ws));
+        for (const char* n : {"Alpha", "Bravo", "Charlie"})
+            ws.addPluginDock(makePluginWidget(n), n);
+        processDeferred();
+        QTabBar* bar = tabBarOf(ws);
+        QVERIFY(bar);
+        const auto crosses = [bar] {
+            QStringList on;
+            for (int i = 0; i < bar->count(); ++i)
+                if (QWidget* cross = bar->tabButton(i, QTabBar::LeftSide); cross && cross->isVisible()) on << bar->tabText(i);
+            return on;
+        };
+        QCOMPARE(crosses(), QStringList());
+
+        const int bravo = tabIndexFor(bar, "Bravo");
+        QTest::mouseMove(bar, bar->tabRect(bravo).center());
+        processDeferred();
+        QCOMPARE(crosses(), QStringList{"Bravo"});
+
+        const QColor mark = Logos::ThemeStore::instance()->color(QStringLiteral("textSecondary"));
+        const QImage tab = bar->grab(bar->tabButton(bravo, QTabBar::LeftSide)->geometry()).toImage();
+        int seen = 0;
+        for (int y = 0; y < tab.height(); ++y)
+            for (int x = 0; x < tab.width(); ++x)
+                seen += qAbs(tab.pixelColor(x, y).lightness() - mark.lightness()) < 30;
+        QVERIFY2(seen >= 8, qPrintable(QStringLiteral("%1 points of the cross have its colour").arg(seen)));
+
+        QEvent leave(QEvent::Leave);
+        QCoreApplication::sendEvent(bar, &leave);
+        QCOMPARE(crosses(), QStringList());
+
+        // An app that is opened later, and one that is closed, bring none of them back.
+        ws.addPluginDock(makePluginWidget("Delta"), "Delta");
+        processDeferred();
+        ws.removePluginDock("Alpha");
+        processDeferred();
+        QCOMPARE(crosses(), QStringList());
+    }
+
     // Only the docks' tab bar is Basecamp's to style and place: an app's own
     // tab bar keeps its look and place.
     void anAppsOwnTabBarIsLeftAlone()
