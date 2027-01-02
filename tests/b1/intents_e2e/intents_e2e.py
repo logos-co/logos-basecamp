@@ -600,6 +600,7 @@ def settled(manager, name):
 
 INSTALL, UNINSTALL = "ed7b58", "fb3748"   # the design system's `primary`, a button's, and `error`, the words "Uninstall"
 WORKSPACE, SETTINGS = (48, 125), (48, 765)   # the sidebar's first button and its last one
+APP_MANAGER = (48, 653)
 DASHBOARD, APPS_INSPECTOR, MODULE_INSPECTOR = (180, 198), (194, 238), (201, 278)   # the first of the settings' sections
 DETAILS = 834, 600                        # where the details have their buttons: right of the list, and at the bottom
 PACKAGE_UNINSTALL = 1183, 745             # Package Manager's, which has no colour of its own
@@ -863,6 +864,11 @@ def file_dialogs():
     return person.find(PROBE_VIEW + ".* Open file")
 
 
+def app_managers_page():
+    """The line under "All", the first of its tabs, where the page is on the screen."""
+    return person.look_for(INSTALL, 100, 150)
+
+
 def secret_questions():
     """Basecamp's own window that asks for a secret on behalf of an app."""
     return person.find(MAIN_WINDOW + " .* Enter password")
@@ -930,6 +936,8 @@ def step(name):
             print(f"   {type(e).__name__}, line {[f.lineno for f in traceback.extract_tb(e.__traceback__) if f.name == '_'][-1]}: {e}")
             print("".join(f"   {l}\n" for l in shell_log().splitlines() if "ended unexpectedly" in l), end="")
             pictures(name)
+            if all(before for _, before in results):   # the later ones may come from this one, and its session's log is not the last one's
+                print_log("the log at the first step that failed")
         results.append((name, ok))
         if WINDOWS and ok:
             person.picture(os.path.join(WORK, f"step-{len(results):02}.png"))
@@ -990,6 +998,12 @@ def archive_of(view):
 def shell_log():
     return "".join(open(os.path.join(d, f), encoding="utf-8", errors="replace").read()
                    for d, _, files in os.walk(SESS + "/logs") for f in files)
+
+
+def print_log(what):
+    print(f"--- {what} ---")
+    for line in [x for x in shell_log().splitlines() if ": exit 0" not in x][-250:]:
+        print(line[:400])
 
 
 def files_below(folder, *names):
@@ -2107,9 +2121,7 @@ def main():
         test()
     finally:
         if any(not ok for _, ok in results) or not results:
-            print("--- the session's logs ---")
-            for line in [x for x in shell_log().splitlines() if ": exit 0" not in x][-250:]:
-                print(line[:400])
+            print_log("the session's logs")
         if os.path.exists(CONFIG):
             ctl("daemon", "stop", "--wait", timeout=60)
         person.end()
