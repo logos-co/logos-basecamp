@@ -171,7 +171,15 @@ def program_of(pid):
     if WINDOWS:
         file = run("powershell", "-NoProfile", "-Command", f"(Get-Process -Id {int(pid)}).Path", capture_output=True).stdout.strip()
         return file.rsplit("\\", 1)[-1].removesuffix(".exe")
-    return os.path.basename(os.readlink(f"/proc/{pid}/exe"))
+    return os.path.basename(file_of(pid))
+
+
+def file_of(pid):
+    """The program's file that a process runs on Linux, and nothing once it has ended: that can be at any moment."""
+    try:
+        return os.readlink(f"/proc/{pid}/exe")
+    except OSError:
+        return ""
 
 
 def pids_of(name):
@@ -180,8 +188,7 @@ def pids_of(name):
         found = run("powershell", "-NoProfile", "-Command",
                     f"Get-Process {name} -ErrorAction SilentlyContinue | Where-Object {{ $_.Path -like '{APP}\\*' }} | ForEach-Object Id", capture_output=True)
         return [int(p) for p in found.stdout.split()]
-    return [int(p) for p in os.listdir("/proc") if p.isdigit() and os.path.exists(f"/proc/{p}/exe")
-            and os.readlink(f"/proc/{p}/exe") == f"{APP}/bin/{name}"]
+    return [int(p) for p in os.listdir("/proc") if p.isdigit() and file_of(p) == f"{APP}/bin/{name}"]
 
 
 def kill(pid):
@@ -1219,8 +1226,7 @@ def use_catalog(file):
 def power_goes():
     """Everything of Basecamp's ends at once, logosd first: it would start the window again."""
     def all_of_it():
-        return [int(p) for p in os.listdir("/proc") if p.isdigit() and os.path.exists(f"/proc/{p}/exe")
-                and os.readlink(f"/proc/{p}/exe").startswith(APP + "/")]
+        return [int(p) for p in os.listdir("/proc") if p.isdigit() and file_of(p).startswith(APP + "/")]
     for pid in pids_of("logosd") + all_of_it():
         with contextlib.suppress(ProcessLookupError):
             os.kill(pid, signal.SIGKILL)
@@ -1805,6 +1811,8 @@ def test():
                 until(2, "its view is to end", lambda: shipped_state() == "stopping")
                 waits = f"basecamp_shell: {SHIPPED} waits a moment"
                 before = shell_log().count(waits)
+                of_a_removed_app = lambda: len(re.findall("basecamp_shell: start_module failed .*: not authorised", shell_log()))
+                were = of_a_removed_app()
                 link("basecamp://app/" + SHIPPED)
                 until(5, "Basecamp waits for the view's end", lambda: shell_log().count(waits) > before)
                 ask(PACKAGES, "request_uninstall", SHIPPED, "Uninstall")
@@ -1814,7 +1822,7 @@ def test():
                 goes_on.join()
                 until(30, SHIPPED + " is gone", lambda: shipped_state() is None, every=0.3)
                 time.sleep(2)
-                assert shell_log().count(waits) == tries, "it is still tried"
+                assert shell_log().count(waits) == tries and of_a_removed_app() == were, "it is still tried"   # the sheet about it comes half a minute later
                 assert not person.find("Couldn.t Load App"), "a notice about an app that was uninstalled"
                 gets_a_file()
 
@@ -2216,9 +2224,19 @@ def test():
             until(5, "the app's picture", lambda: person.look_for(PROBE_BLUE, 93, 40), every=0.5)
             opened = lambda: shell_log().count(f'Successfully loaded UI app surface: "{PROBE_APP}"')
             power_goes()
-            basecamp()
-            there = 'Added plugin dock to WorkspaceArea: "intents_probe"'   # the window did not open it. Each start of Basecamp begins a new log
-            until(60, "logosd brings the app back", lambda: there in shell_log() and runs(PROBE_VIEW))
+            start = threading.Thread(target=basecamp)
+            start.start()
+            window = until(60, "the window's process", lambda: pids_of("lcn-qt-host"), every=0.05)[0]
+            until(30, "it has begun", lambda: "LcnCoreRuntime: NON-PRODUCTION" in shell_log(), every=0.01)
+            os.kill(window, signal.SIGSTOP)   # else it is chance whether the app is there before the window looks who is
+            try:
+                until(60, "logosd starts the app's view", lambda: f"Sandbox configured for plugin={PROBE_VIEW}" in shell_log())
+                time.sleep(2)
+            finally:
+                os.kill(window, signal.SIGCONT)
+            start.join()
+            until(30, "the app is open again", lambda: opened() > 0)   # each start of Basecamp begins a new log
+            assert re.search(rf"the view {PROBE_VIEW} .* was there before the window", shell_log()), "the window was there first"
             back = opened()
             kill(shell_process())
             until(60, "the app comes back after the crash", lambda: opened() > back)
