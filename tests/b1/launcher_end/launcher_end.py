@@ -29,6 +29,8 @@ env = {k: v for k, v in os.environ.items()
 env.update(HOME=os.path.join(WORK, "home"), QT_QPA_PLATFORM="offscreen", LOGOS_NO_SCHEME_REGISTER="1",
            XDG_RUNTIME_DIR=os.path.join(WORK, "run"))
 results = []
+left_out = []   # the steps that are not for this system or this package, each with the reason
+why_not = []    # the reasons of the blocks that one is in
 
 # logosctl, as the launcher runs it: a command that has the word of HOLD waits HOLD_S first, one that has
 # the word of AFTER waits when it is done, one that has the word of REFUSE fails, and one that has the word of ENDED says what logosctl
@@ -201,9 +203,22 @@ class Start:
         return open(LAUNCHER_LOG).read().strip().replace("\n", " | ")
 
 
+@contextlib.contextmanager
+def only(here, why):
+    """The steps of this block are for some systems or some packages. Elsewhere each says that it is left out, and why."""
+    why_not.extend([] if here else [why])
+    yield
+    if not here:
+        why_not.pop()
+
+
 def step(name):
     def wrap(f):
         print(f"== {name}", flush=True)
+        if why_not:
+            left_out.append((name, why_not[0]))
+            print(f"   left out: {why_not[0]}", flush=True)
+            return
         session = Session(f"s{len(results)}")
         try:
             f(session)
@@ -508,7 +523,9 @@ def main(test):
     os.chmod(CTL, 0o755)
     test()
     failed = [name for name, ok in results if not ok]
-    print(f"{len(results) - len(failed)} of {len(results)} steps passed")
+    print(f"{len(results) - len(failed)} of {len(results)} steps passed, {len(left_out)} left out" + (":" if left_out else ""))
+    for name, why in left_out:
+        print(f"   left out: {name}: {why}")
     for name in failed:
         print("FAILED:", name)
     return 1 if failed or not results else 0

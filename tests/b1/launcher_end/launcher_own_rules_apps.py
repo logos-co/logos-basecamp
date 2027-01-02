@@ -6,6 +6,7 @@ window's own program; `b3sum` is needed.
 
 import contextlib
 import glob
+import itertools
 import json
 import os
 import re
@@ -17,7 +18,7 @@ import threading
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from launcher_end import APP, PACKAGE, env, main, processes, step, tree, until   # noqa: E402
+from launcher_end import APP, PACKAGE, env, main, only, processes, step, tree, until   # noqa: E402
 from launcher_own_rules import path, refused, told, write   # noqa: E402
 from launcher_renew import LINK_META, configuration, instances, logged, modules, package, result, running, starts   # noqa: E402
 
@@ -381,8 +382,8 @@ def test():
 
     # In the window the app is open, and nobody has clicked it there. Whoever came first, and however late the window hears of the new
     # version, its tab goes with the version that it shows, so that the next click is a start and the rule is asked.
-    for comes in (app_is_first, app_is_started) if VIEWS_RUN_ALONE else (app_is_started,):
-        for late in (False, True):
+    for comes, late in itertools.product((app_is_first, app_is_started), (False, True)):
+        with only(VIEWS_RUN_ALONE or comes is app_is_started, "no app comes back by itself there"):
             @step("a deny on an app's own contract: an open app that is installed anew is held back. "
                   + ("The app was there before the window had its list" if comes is app_is_first else "It was started by command")
                   + (", and the window hears of the new version when it is there" if late else ""))
@@ -588,20 +589,18 @@ def test():
             with running(session, APP):
                 remove(session, FIRST)
 
-    @step("an app that is new to the window opens in the running one [G1477]")
-    def _(session):
-        prepared(session)
-        with running(session, APP):
-            def window():
-                return next((g for g in result(session, "group", "ls")["groups"] if g["name"] == "ui"), None)
-            if not window():
-                print("   no app shares the window's program in this package")
-                return
-            host = window()["host_pid"]
-            install(session, FIRST)
-            opens(session)
-            assert window()["host_alive"] and window()["host_pid"] == host, window()
-            assert shell_said(session, NAME + " opens after a restart of the window") == 0, "the notice"
+    with only(not VIEWS_RUN_ALONE, "each view has a process of its own, so no app is new to the window"):
+        @step("an app that is new to the window opens in the running one [G1477]")
+        def _(session):
+            prepared(session)
+            with running(session, APP):
+                def window():
+                    return next((g for g in result(session, "group", "ls")["groups"] if g["name"] == "ui"), None)
+                host = window()["host_pid"]
+                install(session, FIRST)
+                opens(session)
+                assert window()["host_alive"] and window()["host_pid"] == host, window()
+                assert shell_said(session, NAME + " opens after a restart of the window") == 0, "the notice"
 
     @step("logosd answers the window's first question after more than 10 s: the installed app opens in the same window")
     def _(session):

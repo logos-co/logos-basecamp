@@ -5,6 +5,7 @@ nix/launcher-end-test.nix, and by hand where a build sandbox has no `ps`; `b3sum
 
 import contextlib
 import glob
+import itertools
 import json
 import os
 import re
@@ -14,7 +15,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from launcher_end import APP, HELD, WORK, Session, main, step, until, window_into   # noqa: E402
+from launcher_end import APP, HELD, WORK, Session, main, only, step, until, window_into   # noqa: E402
 
 LINK_META = "/share/logos-basecamp/contracts/basecamp_shell_link_meta.json"
 BUILT_INS = ("shell", "intents", "local_store", "https_fetch")
@@ -370,13 +371,9 @@ def test():
                 return at, before
         raise AssertionError("twenty starts, and none ended at this moment")
 
-    ends = [(before_set, False), (after_set, True), (as_logosd_starts, True), (once_logosd_answers, True)]
-    if MOVES_AGAIN_UNRUN:
-        ends.append((with_states_moved_and_unrun, True))
-    else:
-        print("== an update that ends with states moved and unrun: skipped, N-1 of the core's next round")
-    for end, wrote in ends:
-        for then, app in (("the same package", 2), ("the one before it", 1), ("a third one", 3)):
+    ends = (before_set, False), (after_set, True), (as_logosd_starts, True), (once_logosd_answers, True), (with_states_moved_and_unrun, True)
+    for (end, wrote), (then, app) in itertools.product(ends, (("the same package", 2), ("the one before it", 1), ("a third one", 3))):
+        with only(MOVES_AGAIN_UNRUN or end is not with_states_moved_and_unrun, "the locked core cannot move a state twice"):
             @step(f"an update that ends {end.__name__.replace('_', ' ')}, then a start of {then}")
             def _(session, end=end, wrote=wrote, then=app):
                 session, before = ended(session, end)

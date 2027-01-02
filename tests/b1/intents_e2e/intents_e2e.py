@@ -63,6 +63,8 @@ env.update(HOME=os.path.join(WORK, "home"), LOGOS_NO_SCHEME_REGISTER="1", QML_IM
 if not WINDOWS:
     env["QT_QPA_PLATFORM"] = "xcb"
 results = []
+left_out = []   # the steps that are not for this system or this form of Basecamp, each with the reason
+why_not = []    # the reasons of the blocks that one is in
 
 
 # ── CBOR, as much as the daemon's configuration has ─────────────────────────
@@ -938,9 +940,22 @@ def probe_instance():
 
 # ── steps ───────────────────────────────────────────────────────────────────
 
+@contextlib.contextmanager
+def only(here, why):
+    """The steps of this block are for some systems or for one form of Basecamp. Elsewhere each says that it is left out, and why."""
+    why_not.extend([] if here else [why])
+    yield
+    if not here:
+        why_not.pop()
+
+
 def step(name):
     def wrap(f):
         print(f"== {name}", flush=True)
+        if why_not:
+            left_out.append((name, why_not[0]))
+            print(f"   left out: {why_not[0]}", flush=True)
+            return
         start = time.monotonic()
         try:
             f()
@@ -1304,7 +1319,7 @@ def test():
         print(f"   held back for {time.monotonic() - window:.1f} s")
         must("module", "start", "intents_module", "--instance", "intents")
 
-    if WINDOWS:
+    with only(WINDOWS, "only the catalogue for Windows has such a package"):
         @step("a package that has nothing for Windows is refused without a sheet, and its row says so from then on")
         def _():
             # The catalogue names no systems, so nobody knows it before the package is looked into.
@@ -1388,7 +1403,7 @@ def test():
     def _():
         starts_again(SHIPPED_VIEW)
 
-    if not FORM_B:   # else the view is a part of the window's process
+    with only(not FORM_B, "the view is a part of the window's process there"):
         @step("a view that is stopped and started while the window is busy stays")
         def _():
             time.sleep(3)   # the window has it, and knows by which start it runs
@@ -1422,7 +1437,7 @@ def test():
         behind_the_first_page(SHIPPED_VIEW)
         assert runs(SHIPPED_VIEW) and "its tab is closed" not in shell_log(), "the open app went with a change of the list"
 
-    if FORM_B and not WINDOWS:   # Python has no AF_UNIX there, so nobody can change the daemon's answer
+    with only(FORM_B, "each view has a process of its own, so no app needs another window"), only(not WINDOWS, "Python has no AF_UNIX there, so nobody can change what logosd answers"):
         @step("an app that the running window cannot take: \"Not now\" changes nothing, \"Restart window\" opens it")
         def _():
             opens_after_a_restart()
@@ -1548,7 +1563,7 @@ def test():
             uninstall(PROBE_APP)
             assert not there(), there()
 
-    if not WINDOWS:   # the person has no mouse there
+    with only(not WINDOWS, "it needs the mouse"):
         @step("App Manager's page: Install in an app's details, and once it is there Uninstall in the same details")
         def _():
             show_apps()
@@ -1622,7 +1637,7 @@ def test():
         assert [code for _, code in web.asked if code in (200, 206)], web.asked
         # It goes on answering: after the next start App Manager looks into the packages again.
 
-    if WINDOWS:
+    with only(WINDOWS, "which program may come in front is a rule of Windows' own"):
         @step("Basecamp comes in front of the window that it is started from: at a start, when it runs already, and out of the taskbar")
         def _():
             stop()
@@ -1639,7 +1654,7 @@ def test():
         if FORM_B:
             assert window_group()["host_pid"] == host and not sheets(RESTART), window_group()
 
-    if FORM_B:
+    with only(FORM_B, "each view has a process of its own, so no app is left to the next window"):
         @step("logosd starts the window again: the old program ends, and the new one opens the app that was left to it")
         def _():
             old = window_group()["host_pid"]
@@ -1689,7 +1704,7 @@ def test():
         person.close(until(5, "a dialog once it is in front", file_dialogs)[0])
         assert file_answer(asked) == "CANCELLED"
 
-    if not WINDOWS:   # it needs the mouse
+    with only(not WINDOWS, "it needs the mouse"):
         def other_layout():
             person.press(person.find(MAIN_WINDOW)[0], ["ctrl+shift+l"])
             time.sleep(1)
@@ -1720,7 +1735,7 @@ def test():
             other_layout()
             gets_a_file()
 
-        if not FORM_B:   # else the view is a part of the window's process, and ends as fast as that goes on
+        with only(not FORM_B, "the view is a part of the window's process there, and ends as fast as that goes on"):
             @step("an app that is opened again while its view still ends, two seconds after the X: it opens")
             def _():
                 must("module", "stop", PROBE_VIEW)
@@ -1763,7 +1778,7 @@ def test():
             time.sleep(1)
             gets_a_file()   # the other one is in front, and was not closed
 
-    if WINDOWS:   # without the mouse
+    with only(WINDOWS, "the one before has it, with the mouse"):
         @step("Ctrl+W and Ctrl+F4 close the app in front, and nothing on a manager's page")
         def _():
             for key in "ctrl+w", "ctrl+F4":
@@ -1803,7 +1818,7 @@ def test():
             person.close(notice)
         gets_a_file()
 
-    if not WINDOWS:   # it needs the mouse
+    with only(not WINDOWS, "it needs the mouse"):
         @step("somebody who comes back from a manager's page has the app of the front tab in front again")
         def _():
             show_probe()
@@ -1814,7 +1829,7 @@ def test():
             time.sleep(1)
             gets_a_file()
 
-        if not FORM_B:   # else the view is a part of the window's process
+        with only(not FORM_B, "the view is a part of the window's process there"):
             @step("an app that is uninstalled while it opens again and its view of before still ends: it is gone, and nothing opens it any more")
             def _():
                 install(SHIPPED)
@@ -1875,8 +1890,7 @@ def test():
         show_probe()
         answer_it()
 
-    if WINDOWS:
-        # On Linux and macOS launcher_own_rules_apps.py has this, and more of it.
+    with only(WINDOWS, "launcher_own_rules_apps.py has this, and more of it"):
         @step("a rule against an app: a version with another contract waits for a restart, and then the rule is for that contract too")
         def _():
             def denied():
@@ -1915,7 +1929,7 @@ def test():
             started_again()
             assert not denied(), denied()
 
-    if not WINDOWS:   # it needs the mouse
+    with only(not WINDOWS, "it needs the mouse"):
         @step("a logosd that stands still: the window goes on for whoever clicks in it")
         def _():
             def alike(one, other):
@@ -1977,7 +1991,7 @@ def test():
             until(5, "the window is back", main_window)
         assert shell_process() == process, "another window"
 
-    if not WINDOWS:   # Windows has no such key
+    with only(not WINDOWS, "Windows has no such key"):
         @step("Ctrl+Q ends Basecamp")
         def _():
             window, start = with_window(), time.monotonic()
@@ -2044,7 +2058,7 @@ def test():
         answer("Install", "no")
         assert settled(APPS, SHIPPED)[0] in (3, 4), row(APPS, SHIPPED)
 
-    if WINDOWS:   # the icon and its message are Windows' own: a person looks at them
+    with only(WINDOWS, "two others have it, with the icon and without one"):
         @step("a hidden window: what apps ask waits, and comes one after another once the window is back")
         def _():
             with_window()
@@ -2067,7 +2081,7 @@ def test():
             basecamp()
             says_no()
 
-    if not WINDOWS:   # Windows has always a place for the icon
+    with only(not WINDOWS, "the icon and its message are Windows' own: a person looks at them, and there is always a place for it"):
         @step("a hidden window and no icon: an app that asks is told to open the window, and nothing comes on the screen")
         def _():
             with_window()
@@ -2178,7 +2192,7 @@ def test():
             basecamp()
             until(5, "the window is back", main_window)
 
-    if not WINDOWS:   # there a person has to look: the icon is Windows' own business
+    with only(not WINDOWS, "the icon is Windows' own: a person looks at it"):
         @step("an icon in the desktop's panel: a click on it brings a hidden window back, and so does a double click; its Quit ends Basecamp")
         def _():
             with_window()
@@ -2212,7 +2226,7 @@ def test():
         stop()
         assert "ended unexpectedly" not in shell_log()
 
-    if not WINDOWS:   # it looks at the screen
+    with only(not WINDOWS, "it looks at the screen"):
         @step("the window crashes: App Manager's page is in the next one, and so is the open app where its view ran on")
         def _():
             started_again()
@@ -2253,56 +2267,57 @@ def test():
         until(30, "its tab", tabs, every=0.5)
         if not WINDOWS:   # it looks at the screen
             until(5, "the app's picture", lambda: person.look_for(PROBE_BLUE, 93, 40), every=0.5)
-            gets_a_file()
+        gets_a_file()
         show_probe()
         assert tabs() == [PROBE_APP]
         stop()
 
-    for app_first in (True, False) if not FORM_B else ():   # else no app comes back by itself
-        @step("after a power cut logosd brings the open app back with the window; that was no crash, and after the first one the app comes back too. "
-              + ("The app is there before the window has the list of apps" if app_first else "The window has the list of apps before the app is there"))
-        def _():
-            started_again()
-            show_probe()
-            until(5, "the app's picture", lambda: person.look_for(PROBE_BLUE, 93, 40), every=0.5)
-            opened = lambda: shell_log().count(f'Successfully loaded UI app surface: "{PROBE_APP}"')
-            power_goes()
-            start = threading.Thread(target=basecamp)
-            start.start()
-            held = set()
-            try:   # else it is chance who is first
-                if app_first:
-                    window = until(60, "the window's process", lambda: pids_of("lcn-qt-host"), every=0.05)[0]
-                    until(30, "it has begun", lambda: "LcnCoreRuntime: NON-PRODUCTION" in shell_log(), every=0.01)
-                    os.kill(window, signal.SIGSTOP)
-                    held.add(window)
-                    until(60, "logosd starts the app's view", lambda: f"Sandbox configured for plugin={PROBE_VIEW}" in shell_log())
-                    time.sleep(2)
-                else:
-                    def has_the_list():
-                        for view in set(pids_of("lcn-qt-view-host")) - held:
-                            os.kill(view, signal.SIGSTOP)
-                            held.add(view)
-                        return "the installed apps are read" in shell_log()
-                    until(90, "the window has the list", has_the_list, every=0.02)
-            finally:
-                for pid in held:
-                    os.kill(pid, signal.SIGCONT)
-            start.join()
-            until(30, "the app is open again", lambda: opened() > 0)
-            waited = re.search(rf"until the installed apps are read, these views wait: .*{PROBE_VIEW}", shell_log())
-            assert bool(waited) == app_first, waited
-            assert tabs() == [PROBE_APP]
-            until(5, "the app's picture", lambda: person.look_for(PROBE_BLUE, 93, 40), every=0.5)
-            gets_a_file()
-            back = opened()
-            kill(shell_process())
-            until(60, "the app comes back after the crash", lambda: opened() > back)
-            assert not person.find("Apps Not Reopened")
-            assert os.stat(SESS + "/apps-came-back").st_mode & 0o777 == 0o600, "others may read or write it"
-            stop_after_crashes()
+    for app_first in True, False:
+        with only(not FORM_B, "no app comes back by itself there"):
+            @step("after a power cut logosd brings the open app back with the window; that was no crash, and after the first one the app comes back too. "
+                  + ("The app is there before the window has the list of apps" if app_first else "The window has the list of apps before the app is there"))
+            def _():
+                started_again()
+                show_probe()
+                until(5, "the app's picture", lambda: person.look_for(PROBE_BLUE, 93, 40), every=0.5)
+                opened = lambda: shell_log().count(f'Successfully loaded UI app surface: "{PROBE_APP}"')
+                power_goes()
+                start = threading.Thread(target=basecamp)
+                start.start()
+                held = set()
+                try:   # else it is chance who is first
+                    if app_first:
+                        window = until(60, "the window's process", lambda: pids_of("lcn-qt-host"), every=0.05)[0]
+                        until(30, "it has begun", lambda: "LcnCoreRuntime: NON-PRODUCTION" in shell_log(), every=0.01)
+                        os.kill(window, signal.SIGSTOP)
+                        held.add(window)
+                        until(60, "logosd starts the app's view", lambda: f"Sandbox configured for plugin={PROBE_VIEW}" in shell_log())
+                        time.sleep(2)
+                    else:
+                        def has_the_list():
+                            for view in set(pids_of("lcn-qt-view-host")) - held:
+                                os.kill(view, signal.SIGSTOP)
+                                held.add(view)
+                            return "the installed apps are read" in shell_log()
+                        until(90, "the window has the list", has_the_list, every=0.02)
+                finally:
+                    for pid in held:
+                        os.kill(pid, signal.SIGCONT)
+                start.join()
+                until(30, "the app is open again", lambda: opened() > 0)
+                waited = re.search(rf"until the installed apps are read, these views wait: .*{PROBE_VIEW}", shell_log())
+                assert bool(waited) == app_first, waited
+                assert tabs() == [PROBE_APP]
+                until(5, "the app's picture", lambda: person.look_for(PROBE_BLUE, 93, 40), every=0.5)
+                gets_a_file()
+                back = opened()
+                kill(shell_process())
+                until(60, "the app comes back after the crash", lambda: opened() > back)
+                assert not person.find("Apps Not Reopened")
+                assert os.stat(SESS + "/apps-came-back").st_mode & 0o777 == 0o600, "others may read or write it"
+                stop_after_crashes()
 
-    if not FORM_B:
+    with only(not FORM_B, "no app comes back by itself there"):
         @step("an open app that ends the window each time comes back once; then it is closed, the person is told, and can open it")
         def _():
             started_again()
@@ -2327,7 +2342,7 @@ def test():
             gets_a_file()
             stop_after_crashes()
 
-    if not FORM_B:   # else the view is a part of the window's program
+    with only(not FORM_B, "the view is a part of the window's process there, and has no program that could be away"):
         @step("App Manager's page that did not come: the person presses its button again, and it is there")
         def _():
             started_again()
@@ -2349,7 +2364,7 @@ def test():
             until(20, "App Manager's page", app_managers_page, every=0.5)
             stop()
 
-    if FORM_B:   # by a link, which Windows takes without a screen
+    with only(FORM_B, "the one before has it, with the mouse"):
         @step("App Manager's page that did not come: it is chosen again, and it is there")
         def _():
             started_again()
@@ -2387,7 +2402,7 @@ def test():
         until(5, "the window is back", main_window)
         stop()
 
-    if not WINDOWS:   # Python has no AF_UNIX there
+    with only(not WINDOWS, "Python has no AF_UNIX there, so nobody can change what logosd answers"):
         @step("a Quit before logosd's first answer: once it has failed the window takes the answer, and \"Try again\" ends Basecamp")
         def _():
             started_again()
@@ -2417,7 +2432,7 @@ def test():
             ended_in_order(started_again)
             stop()
 
-    if WINDOWS:
+    with only(WINDOWS, "no other system has such a limit"):
         @step("Basecamp has not used up the 16 precise timers that Windows gives a process: a sheet's wait before a yes needs one")
         def _():
             look_for_refused_timers()
@@ -2437,7 +2452,9 @@ def main():
             ctl("daemon", "stop", "--wait", timeout=60)
         person.end()
     failed = [name for name, ok in results if not ok]
-    print(f"{len(results) - len(failed)} of {len(results)} steps passed")
+    print(f"{len(results) - len(failed)} of {len(results)} steps passed, {len(left_out)} left out" + (":" if left_out else ""))
+    for name, why in left_out:
+        print(f"   left out: {name}: {why}")
     for name in failed:
         print("FAILED:", name)
     return 1 if failed or not results else 0

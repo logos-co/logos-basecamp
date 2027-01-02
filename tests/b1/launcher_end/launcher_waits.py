@@ -11,7 +11,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from launcher_end import APP, WORK, SHELL_HOST, HELD, Start, main, processes, step, until   # noqa: E402
+from launcher_end import APP, WORK, SHELL_HOST, HELD, Start, main, only, processes, step, until   # noqa: E402
 
 GO = os.path.join(WORK, "go")       # what is held goes on once it is there
 SHOWN = os.path.join(WORK, "shown")  # what the launcher's window says; each window adds a line at its end
@@ -219,9 +219,11 @@ def test():
         session.ctl("daemon", "stop", "--wait")
         session.nothing_left()
 
-    if sys.platform != "linux":
-        return   # tst_still_starting has the window there
+    with only(sys.platform == "linux", "tst_still_starting has the window there"):
+        in_its_window()
 
+
+def in_its_window():
     @step("the window of a start that takes long: one for all, and it goes with the start")
     def _(session):
         session.starts()
