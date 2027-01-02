@@ -247,9 +247,10 @@ std::optional<std::uint64_t> executionNumber(const QVariantMap& said, const char
     return isThere ? std::optional<std::uint64_t>(n) : std::nullopt;
 }
 
-// The stop of a module whose start for `wish` has failed: that wish ends, and no later one [G1501]. It waits between its looks.
-// A stop can take 30 s to stay without an answer, and the person waits for the end of this: after the second one it is given up.
-void stopFailed(const DaemonCtlClient& ctl, const QString& module, const QString& instance, std::optional<std::uint64_t> wish) {
+// The stop of a module whose start for `wish` has failed, or whose app was closed: that wish ends, and no later one [G1501]. It waits
+// between its looks. A stop can take 30 s to stay without an answer, and the person may wait for the end of this: after the second one it is
+// given up. `what`, for the log: what has happened to the module.
+void stopWished(const DaemonCtlClient& ctl, const QString& module, const QString& instance, std::optional<std::uint64_t> wish, const QString& what) {
     QString why, saw = QStringLiteral("(it could not be looked at)");
     int unanswered = 0;
     for (int looks = 0; looks < kMostLooks && unanswered < 2; ++looks) {
@@ -274,7 +275,7 @@ void stopFailed(const DaemonCtlClient& ctl, const QString& module, const QString
         if (rep.no_answer) ++unanswered;
         why = rep.ok ? refusal : QStringLiteral("its stop failed: ") + refusal;
     }
-    qWarning().noquote() << "LcnCoreRuntime:" << instance << "did not start and is not stopped:" << why << saw;
+    qWarning().noquote() << "LcnCoreRuntime:" << instance << what << "and is not stopped:" << why << saw;
 }
 
 struct StartEnd {
@@ -1583,10 +1584,65 @@ void LcnCoreRuntime::giveUp(const QString& name, const QString& package) {
         last = it->second;
         if (last.node != m_ctl->socketPath()) return;
     }
-    stopFailed(DaemonCtlClient(last.node), last.module, last.instance, last.wish);
+    stopWished(DaemonCtlClient(last.node), last.module, last.instance, last.wish, QStringLiteral("did not start"));
     if (last.madeForAnotherCore && wouldBringAnotherBuild(package)) {
         std::lock_guard<std::mutex> lock(m_startErrorsMu);
         if (const auto it = m_startErrors.find(name); it != m_startErrors.end() && it->second.node == last.node) it->second.anotherBuild = true;
+    }
+    refreshCacheInternal();
+}
+
+std::vector<ModuleRun> LcnCoreRuntime::runsOf(const QStringList& modules) const {
+    std::vector<ModuleRun> runs;
+    if (m_waiting || !m_ctl || m_ctl->socketPath().empty() || modules.isEmpty()) return runs;
+    const DaemonCtlClient ctl(m_ctl->socketPath());
+    const ModuleRows rows = freshRows();
+    for (const QString& module : modules) {
+        const auto row = std::find_if(rows->begin(), rows->end(), [&](const ModuleRecordInfo& m) { return isCalled(m, module); });
+        if (row == rows->end() || row->remote) continue;
+        QVariantMap now;
+        for (int looks = 0; now.isEmpty() && looks < 3; ++looks) {
+            if (looks > 0) QThread::msleep(kLookAgainMs);
+            now = readinessOf(ctl, row->module, row->instance);
+        }
+        if (now.isEmpty()) qWarning().noquote() << "LcnCoreRuntime: logosd did not say how" << row->instance << "stands; it is left as it is";
+        else if (const auto wish = executionNumber(now, "intent_revision")) runs.push_back({row->module, row->instance, wish});
+    }
+    return runs;
+}
+
+QSet<QString> LcnCoreRuntime::runningOnceEnded(const QString& module, int mostMs, const std::atomic<bool>& isOver) const {
+    QElapsedTimer waited;
+    waited.start();
+    while (true) {
+        QSet<QString> running;
+        bool isThere = false;
+        const ModuleRows rows = freshRows();
+        for (const auto& m : *rows) {
+            if (m.state == QLatin1String("unloaded") || m.state == QLatin1String("error")) continue;
+            if (m.state != QLatin1String("stopping")) running.insert(m.module);
+            isThere = isThere || m.module == module;
+        }
+        if (!isThere || isOver || waited.elapsed() >= mostMs) return running;
+        QThread::msleep(200);
+    }
+}
+
+void LcnCoreRuntime::stopRun(const ModuleRun& run, const QString& app, const std::atomic<bool>& isOver) const {
+    if (!m_ctl || m_ctl->socketPath().empty()) return;
+    const DaemonCtlClient ctl(m_ctl->socketPath());
+    const ModuleRows rows = freshRows();
+    if (std::none_of(rows->begin(), rows->end(), [&run](const ModuleRecordInfo& m) { return m.instance == run.instance; })) return;   // uninstalled
+    stopWished(ctl, run.module, run.instance, run.wish, QStringLiteral("runs on after %1 was closed").arg(app));
+    // logosd answers once it has begun, and until the end it refuses a new start ([SPEC RUNTIME §9.1]).
+    QElapsedTimer waited;
+    waited.start();
+    while (!isOver && readinessOf(ctl, run.module, run.instance).value(QStringLiteral("state")).toString() == QLatin1String("stopping")) {
+        if (waited.elapsed() >= kStartWaitMs) {
+            qWarning().noquote() << "LcnCoreRuntime:" << run.instance << "was stopped after" << app << "was closed, and has not ended yet";
+            break;
+        }
+        QThread::msleep(200);
     }
     refreshCacheInternal();
 }

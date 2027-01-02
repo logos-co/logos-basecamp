@@ -1587,6 +1587,7 @@ private:
                     });
             connect(m_window->backend(), &MainUIBackend::dependencyDataReadyChanged, this, [this]() {
                 if (m_window && m_window->backend() && m_window->backend()->dependencyDataReady()) qInfo() << "basecamp_shell: the installed apps are read";
+                endWhatIsLeftOut();
                 openWhatCame();
             });
             m_runtime->startAsyncDiscovery();
@@ -1903,10 +1904,19 @@ private:
     // An app that came back to a window that soon ended too (AppsComeBack.h). It is closed, as by the person.
     void closeWhatIsLeftOut(const QString& moduleName, const QString& instanceId) {
         if (m_runtime) m_runtime->stopModuleAsync(instanceId, {}, std::nullopt, moduleName);
+        m_leftOut << moduleName;
+        endWhatIsLeftOut();
         if (!m_window || !m_window->backend() || std::exchange(m_toldOfLeftOut, true)) return;
         emit m_window->backend()->startupNoticeRequested(
             QStringLiteral("Logos Basecamp — Apps Not Reopened"), QStringLiteral("Your open apps were closed"),
             QStringLiteral("This window stopped twice in a short time, so your apps were not opened again. To open one, click it in the sidebar."));
+    }
+
+    // Which app has the view, and what else came with it, is known once the installed apps are read [G1547].
+    void endWhatIsLeftOut() {
+        MainUIBackend* backend = m_window ? m_window->backend() : nullptr;
+        if (!backend || !backend->dependencyDataReady()) return;
+        for (const QString& view : std::exchange(m_leftOut, {})) backend->leftOut(view);
     }
 
     void onViewUnresponsive(const QString& moduleName, const QString& instanceId) {
@@ -1991,6 +2001,7 @@ private:
     std::map<QString, QString> m_instanceAppIds;
     QSet<QString> m_claimedViews;
     QMap<QString, bool> m_cameByItself;   // mounted, and not in a tab yet; true: the list of apps was read for it
+    QStringList m_leftOut;   // the views' modules
     bool m_toldOfLeftOut = false;
     QStringList m_lastKnownInstances;
 };

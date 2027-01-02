@@ -738,21 +738,22 @@ class LateAndDeafToAQuit(DeafToAQuit):
         return super().lets_through(question)
 
 
+def goes(pid, on):
+    """A program goes on, or stands still: it is there, takes what it is sent, and does nothing with it."""
+    if WINDOWS:
+        person.goes(pid, on)
+    else:
+        os.kill(pid, signal.SIGCONT if on else signal.SIGSTOP)
+
+
 @contextlib.contextmanager
 def logosd_stands_still():
-    """It is there, takes what it is sent, and does nothing with it before the end of this."""
     pid, = pids_of("logosd")
-
-    def goes(on):
-        if WINDOWS:
-            person.goes(pid, on)
-        else:
-            os.kill(pid, signal.SIGCONT if on else signal.SIGSTOP)
-    goes(False)
+    goes(pid, False)
     try:
         yield
     finally:
-        goes(True)
+        goes(pid, True)
 
 
 def window_group():
@@ -1796,6 +1797,47 @@ def test():
                 time.sleep(1)
                 gets_a_file()   # the other one is in front, and was not closed
 
+    @step("an app whose tab is closed ends, its background part too, and behind a hidden window it goes on; one that is opened again while its "
+          "background part still ends has both")
+    def _():
+        def state():
+            return next(m["state"] for m in modules().values() if m["module"] == PROBE)
+
+        def was_asked():   # the program that runs now: it counts
+            return call(PROBE, "answer", instance=probe_instance())["number"] > 0
+
+        def programs():
+            return {h["pid"] for h in must("host-stats")["hosts"] if program_of(h["pid"]) == "logos-module-host"}
+        show_probe()
+        gets_a_file()
+        close_the_window()
+        assert runs(PROBE) and runs(PROBE_VIEW) and was_asked(), modules()
+        basecamp()
+        until(5, "the window is back", main_window)
+        show_probe()
+        gets_a_file()
+        person.press(main_window()[0], ["ctrl+w"])
+        until(20, "both have ended", lambda: not runs(PROBE_VIEW) and state() == "unloaded", every=0.3)
+        others = programs()
+        show_probe()
+        assert not was_asked(), "its background part is the one of before"
+        gets_a_file()
+        backend, = programs() - others
+        goes(backend, False)
+        goes_on = threading.Timer(3, goes, (backend, True))
+        goes_on.start()
+        person.press(main_window()[0], ["ctrl+w"])
+        until(3, "its background part is to end", lambda: state() == "stopping", every=0.05)
+        start = time.monotonic()
+        link("basecamp://app/" + PROBE_APP)
+        until(20, "it is there again", lambda: runs(PROBE_VIEW) and runs(PROBE), every=0.2)
+        print(f"   it was there after {time.monotonic() - start:.1f} s")
+        goes_on.join()
+        time.sleep(1)
+        assert not was_asked(), "its background part is the one of before"
+        gets_a_file()
+        assert not person.find("Couldn.t Load App"), "a notice"
+
     @step("the app whose tab comes to the front because the one before it is gone may ask for a file")
     def _():
         open_app()
@@ -2237,6 +2279,7 @@ def test():
             kill(process)
             until(60, "another process has the window", lambda: runs("basecamp_shell") and shell_process() not in (None, process), every=0.5)
             until(20, "the window", main_window)
+            assert runs(PROBE), "the app's background part ended with the window"
             if not FORM_B:   # nobody has done anything in this window, so it comes in front
                 until(60, "the app is open again", lambda: opened() > before)
                 until(5, "the app's picture", lambda: person.look_for(PROBE_BLUE, 93, 40), every=0.5)
@@ -2338,7 +2381,7 @@ def test():
             back = opened()
             kill(shell_process())
             notice = until(60, "it says that the apps are closed", lambda: person.find("Apps Not Reopened"), every=0.5)[0]
-            until(20, "the app is closed", lambda: not runs(PROBE_VIEW), every=0.3)
+            until(20, "the app is closed, its background part too", lambda: not runs(PROBE_VIEW) and not runs(PROBE), every=0.3)
             time.sleep(5)
             assert opened() == back, "it came back again"
             person.close(notice)

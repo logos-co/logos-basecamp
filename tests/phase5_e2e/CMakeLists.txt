@@ -101,6 +101,7 @@ add_executable(phase5_e2e_test
     ${BASECAMP_APP}/RepositorySource.cpp
     ${BASECAMP_APP}/ShellHostAdapter.cpp
     ${BASECAMP_APP}/ShellIntents.cpp
+    ${BASECAMP_APP}/ClosedApps.cpp
     ${BASECAMP_APP}/UIPluginManager.cpp
     ${BASECAMP_APP}/UIPluginPresenter.cpp
     ${BASECAMP_APP}/UninstallPlan.cpp
@@ -196,6 +197,7 @@ set(VIEW_OWNER_SOURCES
     ${BASECAMP_APP}/PluginLoader.cpp
     ${BASECAMP_APP}/RecentlyClosedStore.cpp
     ${BASECAMP_APP}/RepositorySource.cpp
+    ${BASECAMP_APP}/ClosedApps.cpp
     ${BASECAMP_APP}/UIPluginManager.cpp
     ${BASECAMP_APP}/UninstallPlan.cpp
     ${BASECAMP_APP}/intents/IntentsEventFeed.cpp
@@ -224,6 +226,13 @@ add_executable(failed_start_test
     ${BASECAMP_APP}/views/ViewHostConfinement.cpp
 )
 target_compile_definitions(failed_start_test PRIVATE LOGOS_BASECAMP_SHELL_MODULE=1)
+# An app whose tab is closed.
+add_executable(closed_app_test
+    closed_app_test.cpp
+    ${VIEW_OWNER_SOURCES}
+    ${BASECAMP_APP}/views/ViewHostConfinement.cpp
+)
+target_compile_definitions(closed_app_test PRIVATE LOGOS_BASECAMP_SHELL_MODULE=1)
 # What the shell asks a logosd that keeps the states of removed apps.
 add_executable(kept_state_calls_test
     kept_state_calls_test.cpp
@@ -246,7 +255,7 @@ foreach(test request_end_test silent_logosd_test)
     target_compile_definitions(${test} PRIVATE LOGOS_BASECAMP_SHELL_MODULE=1)
     target_include_directories(${test} PRIVATE "${LCN_QT_HOST_INCLUDE_DIR}")
 endforeach()
-set(VIEW_OWNER_TESTS surface_ownership_test unread_packages_test failed_start_test kept_state_calls_test request_end_test silent_logosd_test)
+set(VIEW_OWNER_TESTS surface_ownership_test unread_packages_test failed_start_test closed_app_test kept_state_calls_test request_end_test silent_logosd_test)
 
 if(UNIX AND NOT APPLE)
     # The same in the older start, with its real surface and a script in the view host's place. The test

@@ -50,6 +50,8 @@ struct PluginLoadRequest {
     QStringList prefetchModels;
     QString hotReloadDir;    // Standalone --qml-source: rebuild the view on save
 
+    // If set: the app was closed just now, its modules end, and what this is given goes on once they have [G1547].
+    std::function<void(std::function<void()>)> after;
     std::shared_ptr<std::atomic<bool>> over;   // PluginLoader's: true once this opening has been given up, on any thread
 };
 
@@ -97,7 +99,7 @@ public:
 
 signals:
     void surfaceLoaded(const QString& name, logos::views::IViewSurfaceHost* surface);
-    void pluginLoadFailed(const QString& name, const QString& error);
+    void pluginLoadFailed(const QString& name, const QString& error, bool hasStartedModules = false);
     void moduleBackendStopped(const QString& name);   // or, in the shell module, its view
     // `why` is for the person, in f2feba2's words ("… while it was open."). The shell closes the view.
     void openViewNoLongerHolds(const QString& name, const QString& why);

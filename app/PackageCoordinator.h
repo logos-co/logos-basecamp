@@ -51,6 +51,8 @@ public:
     QStringList missingDepsOf(const QString& name) const;
     QVariantList blockingDepsOf(const QString& name) const;
     QStringList dependentsOf(const QString& name) const;
+    QStringList neededBy(const QString& name) const;   // the installed packages that need this one
+    QStringList modulesOf(const QString& package) const;   // that it brought, in any installed version
     QString displayNameFor(const QString& name) const;
 
     QVariantList repositories() const { return m_repositories; }
@@ -253,7 +255,6 @@ private:
     // another installed one needs ([SPEC PM] remove_package, `package-in-use`), and by then its instances would be gone (G1507). It asks for
     // the very version; here another version that is needed counts too. `together`: these go with it, and do not count.
     QString whyNotRemoved(const QString& name, const QStringList& together = {}) const;
-    QStringList neededBy(const QString& name) const;
     // What whoever asked hears of a package that was not removed. By which others it is needed only Basecamp's own managers hear; the person
     // gets a notice (HC-8).
     QString sayNotRemoved(bool askerIsOwn, const QString& name, const QString& why);

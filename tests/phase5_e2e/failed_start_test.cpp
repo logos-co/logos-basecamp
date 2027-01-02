@@ -116,11 +116,11 @@ private slots:
     }
     void cleanup() {
         m_manager.reset();
+        QVERIFY(logos::lcn::workers::waitAll(60000));
         m_modules.reset();
         m_core.reset();
         m_lcnCall.reset();
         m_logosd.reset();
-        QVERIFY(logos::lcn::workers::waitAll(60000));
     }
 
     void anAppOpensOnlyWithWhatItNeeds_data() {

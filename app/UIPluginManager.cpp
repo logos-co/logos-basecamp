@@ -7,6 +7,7 @@
 #include "IntentBridgeAdapter.h"
 #include "LogosQmlBridge.h"
 #include "PackageCoordinator.h"
+#include "ClosedApps.h"
 #include "PluginLoader.h"
 #include "interfaces/DefaultApps.h"
 #include "utils/BuiltInApps.h"
@@ -47,6 +48,10 @@ UIPluginManager::UIPluginManager(CoreModuleManager* coreModuleManager,
     if (m_hostProfile.useUserModules)
         m_pluginLoader->setInstalledAppsRoot(LogosBasecampPaths::pluginsDirectory());
 
+    m_closedApps = new ClosedApps({.core = [this] { return m_coreModuleManager ? m_coreModuleManager->lcnRuntime() : nullptr; },
+                                   .usedBy = [this](const QString& app, const QSet<QString>& running) { return usedBy(app, running); },
+                                   .stopped = [this] { emit coreModulesChanged(); }}, this);
+
     connect(m_pluginLoader, &PluginLoader::surfaceLoaded,
             this, &UIPluginManager::onSurfaceLoaded);
     connect(m_pluginLoader, &PluginLoader::pluginLoadFailed,
@@ -82,6 +87,7 @@ UIPluginManager::UIPluginManager(CoreModuleManager* coreModuleManager,
                 QMetaObject::invokeMethod(this, [this, name, why] {
                     if (!m_surfaces.contains(name)) return;
                     teardownUiPluginWidget(name);
+                    endModulesOf(name);
                     emit pluginLoadFailedNotice(name, why + QStringLiteral(" It was closed; open it again."));
                 }, Qt::QueuedConnection);
             });
@@ -96,6 +102,7 @@ void UIPluginManager::shutdown()
 {
     if (m_shuttingDown) return;
     m_shuttingDown = true;
+    m_closedApps->shutdown();
 
     const QStringList moduleNames = m_surfaces.keys();
     for (const QString& name : moduleNames) {
@@ -148,6 +155,7 @@ void UIPluginManager::onUiPluginsFetched(const QVariantList& uiPlugins)
     emit uiModulesChanged();
     emit launcherAppsChanged();
     emit uiPluginMetadataChanged();
+    m_closedApps->lookAgain();
 
     openStartupApps();
 }
@@ -229,6 +237,13 @@ QVariantList UIPluginManager::uiModules() const
     }
 
     return modules;
+}
+
+// Under this mark PackageCoordinator names a backend only from the installed record's modules, or from what comes with Basecamp. All else
+// is the app's own word (a local folder's files, `backendModuleOf`, `basecamp-app.cbor` in PluginLoader) and may name another's module.
+bool UIPluginManager::isOwnBackend(const QVariantMap& meta)
+{
+    return meta.value(QStringLiteral("isQ5View")).toBool() && !meta.value(QStringLiteral("backend")).toString().isEmpty();
 }
 
 void UIPluginManager::loadUiModule(const QString& moduleName)
@@ -319,13 +334,10 @@ void UIPluginManager::load(const QString& moduleName)
     request.schemaPath = meta.value(QStringLiteral("schemaPath")).toString();
     request.expectedContractRootHex = meta.value(QStringLiteral("contractRoot")).toString();
     request.prefetchModels = meta.value(QStringLiteral("prefetchModels")).toStringList();
-    if (isBackendNameFor(moduleName, request.backendModule))
-        m_moduleBackends.insert(moduleName, request.backendModule);
-    // Under this mark PackageCoordinator names a backend only from the installed record's modules, or from what comes with Basecamp. All else
-    // is the app's own word (a local folder's files, `backendModuleOf`, `basecamp-app.cbor` in PluginLoader) and may name another's module.
-    request.ownBackend = meta.value(QStringLiteral("isQ5View")).toBool() && !meta.value(QStringLiteral("backend")).toString().isEmpty();
+    request.ownBackend = isOwnBackend(meta);
     request.coreDependencies = meta.value(QStringLiteral("dependencies")).toList();
     request.optionalCoreDependencies = meta.value(QStringLiteral("optionalDependencies")).toList();
+    request.after = m_closedApps->openedAgain(moduleName);
 
     m_pluginLoader->load(request);
 }
@@ -362,11 +374,12 @@ void UIPluginManager::onSurfaceLoaded(const QString& name, logos::views::IViewSu
     qDebug() << "Successfully loaded UI app surface:" << name;
 }
 
-void UIPluginManager::onPluginLoadFailed(const QString& name, const QString& error)
+void UIPluginManager::onPluginLoadFailed(const QString& name, const QString& error, bool hasStartedModules)
 {
     qWarning().noquote() << "Failed to load UI module" << name << ":\n" << error;
     m_cameByItself.remove(name);
-    unloadModuleBackendOf(name);
+    viewEnded(name);
+    if (hasStartedModules) endModulesOf(name);   // it has no tab, as if it was closed. A start that failed is PluginLoader's to end [G1501].
     emit pluginLoadFailedNotice(name, error);
 }
 
@@ -417,7 +430,8 @@ void UIPluginManager::unloadUiModuleImpl(const QString& moduleName)
     if (surface) letGo(surface);
     if (widget) widget->deleteLater();
 
-    unloadModuleBackendOf(moduleName);
+    viewEnded(moduleName);
+    endModulesOf(moduleName);
 
     m_loadedApps.remove(moduleName);
     if (m_stoppedApps.removeAll(moduleName) > 0) emit stoppedAppsChanged();
@@ -459,7 +473,7 @@ void UIPluginManager::teardownUiPluginWidget(const QString& moduleName)
     if (surface) letGo(surface);
     if (widget) widget->deleteLater();
 
-    unloadModuleBackendOf(moduleName);
+    viewEnded(moduleName);
 
     m_loadedApps.remove(moduleName);
     if (m_stoppedApps.removeAll(moduleName) > 0) emit stoppedAppsChanged();
@@ -507,7 +521,6 @@ void UIPluginManager::closeWhatIsGone(const QStringList& instances)
         const QString shown = viewInstanceOf(app);
         if (shown.isEmpty() || instances.contains(shown) || logos::builtin::isBuiltIn(app)) continue;
         qInfo().noquote() << app << "was removed, or is installed anew: its tab is closed";
-        m_moduleBackends.remove(app);   // it is stopped by its name, which another installation may have by now
         teardownUiPluginWidget(app);
     }
 }
@@ -706,25 +719,51 @@ bool UIPluginManager::isBackendNameFor(const QString& appName, const QString& ba
     return !backend.isEmpty() && backend == appName + QStringLiteral("_backend");
 }
 
-void UIPluginManager::unloadModuleBackendOf(const QString& appName)
+void UIPluginManager::viewEnded(const QString& app)
 {
     // [G967 on] The app's view connections end with it, and every file id it was given.
-    if (m_pluginLoader) m_pluginLoader->viewClosed(appName);
+    if (m_pluginLoader) m_pluginLoader->viewClosed(app);
     if (m_coreModuleManager) {
-        if (auto* lcn = m_coreModuleManager->lcnRuntime()) lcn->closeAppView(appName);
+        if (auto* lcn = m_coreModuleManager->lcnRuntime()) lcn->closeAppView(app);
     }
-    const QString backend = m_moduleBackends.take(appName);
-    if (backend.isEmpty() || !m_coreModuleManager
-        || !m_pluginLoader->isRegisteredBackend(backend))
-        return;
-    if (m_shuttingDown) {
-        m_coreModuleManager->unloadModule(backend);
-        return;
+}
+
+// [G1547] An app that was closed runs no more. What came with Basecamp does, and so does everything when the window itself ends.
+void UIPluginManager::endModulesOf(const QString& app)
+{
+    if (m_shuttingDown || isShellInternalApp(app) || logos::builtin::isBuiltIn(app)) return;
+    m_closedApps->close({app, m_uiPluginMetadata.value(app).value(QStringLiteral("viewModule")).toString(), ownModulesOf(app)});
+}
+
+void UIPluginManager::leftOut(const QString& viewModule)
+{
+    const QString app = appOfView(viewModule);
+    if (!app.isEmpty() && !isUiAppLoaded(app) && !m_pluginLoader->isLoading(app)) endModulesOf(app);
+}
+
+// Without its view, its backend first. A package's are in the Package Manager's record of it, whatever they are called. Of an app from a local
+// folder only the app's own word is there, and that may name another's module: it counts where the module is called after the app.
+QStringList UIPluginManager::ownModulesOf(const QString& app) const
+{
+    const QVariantMap meta = m_uiPluginMetadata.value(app);
+    const QString backend = backendModuleOf(meta);
+    QStringList modules = m_packageCoordinator ? m_packageCoordinator->modulesOf(app) : QStringList();
+    const bool isOwn = modules.removeAll(backend) > 0 || isOwnBackend(meta) || isBackendNameFor(app, backend);
+    modules.removeAll(meta.value(QStringLiteral("viewModule")).toString());
+    if (isOwn) modules.prepend(backend);
+    return modules;
+}
+
+QString UIPluginManager::usedBy(const QString& app, const QSet<QString>& running) const
+{
+    if (!m_packageCoordinator) return {};
+    for (const QString& other : m_packageCoordinator->neededBy(app)) {
+        if (other == app) continue;
+        if (isUiAppLoaded(other) || m_pluginLoader->isLoading(other)) return other;
+        const QStringList modules = m_packageCoordinator->modulesOf(other);
+        if (std::any_of(modules.cbegin(), modules.cend(), [&running](const QString& m) { return running.contains(m); })) return other;
     }
-    QMetaObject::invokeMethod(this, [this, backend] {
-        if (m_coreModuleManager && m_coreModuleManager->unloadModule(backend))
-            emit coreModulesChanged();
-    }, Qt::QueuedConnection);
+    return {};
 }
 
 QString UIPluginManager::backendModuleOf(const QVariantMap& meta) const

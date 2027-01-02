@@ -261,6 +261,7 @@ add_library(basecamp_shell SHARED
     ../app/OnboardingState.h
     ../app/OnboardingState.cpp
     ../app/UIPluginManager.h
+    ../app/ClosedApps.cpp
     ../app/UIPluginManager.cpp
     ../app/PackageCoordinator.h
     ../app/PackageCoordinator.cpp

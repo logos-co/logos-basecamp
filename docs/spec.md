@@ -62,7 +62,7 @@ Basecamp has a single runtime unit: the **Logos module**, supervised by `logosd`
 
 - **Top / Middle Sidebar (Workspace):** Launchable and open user apps (e.g., Storage, Delivery Demo, Chat, Blockchain,
   OpenMetrics, LEZ Wallet). Clicking an icon launches (or focuses) the app's view and backend; closing removes its
-  dock and stops its view instance.
+  dock and stops its view instance, and then the other modules of its package (G1547).
 - **Built-in App Sections:** Applications (`app_manager_ui`) and Package Manager (`package_manager_ui`) are Q5 apps
   hoisted into dedicated shell sections.
 - **Bottom Sidebar (System Views):** Welcome, Applications, Package Manager, and Settings (Repositories, Apps

@@ -1239,3 +1239,29 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
   `module_list_test` (in `unit-tests`) for the pages. With a real
   `logosd` the first run of the apps tests (`intents-e2e-test`, `intents-form-b-e2e-test`, and on Windows) has 97 modules more that nobody starts: the
   apps are on the second page there, open, and stay open while the list changes.
+
+### G1547: An app whose tab is closed ends, its background part too
+- **Kind:** the owner's decision of 2 January 2027 ("Yes, stop it"), to: should closing an app's tab also stop the app's background part, where hiding
+  the whole window would still keep everything running? · **Specs:** RUNTIME §9.1 and §9.3 (`stop_module`, `expected_execution_revision`). · **With:**
+  G1501, by whose rule a stop ends the run that is meant and no later one.
+- **Before:** the tab took the view with it. The backend ran on, until logosd ended and again after each start of it, and no window showed that. Only
+  a backend named `<app>_backend` was stopped, which no packaged app's has to be, and the window stood still for as long as logosd took to answer.
+- **Decision.** Once its view has ended, the modules that the app's own package brought are stopped, its backend first, each with its own time to end.
+  - **Which:** those in the Package Manager's record of the installed package, whatever they are called and whoever started them. Of an app from a
+    local folder only a backend that is called after the app, since the folder's word may name another's module. Never one of another package or a
+    built-in part: a node that is a package of its own (`storage_module`, `chat_module`, `delivery_module`, `blockchain_module`) goes on.
+  - **What another package needs goes on** while that one's app is open or opens, or a module of it runs. It is looked at again each time another app
+    has ended, and when the installed packages are read.
+  - **What counts as closing:** the cross, Ctrl+W or Cmd+W, a finger, a view that was closed because its opening no longer held, and the apps that are
+    left out after the second crash (G1517). An app that could not be shown after its modules had been started is ended too: it has no tab. Not: a
+    window that is hidden, one that crashes or is stopped by command, whose apps come back, and an uninstall, which ends the app in its own way.
+  - **Opened again:** before the stop is sent, the modules go on as they ran. After it the opening waits for their end, and then they start.
+  - **Nothing waits for it in the window's thread.** A stop that is refused or not answered leaves the tab closed, and is in the log.
+- **Limits:** nobody starts again what another package needs, so an app that is opened after the one whose package it needs was closed meets that
+  package as after a fresh install. No app needs another app's package today. A Quit ends the apps with logosd; where somebody else started logosd
+  they go on.
+- **Verification:** `closed_app_test` (in `phase5-e2e-test`) with a played logosd: an app whose backend has another name than the app, two apps on one
+  package's modules, an app that is opened again before its stop and during it, a start by command in between, a stop that gets no answer, and the
+  window's end, which waits for none of it. The apps tests (`intents-e2e-test`, `intents-form-b-e2e-test`, and on Windows) with a real `logosd`:
+  closed, hidden, opened again while the backend still ends, and on Linux a crash, and the second one that closes the apps.
+- **Status:** built.

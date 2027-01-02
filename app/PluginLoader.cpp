@@ -312,6 +312,14 @@ void PluginLoader::startLoadVerified(const PluginLoadRequest& incoming)
 
 void PluginLoader::loadCoreDependencies(const PluginLoadRequest& request)
 {
+    if (request.after) {   // not on the loader's thread, which the other apps' openings need too
+        PluginLoadRequest next = request;
+        const auto after = std::exchange(next.after, {});
+        after([self = QPointer<PluginLoader>(this), next] {
+            if (self && !*next.over) self->loadCoreDependencies(next);
+        });
+        return;
+    }
     QStringList depNames;
     for (const QVariant& dep : request.coreDependencies) {
         const logos::DependencyEntry entry = logos::readDependencyEntry(dep);
@@ -393,7 +401,7 @@ void PluginLoader::mountSurface(const PluginLoadRequest& request)
     auto& factory = formASurfaceFactorySlot();
     if (!factory) {
         notLoading(request.name);
-        emit pluginLoadFailed(request.name, QStringLiteral("Form A view host is not initialized"));
+        emit pluginLoadFailed(request.name, QStringLiteral("Form A view host is not initialized"), true);
         return;
     }
     logos::views::ViewSurfaceSpec spec;
@@ -407,7 +415,7 @@ void PluginLoader::mountSurface(const PluginLoadRequest& request)
     logos::views::IViewSurfaceHost* surface = factory(this);
     if (!surface) {
         notLoading(request.name);
-        emit pluginLoadFailed(request.name, QStringLiteral("Could not allocate Form A view surface for %1").arg(request.name));
+        emit pluginLoadFailed(request.name, QStringLiteral("Could not allocate Form A view surface for %1").arg(request.name), true);
         return;
     }
     const QString appName = request.name;
@@ -423,7 +431,7 @@ void PluginLoader::mountSurface(const PluginLoadRequest& request)
                 if (endIfHandedOver(name, surface, QStringLiteral("%1's view failed: %2.").arg(name, error))) return;
                 surface->deleteLater();
                 notLoading(name);
-                emit pluginLoadFailed(name, error);
+                emit pluginLoadFailed(name, error, true);
             });
     connect(surface, &logos::views::IViewSurfaceHost::backendCrashed, this,
             [this](const QString& name) {
@@ -439,7 +447,7 @@ void PluginLoader::mountSurface(const PluginLoadRequest& request)
     if (request.qmlViewPath.isEmpty() || !QFile::exists(request.qmlViewPath)) {
         notLoading(request.name);
         emit pluginLoadFailed(request.name,
-            QStringLiteral("QML view file not found: ") + request.qmlViewPath);
+            QStringLiteral("QML view file not found: ") + request.qmlViewPath, true);
         return;
     }
 
@@ -457,7 +465,7 @@ void PluginLoader::mountSurface(const PluginLoadRequest& request)
     spec.viewKey = request.viewKey;
     auto fail = [this, &request](const QString& why) {
         notLoading(request.name);
-        emit pluginLoadFailed(request.name, why);
+        emit pluginLoadFailed(request.name, why, true);
     };
 
     // Q-C (a) [G967 on], G984, G1064: where this app's view may run (decideViewOpening). A view host
@@ -619,7 +627,7 @@ void PluginLoader::mountSurface(const PluginLoadRequest& request)
                         surface->deleteLater();
                     });
                     notLoading(name);
-                    emit pluginLoadFailed(name, changed + QStringLiteral(" It was closed; open it again."));
+                    emit pluginLoadFailed(name, changed + QStringLiteral(" It was closed; open it again."), true);
                     return;
                 }
                 if (m_intentsHost && !backendMod.isEmpty())
@@ -637,7 +645,7 @@ void PluginLoader::mountSurface(const PluginLoadRequest& request)
                 if (endIfHandedOver(name, surface, QStringLiteral("%1's view failed: %2.").arg(name, error))) return;
                 surface->deleteLater();
                 notLoading(name);
-                emit pluginLoadFailed(name, error);
+                emit pluginLoadFailed(name, error, true);
             });
     connect(surface, &logos::views::IViewSurfaceHost::backendCrashed, this,
             [this](const QString& name) {

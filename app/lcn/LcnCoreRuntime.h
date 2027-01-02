@@ -119,6 +119,12 @@ struct ModuleRecordInfo {
     bool remote = false;
 };
 
+// A module that somebody wants to run, as it was when it was looked at [G1501].
+struct ModuleRun {
+    QString module, instance;
+    std::optional<std::uint64_t> wish;
+};
+
 // LcnCoreRuntime — Logos Basecamp's `logos-core-nim` runtime implementation behind
 // `ICoreRuntime`, replacing legacy `QtLogosCoreRuntime` (`liblogos_core`).
 //
@@ -197,6 +203,15 @@ public:
     // The app of `package` gives up on `name`, its own backend. When its last start ended in a failure, it is stopped: logosd makes another
     // try for as long as somebody wants the module to run. Blocking; not on the window's thread.
     void giveUp(const QString& name, const QString& package);
+
+    // For an app that was closed [G1547]. All three ask logosd and wait for it: not on the window's thread. `isOver`: the window ends, and
+    // nothing waits any more.
+    // Those of these modules that somebody wants to run now, each as the instance that loadModule() starts by this name.
+    std::vector<ModuleRun> runsOf(const QStringList& modules) const;
+    // The modules that run or start, once no instance of this one is left running or ending, or after so long.
+    QSet<QString> runningOnceEnded(const QString& module, int mostMs, const std::atomic<bool>& isOver) const;
+    // Ends this run, and no later one, and waits for its end. What goes wrong is in the log.
+    void stopRun(const ModuleRun& run, const QString& app, const std::atomic<bool>& isOver) const;
     // Whether a new install of that package would bring another build than the one that was made for another version. `giveUp` asked.
     bool isAnotherBuildOffered(const QString& name) const;
     // Before anything is started.

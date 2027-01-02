@@ -1177,6 +1177,17 @@ QStringList PackageCoordinator::neededBy(const QString& name) const
     return needing;
 }
 
+QStringList PackageCoordinator::modulesOf(const QString& package) const
+{
+    QStringList modules;
+    for (const QVariant& v : m_installedPackagesCache) {
+        if (identityOf(v, "package") != package) continue;
+        for (const QVariant& m : v.toMap().value(QStringLiteral("modules")).toList()) modules << m.toMap().value(QStringLiteral("module")).toString();
+    }
+    modules.removeDuplicates();
+    return modules;
+}
+
 QString PackageCoordinator::sayNotRemoved(bool askerIsOwn, const QString& name, const QString& why)
 {
     const QString said = why.isEmpty() ? QStringLiteral("a step failed") : why;

@@ -155,6 +155,31 @@ public:
         std::lock_guard<std::mutex> lock(m_mu);
         m_made.push_back({instance, module, package, version});
     }
+    // From now on its list, and `get_readiness`, say of these instances what runs, and a start of one that runs changes nothing.
+    void listsWhatRuns() {
+        std::lock_guard<std::mutex> lock(m_mu);
+        m_saysWhatRuns = true;
+    }
+    void stopsTake(int ms) {   // and until then a module is stopping, and its start is refused
+        std::lock_guard<std::mutex> lock(m_mu);
+        m_stopTakes = std::chrono::milliseconds(ms);
+    }
+    void starts(const std::string& module) {   // by somebody else's command
+        std::lock_guard<std::mutex> lock(m_mu);
+        m_runs[module].starts();
+    }
+    void ends(const std::string& module) {
+        std::lock_guard<std::mutex> lock(m_mu);
+        m_runs[module].ends();
+    }
+    bool runs(const std::string& module) {
+        std::lock_guard<std::mutex> lock(m_mu);
+        return m_runs[module].wish.has_value();
+    }
+    std::vector<std::string> did() {   // the starts and stops that came over its socket, each with its module
+        std::lock_guard<std::mutex> lock(m_mu);
+        return m_did;
+    }
     void takeInstance(const std::string& instance) {
         std::lock_guard<std::mutex> lock(m_mu);
         std::erase_if(m_made, [&](const Made& m) { return m.instance == instance; });
@@ -280,20 +305,21 @@ private:
         // started has been started by somebody.
         Run& run = m_runs[module];
         const bool isNew = !run.wish && stop == m_stopped.rend() && (start.state == "error" || start.underWay > 0);
-        if (isNew || (what == "start_module" && start.underWay == 0)) {
-            run.wish = ++run.revision;
-            ++run.revision;
-        }
+        const bool isStart = what == "start_module" && start.underWay == 0 && !(m_saysWhatRuns && run.wish);
+        if (isNew || isStart) run.starts();
+        if (what != "get_readiness") m_did.push_back(what + " " + module);
         if (what == "stop_module") {
             const Value* expected = asked->find("expected_execution_revision");
             if (expected && expected->arg() != run.revision)
                 return Value::map({field("error", Value::map({field("code", Value::text("stale-revision")),
                                                                field("current_revision", Value::uint(run.revision))}))});
-            run.wish.reset();
-            ++run.revision;
+            run.ends();
+            run.endsAt = std::chrono::steady_clock::now() + m_stopTakes;
             m_stopped.push_back(instance);
             says.push_back(field("state", Value::text("stopping")));
-        } else if (what == "get_readiness" && stop != m_stopped.rend()) {
+        } else if (what == "get_readiness" && run.isEnding()) {
+            says.push_back(field("state", Value::text("stopping")));
+        } else if (what == "get_readiness" && (m_saysWhatRuns ? !run.wish : stop != m_stopped.rend())) {
             says.push_back(field("state", Value::text("unloaded")));
         } else if (what == "get_readiness" && start.underWay > 0) {
             --start.underWay;
@@ -343,7 +369,8 @@ private:
     bool isRefused(const Value& params) {
         const auto asked = logos::sdk::cbor::decode(params.data());
         std::lock_guard<std::mutex> lock(m_mu);
-        return !m_refused.empty() && asked->find("module")->text_view() == m_refused;
+        const std::string module(asked->find("module")->text_view());
+        return m_runs[module].isEnding() || (!m_refused.empty() && module == m_refused);
     }
     void serve(Socket s) {
         std::uint8_t head[4]{};
@@ -371,7 +398,8 @@ private:
                 modules.push_back(Value::map({field("instance", Value::text(m)), field("module", Value::text(m)), field("state", Value::text(m_state))}));
             for (const Made& m : m_made)
                 modules.push_back(Value::map({field("instance", Value::text(m.instance)), field("mode", Value::text("direct")),
-                                              field("module", Value::text(m.module)), field("state", Value::text("unloaded"))}));
+                                              field("module", Value::text(m.module)),
+                                              field("state", Value::text(m_saysWhatRuns && m_runs[m.module].wish ? "ready" : "unloaded"))}));
             const bool next = std::exchange(m_next, false);
             m_let.wait(lock, [this, next, &what] { return !m_held && !(next && m_oneHeld) && m_heldOne != what; });
         }
@@ -454,8 +482,15 @@ private:
     struct Run {
         std::uint64_t revision = 1;
         std::optional<std::uint64_t> wish;
+        std::chrono::steady_clock::time_point endsAt{};
+        bool isEnding() const { return std::chrono::steady_clock::now() < endsAt; }
+        void starts() { wish = ++revision, ++revision; }
+        void ends() { wish.reset(), ++revision; }
     };
     std::map<std::string, Run> m_runs;   // by module
+    bool m_saysWhatRuns = false;
+    std::chrono::milliseconds m_stopTakes{0};
+    std::vector<std::string> m_did;
     std::function<bool(const std::string& asked)> m_between;
     std::vector<std::string> m_stopped, m_retired;
     std::thread m_accepts;

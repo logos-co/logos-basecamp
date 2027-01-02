@@ -277,6 +277,7 @@ set(PROJECT_SOURCES
     CoreDependencyLoader.cpp
     RecentlyClosedStore.cpp
     OnboardingState.cpp
+    ClosedApps.cpp
     UIPluginManager.cpp
     PackageCoordinator.cpp
     RepositorySource.cpp

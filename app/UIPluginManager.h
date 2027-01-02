@@ -18,6 +18,7 @@ class CoreModuleManager;
 class IntentBridgeAdapter;
 class IntentsModuleHost;
 class PackageCoordinator;
+class ClosedApps;
 class PluginLoader;
 class QWidget;
 
@@ -69,6 +70,8 @@ public:
     // `instances`: all that the Runtime has now. An open app whose view is not among them was removed by somebody else, and may have been
     // installed again. Its tab is closed, as by an uninstall.
     void closeWhatIsGone(const QStringList& instances);
+    // The app of this view was open when the window crashed, and its view is stopped and not shown again: it is closed [G1517, G1547].
+    void leftOut(const QString& viewModule);
     QString backendOfApp(const QString& app) const;
 
     bool isUiAppLoaded(const QString& moduleName) const;
@@ -124,7 +127,7 @@ signals:
 
 private slots:
     void onSurfaceLoaded(const QString& name, logos::views::IViewSurfaceHost* surface);
-    void onPluginLoadFailed(const QString& name, const QString& error);
+    void onPluginLoadFailed(const QString& name, const QString& error, bool hasStartedModules);
     void onUiPluginsFetched(const QVariantList& uiPlugins);
 
 private:
@@ -148,13 +151,16 @@ private:
     QStringList loadedCoreModules() const;
     QStringList loadedDependentsOf(const QString& name) const;
     void unloadUiModuleImpl(const QString& moduleName);
-    void unloadModuleBackendOf(const QString& appName);
+    void viewEnded(const QString& app);
+    void endModulesOf(const QString& app);
+    QStringList ownModulesOf(const QString& app) const;
+    QString usedBy(const QString& app, const QSet<QString>& running) const;
     static bool isBackendNameFor(const QString& appName, const QString& backend);
+    static bool isOwnBackend(const QVariantMap& meta);
     QVariantMap buildAppRow(const QString& pluginName) const;
 
     const LogosBasecamp::HostProfile m_hostProfile;
     CoreModuleManager* m_coreModuleManager = nullptr;
-    QHash<QString, QString> m_moduleBackends;
     PackageCoordinator* m_packageCoordinator = nullptr;
 
     QString m_pendingGatedLoadName;
@@ -162,6 +168,7 @@ private:
     bool m_startupAppsOpened = false;
     QMetaObject::Connection m_startupOpenConn;
     PluginLoader* m_pluginLoader = nullptr;
+    ClosedApps* m_closedApps = nullptr;
 
     QMap<QString, logos::views::IViewSurfaceHost*> m_surfaces;
     QMap<QString, QPointer<QWidget>> m_uiModuleWidgets;
