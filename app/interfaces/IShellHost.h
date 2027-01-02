@@ -34,7 +34,7 @@ class QWidget;
 // ─────────────────────────────────────────────────────────────────────────────
 
 // Bump on ANY vtable change to IShellHost or IShellObserver.
-constexpr int IShellHost_abi = 5;
+constexpr int IShellHost_abi = 6;
 
 // Host → shell notifications. Implemented shell-side by MainContainer.
 //
@@ -50,7 +50,9 @@ public:
 
     // Workspace/dock coordination. The QWidget* is owned by the host side and
     // reparented into the shell's workspace; the shell must not delete it.
-    virtual void onPluginWindowRequested(QWidget* widget, const QString& title) = 0;
+    // `cameByItself`: nobody asked for it in this window, and it takes the
+    // front from nothing that the person has chosen there [G1517].
+    virtual void onPluginWindowRequested(QWidget* widget, const QString& title, bool cameByItself) = 0;
     virtual void onPluginWindowRemoveRequested(QWidget* widget) = 0;
 
     // "Bring this app to the front" is two different actions depending on where

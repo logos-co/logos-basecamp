@@ -118,7 +118,7 @@ MainContainer::MainContainer(IShellHost* host, QWidget* parent)
                 [this](const QString&) { m_shortcutBridge->rebindDeferred(); });
     }
 
-    new WindowParts(this, [this] { return windowParts(); }, [this] {
+    m_windowParts = new WindowParts(this, [this] { return windowParts(); }, [this] {
         // A page of the window, as a manager's, has no cross and stays.
         if (!m_onboardingWidget && m_contentStack->currentWidget() == m_workspaceArea) m_workspaceArea->closeAppInFront();
     });
@@ -537,6 +537,7 @@ void MainContainer::onSectionIndexChanged(int index)
     }
 
     const int sectionIndex = index;
+    if (sectionIndex != ShellSection::Workspace) m_hasOpened = true;   // an app's tab takes the window to that one by itself
 
     qDebug() << "MainContainer: Active section index changed to" << sectionIndex;
 
@@ -606,7 +607,12 @@ void MainContainer::onNavigateToApps()
     m_host->setCurrentSectionIndex(ShellSection::Workspace);
 }
 
-void MainContainer::onPluginWindowRequested(QWidget* widget, const QString& title)
+bool MainContainer::hasChosen() const
+{
+    return m_hasOpened || m_windowParts->wasUsed();
+}
+
+void MainContainer::onPluginWindowRequested(QWidget* widget, const QString& title, bool cameByItself)
 {
     // A section app is not a dock: it becomes its section's page of the
     // content stack, replacing the placeholder that sits there at startup.
@@ -654,11 +660,14 @@ void MainContainer::onPluginWindowRequested(QWidget* widget, const QString& titl
     if (m_workspaceArea && widget) {
         const QString resolved = m_host->displayNameFor(title);
         const QString label = resolved.isEmpty() ? title : resolved;
-        if (!m_workspaceArea->addPluginDock(widget, title, label)) {
+        const bool behind = cameByItself && hasChosen();
+        if (!m_workspaceArea->addPluginDock(widget, title, label, behind)) {
             stayOnThisPage();   // started again by command: the person stays where they are
             if (m_shortcutBridge) m_shortcutBridge->rebindDeferred();
             return;
         }
+        if (behind) stayOnThisPage();
+        if (!cameByItself) m_hasOpened = true;
         qDebug() << "MainContainer: Added plugin dock to WorkspaceArea:"
                  << label << "(module:" << title << ")";
     }
@@ -760,6 +769,7 @@ void MainContainer::onStoppedAppCloseRequested(const QString& name)
 void MainContainer::onPresentAppRequested(QWidget* widget)
 {
     if (!widget) return;
+    m_hasOpened = true;
 
     // Hoisted into the content stack, not docked, so "to the front" means
     // selecting its section rather than raising a tab.

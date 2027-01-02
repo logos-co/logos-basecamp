@@ -49,9 +49,9 @@ ShellHostAdapter::ShellHostAdapter(MainUIBackend* backend, QObject* parent)
     });
 
     connect(m_backend, &MainUIBackend::pluginWindowRequested, this,
-            [this](QWidget* widget, const QString& title) {
+            [this](QWidget* widget, const QString& title, bool cameByItself) {
         if (!m_observer) return;
-        m_observer->onPluginWindowRequested(widget, title);
+        m_observer->onPluginWindowRequested(widget, title, cameByItself);
     });
 
     connect(m_backend, &MainUIBackend::pluginWindowRemoveRequested, this,

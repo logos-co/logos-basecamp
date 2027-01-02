@@ -218,6 +218,41 @@ private slots:
                  qPrintable(seen.join(QStringLiteral("; "))));
     }
 
+    void theWindowKnowsThatItWasUsed_data()
+    {
+        QTest::addColumn<QString>("by");
+        for (const char* by : {"a click", "a finger", "the wheel", "a key", "a key that no app hears"}) QTest::addRow("%s", by) << QString::fromLatin1(by);
+    }
+
+    // An app that comes by itself takes the front only before that [G1517].
+    void theWindowKnowsThatItWasUsed()
+    {
+        QFETCH(QString, by);
+        TheWindow w;
+        w.open(QStringLiteral("Chat"))->setFocus();
+        QVERIFY(QTest::qWaitForWindowActive(&w.window));
+        QWindow* window = w.window.windowHandle();
+        const QPoint at = w.window.rect().center();
+
+        QTest::mouseMove(window, at);
+        w.press(Qt::Key_Alt, Qt::AltModifier);   // as on the way to another window
+        for (const auto key : {Qt::Key_A, Qt::Key_Space}) w.press(key);   // and as who was typing when the window before this one ended
+        QDialog sheet(&w.window);
+        sheet.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&sheet));
+        QTest::mouseClick(sheet.windowHandle(), Qt::LeftButton, {}, {5, 5});
+        sheet.close();
+        w.settle();
+        QVERIFY(!w.parts->wasUsed());
+
+        if (by == QLatin1String("a click")) QTest::mouseClick(window, Qt::LeftButton, {}, at);
+        else if (by == QLatin1String("a finger")) QTest::touchEvent(window, QTest::createTouchDevice()).press(0, at).commit();
+        else if (by == QLatin1String("the wheel")) QTest::wheelEvent(window, at, {0, -120});
+        else w.press(by == QLatin1String("a key") ? Qt::Key_Down : Qt::Key_F6);
+        w.settle();
+        QVERIFY(w.parts->wasUsed());
+    }
+
     // Neither an app's own shortcut nor one of the shell's gets it.
     void noShortcutTakesIt()
     {

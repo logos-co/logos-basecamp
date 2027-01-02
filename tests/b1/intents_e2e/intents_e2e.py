@@ -2237,8 +2237,9 @@ def test():
             kill(process)
             until(60, "another process has the window", lambda: runs("basecamp_shell") and shell_process() not in (None, process), every=0.5)
             until(20, "the window", main_window)
-            if not FORM_B:   # where it opens it comes in front, also of a page that was clicked before
+            if not FORM_B:   # nobody has done anything in this window, so it comes in front
                 until(60, "the app is open again", lambda: opened() > before)
+                until(5, "the app's picture", lambda: person.look_for(PROBE_BLUE, 93, 40), every=0.5)
             time.sleep(3)
             person.click(*APP_MANAGER)
             until(15, "App Manager's page", app_managers_page, every=0.5)
@@ -2254,7 +2255,8 @@ def test():
     def tabs():   # each start of Basecamp begins a new log
         return re.findall(r'Added plugin dock to WorkspaceArea: .* \(module: "(.*?)"', shell_log())
 
-    @step("an app that somebody starts by command while the window runs is the person's app: in one tab under its own name, and it gets a file")
+    @step("an app that somebody starts by command while the window runs is the person's app: in one tab under its own name, behind what "
+          "they have opened since, and it gets a file once they come to it")
     def _():
         started_again()
         show_probe()
@@ -2263,12 +2265,18 @@ def test():
         stop()
         started_again()
         assert not runs(PROBE_VIEW) and not tabs(), (modules(), tabs())
+        link("basecamp://app/app_manager_ui")
+        if not WINDOWS:
+            until(15, "App Manager's page", app_managers_page, every=0.5)
         must("module", "start", PROBE_VIEW)
         until(30, "its tab", tabs, every=0.5)
+        time.sleep(2)
         if not WINDOWS:   # it looks at the screen
+            assert app_managers_page(), "it took the place of the page that the person is on"
+        show_probe()
+        if not WINDOWS:
             until(5, "the app's picture", lambda: person.look_for(PROBE_BLUE, 93, 40), every=0.5)
         gets_a_file()
-        show_probe()
         assert tabs() == [PROBE_APP]
         stop()
 

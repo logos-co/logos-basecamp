@@ -306,6 +306,43 @@ private slots:
         QCOMPARE(ws.nameForWidget(app), QString("A"));
     }
 
+    void anAppThatComesBehindLeavesTheFrontAlone_data()
+    {
+        QTest::addColumn<QStringList>("open");
+        QTest::addColumn<bool>("sideBySide");
+        QTest::newRow("the welcome page") << QStringList{} << false;
+        QTest::newRow("another app") << QStringList{"A", "B"} << false;
+        QTest::newRow("the app that is worked in, side by side") << QStringList{"A", "B"} << true;
+    }
+
+    // Its view came by itself, and the person has done something meanwhile [G1517].
+    void anAppThatComesBehindLeavesTheFrontAlone()
+    {
+        QFETCH(QStringList, open);
+        QFETCH(bool, sideBySide);
+        QObject backend;   // with the Welcome page's tab
+        WorkspaceArea ws(&backend);
+        AppInFront front(ws, open);
+        const QString before = open.isEmpty() ? QString() : open.first();
+        if (sideBySide) toggleLayoutMode(ws);
+        if (!before.isEmpty()) ws.activatePluginDock(before);
+        front.settle();
+        QCOMPARE(front.name, before);
+        QSignalSpy changes(&ws, &WorkspaceArea::activeAppChanged);
+
+        auto* late = new QWidget;
+        front.widgets.insert("late", late);
+        QVERIFY(ws.addPluginDock(late, "late", "App late", true));
+        front.settle();
+        QCOMPARE(front.name, before);
+        for (const auto& change : changes) QCOMPARE(change.first().toString(), before);   // not for a moment: it says who may ask for a file
+        QCOMPARE(ws.dockOrder(), open + QStringList{"late"});
+        if (sideBySide) return;   // all are on the screen
+        QCOMPARE(front.onScreen(), before);
+        QCOMPARE(ws.welcomePageWidget()->isVisible(), open.isEmpty());
+        QCOMPARE(front.clickEachTab([&](int) { QCOMPARE(front.name, front.onScreen()); }), open + QStringList{"late"});
+    }
+
     // --- Removing the first (anchor) dock (bug #8) -----------------------
 
     void removeFirstDockThenAddNewAnchorsCorrectly()

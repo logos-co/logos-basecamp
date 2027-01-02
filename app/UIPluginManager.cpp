@@ -233,6 +233,19 @@ QVariantList UIPluginManager::uiModules() const
 
 void UIPluginManager::loadUiModule(const QString& moduleName)
 {
+    m_cameByItself.remove(moduleName);
+    load(moduleName);
+}
+
+void UIPluginManager::openWhatCame(const QString& appName)
+{
+    if (m_surfaces.contains(appName)) return;
+    m_cameByItself.insert(appName);
+    load(appName);
+}
+
+void UIPluginManager::load(const QString& moduleName)
+{
     qDebug() << "Loading UI module:" << moduleName;
 
     if (m_surfaces.contains(moduleName)) {
@@ -254,7 +267,7 @@ void UIPluginManager::loadUiModule(const QString& moduleName)
                 if (self->m_pendingGatedLoadName != moduleName) return;
                 self->m_pendingGatedLoadName.clear();
                 QObject::disconnect(self->m_pendingGatedLoadConn);
-                self->loadUiModule(moduleName);
+                self->load(moduleName);
             });
         return;
     }
@@ -342,7 +355,7 @@ void UIPluginManager::onSurfaceLoaded(const QString& name, logos::views::IViewSu
 
     emit uiModulesChanged();
     emit launcherAppsChanged();
-    emit pluginWindowRequested(surface->widget(), name);
+    emit pluginWindowRequested(surface->widget(), name, m_cameByItself.remove(name));
     emit navigateToApps();
     emit appReady(name);
 
@@ -352,6 +365,7 @@ void UIPluginManager::onSurfaceLoaded(const QString& name, logos::views::IViewSu
 void UIPluginManager::onPluginLoadFailed(const QString& name, const QString& error)
 {
     qWarning().noquote() << "Failed to load UI module" << name << ":\n" << error;
+    m_cameByItself.remove(name);
     unloadModuleBackendOf(name);
     emit pluginLoadFailedNotice(name, error);
 }

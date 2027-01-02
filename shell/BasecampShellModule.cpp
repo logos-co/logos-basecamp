@@ -1826,7 +1826,7 @@ private:
         // apps' records say. The Runtime's list of modules does not.
         if (!m_claimedViews.contains(key) && m_window && m_window->backend()) {
             if (logos::builtin::isBuiltIn(appIdForModule(moduleName, {}))) {
-                emit m_window->backend()->pluginWindowRequested(widget, mv.appId);
+                emit m_window->backend()->pluginWindowRequested(widget, mv.appId, true);
             } else {
                 m_cameByItself.insert(key, false);
                 openWhatCame();
@@ -1876,10 +1876,10 @@ private:
             if (app.isEmpty() || !shown.isEmpty() || !isTheLastOf(view.moduleName, view.instanceId)) asTheyAre.push_back(view);
             else apps << app;
         }
-        for (const QString& app : apps) backend->loadUiModule(app);
+        for (const QString& app : apps) backend->openWhatCame(app);
         for (const MountedView& view : asTheyAre) {
             qWarning().noquote() << "basecamp_shell: no installed app is opened with the view" << view.moduleName << view.instanceId;
-            if (view.widget) emit backend->pluginWindowRequested(view.widget, view.appId);
+            if (view.widget) emit backend->pluginWindowRequested(view.widget, view.appId, true);
         }
         if (unknown.isEmpty()) return;
         backend->whenAppsRead([self = QPointer<ShellWindowController>(this), unknown] {

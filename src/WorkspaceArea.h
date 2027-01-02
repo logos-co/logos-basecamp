@@ -39,10 +39,11 @@ public:
     Q_INVOKABLE void closeDock(const QString& moduleName);
     void closeAppInFront();   // as the cross on its tab does
 
-    // False when the app was there, under its stopped panel: the panel goes, and nobody is taken to the app.
+    // False when the app was there, under its stopped panel: the panel goes, and nobody is taken to the app. `behind`: what is in front stays.
     bool addPluginDock(QWidget* pluginWidget,
                        const QString& moduleName,
-                       const QString& displayLabel = {});
+                       const QString& displayLabel = {},
+                       bool behind = false);
     void removePluginDock(const QString& moduleName);
     void activatePluginDock(const QString& moduleName);
     void removePluginDock(QWidget* pluginWidget);

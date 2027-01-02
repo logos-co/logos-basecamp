@@ -508,7 +508,8 @@ void WorkspaceArea::placeDockInGrid(QDockWidget* dock, int gridIndex)
 
 bool WorkspaceArea::addPluginDock(QWidget* pluginWidget,
                                   const QString& moduleName,
-                                  const QString& displayLabel)
+                                  const QString& displayLabel,
+                                  bool behind)
 {
     if (!pluginWidget || moduleName.isEmpty()) return true;
     if (m_docks.contains(moduleName)) {
@@ -517,7 +518,7 @@ bool WorkspaceArea::addPluginDock(QWidget* pluginWidget,
             updateQmlPluginActiveStates();   // the view's QML is a new one
             return false;
         }
-        activatePluginDock(moduleName);
+        if (!behind) activatePluginDock(moduleName);
         return true;
     }
 
@@ -544,16 +545,18 @@ bool WorkspaceArea::addPluginDock(QWidget* pluginWidget,
     } else if (m_sideBySide) {
         placeDockInGrid(dock, m_dockOrder.size());
     } else {
+        const auto app = appInFront();
+        QDockWidget* before = !app ? m_firstDock : app->isEmpty() ? m_welcomeDock : m_docks.value(*app);
         tabifyDockWidget(m_firstDock, dock);
-        dock->raise();
+        (behind && before ? before : dock)->raise();
     }
 
     m_docks[moduleName] = dock;
     m_dockOrder.append(moduleName);
 
-    QTimer::singleShot(0, this, [this, moduleName]() {
+    QTimer::singleShot(0, this, [this, moduleName, behind]() {
         styleAllTabBars();
-        activatePluginDock(moduleName);
+        if (!behind) activatePluginDock(moduleName);
         tellAppInFront();   // its tab may have come to the front before the bar was listened to
     });
     updateQmlPluginActiveStates();

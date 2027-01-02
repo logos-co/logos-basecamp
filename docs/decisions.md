@@ -1138,6 +1138,12 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
     name, a click on the app would make a second tab, and the app could not ask for a file. Until 2 January 2027 that was so for each view that came
     after the list was read, and who is first is chance. Only a view that no installed app is opened with is still docked as it comes. App
     Manager's and Package Manager's pages take their views as before.
+  - **Such an app takes the front from nothing that the person has chosen.** It comes in front where nobody has done anything in this window yet, as
+    after a crash. Once somebody has clicked there, touched it, turned the wheel or pressed a key, or has opened a page or an app, also by a link, it
+    opens in its tab behind, and the page, the tab and the keyboard stay where they are. What is done in a sheet does not count, and neither does
+    Alt or another such key by itself. Nor does a letter: who was typing when the window crashed types on in the next one, and wants the app back.
+    What the person does while the app is on its way counts too; where that is a click on the same app, it comes in front. Before, an app came over
+    whatever the person had gone to in the first seconds after a crash, and over their work when somebody started it by command.
   - **An open app whose installation is gone is closed**, also where somebody else has removed it and installed it anew at once. The window goes by
     the instance that its tab shows, since the Runtime gives no instance a second time. The tab stayed with its panel "stopped", and a click
     on the app brought it to the front and did nothing more: the new version did not start, and where a rule of the person's held it back, nobody
@@ -1159,7 +1165,9 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
 - **Verification:** `tst_trusted_dialogs` (in `b1-unit-tests`, Linux); `intents-e2e-test`: after a crash of the window's program App Manager's page
   and the open app are in the next window under the app's own name, and the app may ask for a file; one that ends the window again is closed, the
   person reads it, and opens it by hand; after a power cut, with the app up before the window has the list of apps and after it, the first crash
-  counts as the first. Both apps tests: an app that is started by command has one tab under its own name. `launcher-own-rules-apps-test`: an open app
+  counts as the first. Both apps tests: an app that is started by command has one tab under its own name, and App Manager's page stays in front of
+  it. `window_parts_test` and `workspace_area_test` (`unit-tests`, and on Windows) for what counts as use and for the tab behind, and
+  `surface_ownership_test` (`phase5-e2e-test`) for whose wish it is. `launcher-own-rules-apps-test`: an open app
   that is installed anew is held back by the person's rule, in both orders, and also where the window hears of it late. `tst_sheet_gate`: how long
   it is remembered. `intents-form-b-e2e-test`: App Manager's page is in the next window.
 

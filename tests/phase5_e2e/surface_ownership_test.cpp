@@ -306,6 +306,39 @@ private slots:
         QVERIFY(!m_surface->widget()->testAttribute(Qt::WA_SetWindowIcon));
     }
 
+    void theWindowHearsWhichAppCameByItself_data() {
+        QTest::addColumn<QString>("asks");   // the person, for the same app
+        QTest::newRow("nobody asks") << QString();
+        QTest::newRow("a click before its view is there") << QStringLiteral("click");
+        QTest::newRow("another of its windows") << QStringLiteral("load");
+    }
+
+    // The window decides then whether it may come in front [G1517].
+    void theWindowHearsWhichAppCameByItself() {
+        QFETCH(QString, asks);
+        m_surface->fail(QStringLiteral("no answer"));
+        letTheLoopRun();
+        QSignalSpy shown(m_manager.get(), &UIPluginManager::pluginWindowRequested);
+        m_surface = nullptr;
+        m_manager->openWhatCame(kApp);
+        QTRY_VERIFY(m_surface);
+        if (asks == QLatin1String("click")) m_manager->onAppLauncherClicked(kApp);
+        if (asks == QLatin1String("load")) m_manager->loadUiModule(kApp);
+        m_surface->becomeReady();
+        QCOMPARE(shown.count(), 1);
+        QCOMPARE(shown.first().at(1).toString(), kApp);
+        QCOMPARE(shown.first().at(2).toBool(), asks.isEmpty());
+
+        // Closed, and opened by the person: that is over.
+        m_manager->unloadUiModule(kApp);
+        letTheLoopRun();
+        shown.clear();
+        startLoading();
+        m_surface->becomeReady();
+        QCOMPARE(shown.count(), 1);
+        QVERIFY(!shown.first().at(2).toBool());
+    }
+
     // Stopped by command, or ended by itself: the person gets the stopped panel in its place.
     void aViewThatIsGoneLeavesTheStoppedPanel() {
         QSignalSpy stopped(m_manager.get(), &UIPluginManager::appBackendStopped);

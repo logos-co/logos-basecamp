@@ -258,6 +258,7 @@ public slots:
 
     // UI Module operations — delegated to UIPluginManager.
     void loadUiModule(const QString& moduleName);
+    void openWhatCame(const QString& appName);
     void unloadUiModule(const QString& moduleName);
     void restartUiModule(const QString& moduleName);
     void activateApp(const QString& appName);
@@ -544,7 +545,7 @@ signals:
     void confirmationWithdrawn(const QString& requestId);
 
     // MDI coordination (re-emitted from UIPluginManager).
-    void pluginWindowRequested(QWidget* widget, const QString& title);
+    void pluginWindowRequested(QWidget* widget, const QString& title, bool cameByItself);
     void pluginWindowRemoveRequested(QWidget* widget);
     // Presentation seam — see IShellHost::onPresentAppRequested.
     void presentAppRequested(QWidget* widget);

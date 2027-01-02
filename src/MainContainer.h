@@ -13,6 +13,7 @@ class QTimer;
 namespace Logos { class ThemeManager; }
 class WorkspaceArea;
 class ShortcutBridge;
+class WindowParts;
 
 // MainContainer — the UI shell. Holds exactly one host-side pointer, an
 // IShellHost*: no LogosAPI*, no QtLogosCore*, no MainUIBackend*. QML reaches
@@ -38,7 +39,7 @@ public:
     // ── IShellObserver ──────────────────────────────────────────────────────
     void onSectionIndexChanged(int index) override;
     void onNavigateToApps() override;
-    void onPluginWindowRequested(QWidget* widget, const QString& title) override;
+    void onPluginWindowRequested(QWidget* widget, const QString& title, bool cameByItself) override;
     void onPluginWindowRemoveRequested(QWidget* widget) override;
     // Presentation seam. Branches on the widget pointer because this class
     // decided where each widget was mounted.
@@ -103,6 +104,12 @@ private:
     QList<SectionPage> m_sectionPages;
     void stayOnThisPage();
     bool m_suppressNextNavToApps = false;
+
+    // Whether the person has chosen anything in this window yet. Until then an app that comes by itself comes in front, and afterwards it
+    // opens in its tab behind [G1517].
+    bool hasChosen() const;
+    WindowParts* m_windowParts = nullptr;
+    bool m_hasOpened = false;   // a page or an app, also by a link, which is no key and no click here
 
     // Content views (QML for Settings)
     QQuickWidget* m_contentWidget;

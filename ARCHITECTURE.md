@@ -137,7 +137,7 @@ Making the shell a standard Logos module aligns its lifecycle, configuration, ca
    - Inside `_MODULE_init`, `create_basecamp_shell` resolves the C ABI function `lcn_trusted_qt_host_v1()` exported by `lcn-qt-host` (and `lcn_form_b_host_v1()` on Form B) and **fails closed** if the host table is absent, wrong version, or missing `run_on_main` / `trust_dialog`.
    - `BasecampShellModule` never executes synchronous Runtime Control calls inside `_MODULE_init` and never blocks the Qt GUI thread. Instead, it posts UI initialization onto `lcn-qt-host`'s Qt main thread via `hostTable->run_on_main`, constructing `ShellWindowController` and `Window` (`app/window.{h,cpp}`).
 4. **Strict Qt-only shell chrome boundary (`IShellView` / `IShellHost`):**
-   - `Window` loads `plugins/main_ui` via `QPluginLoader`, casts to `IShellView*`, checks `hostAbiVersion() == IShellHost_abi` (`5`), and hands it a `ShellHostAdapter` (`IShellHost*`).
+   - `Window` loads `plugins/main_ui` via `QPluginLoader`, casts to `IShellView*`, checks `hostAbiVersion() == IShellHost_abi` (`6`), and hands it a `ShellHostAdapter` (`IShellHost*`).
    - Only `QObject* backendObject()`, `QWidget*`, and Qt value types cross `IShellHost` / `IShellObserver`. Because `main_ui` links Qt alone (zero Logos SDK/runtime symbols, enforced by `symbol-gate` and `shell-single-image-gate`), UI chrome stays cleanly separated from runtime authority and never links a second copy of `LcnQt::guard_widgets` or `Logos::DesignSystem`.
 5. **Coroutine-to-GUI bridging & Loader-safe Quit:**
    - Incoming Logos RPCs (`open_link`, `other_version_started`, `prompt_secret`, `session_renewed`, `shell_status`, `wait_window`) run as C++20 coroutines on the SDK executor, marshal work onto the Qt GUI thread with `QMetaObject::invokeMethod(..., Qt::QueuedConnection)`, and resume via `logos::sdk::CompletionCell`.
@@ -179,7 +179,7 @@ flowchart TB
         BACK -->|"creates per opened app"| HOST
         HOST -->|"starts <app>_backend & <app>_view async"| RTADAPT
         VMAN -->|"viewSurfaceMounted(module, instance, QWidget*)"| HOST
-        HOST -->|"onPluginWindowRequested(container, appName)"| CONT
+        HOST -->|"onPluginWindowRequested(container, appName, cameByItself)"| CONT
     end
 
     FORMA["Linux Form A: FormACompositor surface QWidget (Wayland wl_shm over C2 channel)"] -.->|"mounts in container"| VMAN
@@ -190,7 +190,7 @@ Step-by-step composition lifecycle when the user opens an app:
 
 1. **Container allocation & slot placement (`UIPluginManager` -> `MainContainer`):**
    - Clicking an app icon in `SidebarPanel.qml` (or navigating to the Applications / Package Manager section) calls `IShellHost::loadUiModule(appName)` -> `UIPluginManager`, which constructs a `FormASurfaceHost` (Linux Form A) or `FormBSurfaceHost` (Form B) via the registered `IViewSurfaceHost` factory.
-   - That surface host allocates a zero-margin container `QWidget` (`QVBoxLayout`) and notifies `MainContainer::onPluginWindowRequested(container, appName)` via `IShellObserver`:
+   - That surface host allocates a zero-margin container `QWidget` (`QVBoxLayout`) and notifies `MainContainer::onPluginWindowRequested(container, appName, cameByItself)` via `IShellObserver`:
      - **Hoisted shell-section apps (`package_manager_ui`, `app_manager_ui`, declared in `DefaultApps.h`):** `MainContainer` inserts `container` directly into its dedicated page in `m_contentStack`, replacing the startup loading placeholder (`Loading Package Manager...` / `Loading App Manager...`).
      - **User workspace apps (`chat_ui`, `storage_ui`, `delivery_demo`, `blockchain_ui`, `openmetrics_ui`, `lez_wallet_ui`):** `MainContainer` hands `container` to `WorkspaceArea::addPluginDock`, which wraps it in a `QDockWidget` and tabifies it (`tabifyDockWidget`) in the workspace tab strip (supporting drag-to-detach and side-by-side layouts while keeping the sidebar and tab bar under shell control).
 2. **Backend + view start & surface attachment:**

@@ -51,6 +51,22 @@ quint32 theKey(const QKeyEvent* key)
 #endif
 }
 
+bool isUse(const QEvent* event)
+{
+    switch (event->type()) {
+    case QEvent::MouseButtonPress:
+    case QEvent::TouchBegin:
+    case QEvent::TabletPress:
+    case QEvent::Wheel: return true;
+    case QEvent::KeyPress: {
+        const auto* key = static_cast<const QKeyEvent*>(event);
+        if (key->key() >= Qt::Key_Shift && key->key() <= Qt::Key_ScrollLock) return false;   // Alt by itself is the way to another window
+        return key->text().isEmpty() || !key->text().front().isPrint();   // who was typing when the window before ended types on here
+    }
+    default: return false;
+    }
+}
+
 } // namespace
 
 WindowParts::WindowParts(QWidget* inWindow, std::function<QList<QWidget*>()> parts, std::function<void()> closeTheApp)
@@ -65,6 +81,7 @@ bool WindowParts::eventFilter(QObject* watched, QEvent* event)
         // The held key's end goes to the window that the person is in now. Not at once: an app that had the keyboard may do this by its end.
         QTimer::singleShot(0, this, [this] { if (!m_inWindow || !m_inWindow->isActiveWindow()) m_closedBy = 0; });
     }
+    if (!m_wasUsed && m_inWindow && watched == m_inWindow->window()->windowHandle()) m_wasUsed = isUse(event);
     if (event->type() != QEvent::ShortcutOverride && event->type() != QEvent::KeyPress && event->type() != QEvent::KeyRelease) return false;
     const auto* key = static_cast<QKeyEvent*>(event);
     if (!m_inWindow || watched != m_inWindow->window()->windowHandle()) return false;
