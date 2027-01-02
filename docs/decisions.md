@@ -1157,9 +1157,10 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
     minutes counts as come back. Another window that starts within two minutes of the apps' return leaves the channels of all apps unread that
     come by themselves in that time, stops their views as for a closed tab, and tells the person that the apps were not opened again and that a
     click in the sidebar opens one. App Manager's and Package Manager's pages come as ever. Another `logosd` begins anew.
-- **Limits:** an app that ends the window more than two minutes after it came back comes back each time. An app that somebody starts by command in
-  the two minutes in which none may come back is stopped like the others; a click opens it. A view whose channel is lost for another
-  reason still has no second one. That needs core or `logos-qt-host`. Of several apps that come back, the one in front need not be the one from
+- **Limits:** an app that ends the window more than two minutes after it came back comes back each time. After nine crashes in one series there is no
+  window any more, and nothing on the screen says so; a click on Basecamp's icon brings it back and begins a new series. An app that somebody
+  starts by command in the two minutes in which none may come back is stopped like the others; a click opens it. A view whose channel is lost for
+  another reason still has no second one. That needs core or `logos-qt-host`. Of several apps that come back, the one in front need not be the one from
   before. On macOS and Windows the views end with the window's program, and `logosd` brings back the window alone: there the person opens the apps
   again.
 - **Verification:** `tst_trusted_dialogs` (in `b1-unit-tests`, Linux); `intents-e2e-test`: after a crash of the window's program App Manager's page
@@ -1167,9 +1168,9 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
   person reads it, and opens it by hand; after a power cut, with the app up before the window has the list of apps and after it, the first crash
   counts as the first. Both apps tests: an app that is started by command has one tab under its own name, and App Manager's page stays in front of
   it. `window_parts_test` and `workspace_area_test` (`unit-tests`, and on Windows) for what counts as use and for the tab behind, and
-  `surface_ownership_test` (`phase5-e2e-test`) for whose wish it is. `launcher-own-rules-apps-test`: an open app
-  that is installed anew is held back by the person's rule, in both orders, and also where the window hears of it late. `tst_sheet_gate`: how long
-  it is remembered. `intents-form-b-e2e-test`: App Manager's page is in the next window.
+  `surface_ownership_test` (`phase5-e2e-test`) for whose wish it is. Every apps test: nine crashes in one series, no window, the icon, a window.
+  `launcher-own-rules-apps-test`: an open app that is installed anew is held back by the person's rule, in both orders, and also where the window
+  hears of it late. `tst_sheet_gate`: how long it is remembered. `intents-form-b-e2e-test`: App Manager's page is in the next window.
 
 ### G1518: A manager's page that did not come is loaded again when the person chooses it again
 - **Kind:** IMPL · **Specs:** none.
