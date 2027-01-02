@@ -1152,7 +1152,8 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
   page was the chosen one already. Only the way over another page helped, and nothing said so.
 - **Decision.** Choosing the page that is shown already counts as choosing it. An empty page loads its app then. For a page that has its app, and
   for one whose app is on its way, nothing changes.
-- **Verification:** `intents-e2e-test`: the program of the views is away at the first press and back at the second.
+- **Verification:** `intents-e2e-test`: the program of the views is away at the first press and back at the second. `intents-form-b-e2e-test` and
+  the apps test on Windows: the same with the folder of App Manager's view, and with a link for the press.
 
 ### G1519: The first app that is opened after a start comes in front
 - **Kind:** IMPL · **Specs:** none.

@@ -2173,6 +2173,31 @@ def test():
             until(20, "App Manager's page", app_managers_page, every=0.5)
             stop()
 
+    if FORM_B:   # by a link, which Windows takes without a screen
+        @step("App Manager's page that did not come: it is chosen again, and it is there")
+        def _():
+            started_again()
+            must("module", "stop", "app_manager_ui_view")
+            stop()
+            basecamp()
+            until(20, "the window", main_window)
+            assert not runs("app_manager_ui_view"), modules()
+            view = APP + "/share/logos-basecamp/builtins/app_manager_ui/app_manager_ui_view"
+            os.rename(view, view + ".away")
+            try:
+                link("basecamp://app/app_manager_ui")
+                notice = until(45, "it says that the app did not open", lambda: person.find("Couldn.t Load App"), every=0.5)[0]
+            finally:
+                os.rename(view + ".away", view)
+            assert not runs("app_manager_ui_view"), modules()
+            person.close(notice)
+            time.sleep(1)
+            link("basecamp://app/app_manager_ui")
+            until(20, "App Manager's page", lambda: runs("app_manager_ui_view"), every=0.5)
+            time.sleep(1)
+            assert not person.find("Couldn.t Load App"), "a notice"
+            stop()
+
     @step("a window that was hidden stays hidden when logosd starts it again after a crash, and a start brings it back")
     def _():
         started_again()
