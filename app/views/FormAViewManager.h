@@ -98,13 +98,20 @@ private:
         std::string name, module, instance;
         int fd;
     };
+    // What the host calls. It takes its handler back without waiting for a call that has begun, so a channel can come after this manager is
+    // gone. The door is therefore never freed, and nobody is behind it then. Only one manager at a time has the host's handler.
+    struct Door {
+        std::mutex mu;
+        FormAViewManager* manager = nullptr;
+    };
+    static Door& door();
 
     static void channelTrampoline(void* user,
                                   const char* channelName,
                                   const char* peerModule,
                                   const char* peerInstanceId,
                                   int fd);
-    void take(const EarlyChannel& channel);   // under `m_channelMu`
+    void take(const EarlyChannel& channel);   // under the door's lock
 
     const lcn_trusted_qt_host_v1_t* m_hostTable = nullptr;
     QWidget* m_parentWindow = nullptr;
@@ -112,8 +119,7 @@ private:
     bool m_channelRegistered = false;
     bool m_stopped = false;
 
-    mutable std::mutex m_channelMu;   // the next five: channels come on the member's thread
-    bool m_takesChannels = false;
+    bool m_takesChannels = false;   // this and the next four under the door's lock: channels come on the member's thread
     std::vector<EarlyChannel> m_early;
     bool m_viewsAreNew = false;
     std::function<bool(const QString&)> m_mayBeShown;

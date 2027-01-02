@@ -24,17 +24,23 @@ FormAViewManager::~FormAViewManager() {
     shutdown();
 }
 
+FormAViewManager::Door& FormAViewManager::door() {
+    static Door& only = *new Door;
+    return only;
+}
+
 void FormAViewManager::channelTrampoline(void* user,
                                          const char* channelName,
                                          const char* peerModule,
                                          const char* peerInstanceId,
                                          int fd) {
-    auto* self = static_cast<FormAViewManager*>(user);
+    Door& door = *static_cast<Door*>(user);
+    std::lock_guard<std::mutex> lock(door.mu);
+    FormAViewManager* self = door.manager;
     if (!self || !channelName || !peerModule || !peerInstanceId) {
         if (fd >= 0) ::close(fd);
         return;
     }
-    std::lock_guard<std::mutex> lock(self->m_channelMu);
     if (self->m_takesChannels) self->take({channelName, peerModule, peerInstanceId, fd});
     else self->m_early.push_back({channelName, peerModule, peerInstanceId, fd});
 }
@@ -55,18 +61,22 @@ void FormAViewManager::take(const EarlyChannel& c) {
 }
 
 void FormAViewManager::nowTheViewsAreNew() {
-    std::lock_guard<std::mutex> lock(m_channelMu);
+    std::lock_guard<std::mutex> lock(door().mu);
     m_viewsAreNew = true;
 }
 
 bool FormAViewManager::wasThereBefore(const QString& moduleName, const QString& instanceId) const {
-    std::lock_guard<std::mutex> lock(m_channelMu);
+    std::lock_guard<std::mutex> lock(door().mu);
     return m_before.contains({moduleName, instanceId});
 }
 
 bool FormAViewManager::listen(QString* errorOut) {
     if (m_channelRegistered || !m_hostTable || !m_hostTable->register_channel_handler) return true;
-    if (m_hostTable->register_channel_handler(m_hostTable->host_ctx, &channelTrampoline, this) != 0) {
+    {
+        std::lock_guard<std::mutex> lock(door().mu);
+        if (!door().manager) door().manager = this;
+    }
+    if (m_hostTable->register_channel_handler(m_hostTable->host_ctx, &channelTrampoline, &door()) != 0) {
         if (errorOut) *errorOut = QStringLiteral("failed to register C2 channel handler on lcn-qt-host");
         return false;
     }
@@ -130,7 +140,7 @@ bool FormAViewManager::start(QString* errorOut, std::function<bool(const QString
         return false;
     }
 
-    std::lock_guard<std::mutex> lock(m_channelMu);
+    std::lock_guard<std::mutex> lock(door().mu);
     m_takesChannels = true;
     m_mayBeShown = std::move(mayBeShown);
     for (const EarlyChannel& c : std::exchange(m_early, {})) take(c);
@@ -146,7 +156,8 @@ void FormAViewManager::shutdown() {
         m_channelRegistered = false;
     }
     {
-        std::lock_guard<std::mutex> lock(m_channelMu);
+        std::lock_guard<std::mutex> lock(door().mu);   // also waits for a call that is under way
+        if (door().manager == this) door().manager = nullptr;
         m_takesChannels = false;
         for (const EarlyChannel& c : std::exchange(m_early, {}))
             if (c.fd >= 0) ::close(c.fd);

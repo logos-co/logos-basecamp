@@ -313,6 +313,19 @@ void testAViewThatIsThereBeforeTheWindow() {
         assert(connected == QStringList({"one_view", "other_view"}) && leftOut == QStringList({"one_view", "two_view"}));
         assert(!isClosed(views.back()) && !formA.wasThereBefore("one_view", "one_view"));
     }
+    {   // The host has read its handler, and calls it only when the shell has ended: it does not wait for such a call.
+        auto formA = std::make_unique<logos::views::FormAViewManager>(&table, nullptr, folder.path() + "/saves.cbor");
+        assert(formA->listen() && formA->start());
+        const Host before = host;
+        formA->shutdown();
+        host = before;
+        views.push_back(comes("one_view"));
+        assert(isClosed(views.back()));   // a view whose channel is kept waits for a picture without end
+        formA.reset();
+        host = before;
+        views.push_back(comes("one_view"));
+        assert(isClosed(views.back()));
+    }
     for (const int fd : views) ::close(fd);
     std::cout << "[PASS] testAViewThatIsThereBeforeTheWindow\n";
 }

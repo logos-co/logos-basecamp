@@ -1129,7 +1129,9 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
   after a crash of the window's program, where all views are there already, nearly always. On macOS and Windows the views are a part of the
   window's program and were never concerned.
 - **Decision.** The shell registers for the channels before its init returns, which is before core can count it as ready. What comes before the
-  window is there is kept and handed over with it. What is still kept when the shell ends is closed.
+  window is there is kept and handed over with it. What is still kept when the shell ends is closed. So is what comes later: the host reads the
+  shell's handler and calls it only after it has let its own lock go, so a call can come when the shell has taken the handler back. It finds a lock
+  of ours that is never freed, and nobody behind it.
   - **An app that was open when the window's program ended comes back as the person's open app**, by the same door as a click on it. That waits until
     the installed apps are read, since the channel names a module, and so does the Runtime's list. Docked as it came, the app would be in a tab
     with the module's name, a click on the app would make a second tab, and the app could not ask for a file.
