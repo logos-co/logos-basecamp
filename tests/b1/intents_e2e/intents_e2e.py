@@ -360,7 +360,7 @@ class OnXServer:
 class OnWindows:
     """The desktop and the keyboard of whoever is logged in. It looks at the package's own windows and at no other one."""
 
-    KEYS = {"space": 0x20, "Tab": 0x09, "Escape": 0x1B, "shift": 0x10, "alt": 0x12}
+    KEYS = {"space": 0x20, "Tab": 0x09, "Escape": 0x1B, "shift": 0x10, "ctrl": 0x11, "alt": 0x12, "w": 0x57, "F4": 0x73}
 
     def __init__(self):
         import ctypes
@@ -1737,6 +1737,24 @@ def test():
             until(10, "the app is closed", lambda: not runs(SHIPPED_VIEW), every=0.3)
             time.sleep(1)
             gets_a_file()   # the other one is in front, and was not closed
+
+    if WINDOWS:   # without the mouse
+        @step("Ctrl+W and Ctrl+F4 close the app in front, and nothing on a manager's page")
+        def _():
+            for key in "ctrl+w", "ctrl+F4":
+                open_app()
+                until(30, SHIPPED_VIEW + " runs", lambda: runs(SHIPPED_VIEW), every=0.3)
+                link("basecamp://app/package_manager_ui")
+                time.sleep(1)
+                person.press(main_window()[0], [key])
+                time.sleep(2)
+                assert runs(SHIPPED_VIEW) and runs(PROBE_VIEW) and runs("package_manager_ui_view"), modules()
+                open_app()
+                time.sleep(1)
+                person.press(main_window()[0], [key])
+                until(10, "the app is closed by " + key, lambda: not runs(SHIPPED_VIEW), every=0.3)
+                time.sleep(1)
+                gets_a_file()   # the other one is in front, and was not closed
 
     @step("the app whose tab comes to the front because the one before it is gone may ask for a file")
     def _():
