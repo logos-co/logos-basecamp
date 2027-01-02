@@ -433,6 +433,7 @@ public slots:
 
 signals:
     void currentActiveSectionIndexChanged();
+    void currentSectionChosenAgain();
 
     void launcherAppsChanged();
     void recentlyClosedAppsChanged();

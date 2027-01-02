@@ -35,10 +35,13 @@ ShellHostAdapter::ShellHostAdapter(MainUIBackend* backend, QObject* parent)
     // Signal → observer translation, guarded on m_observer: the shell detaches
     // in destroyShell(), but PluginLoader's QTimer::singleShot(0, ...) and a 30s
     // ViewModuleHost timeout can still deliver a backend signal afterwards.
-    connect(m_backend, &MainUIBackend::currentActiveSectionIndexChanged, this, [this]() {
+    const auto showSection = [this]() {
         if (!m_observer || !m_backend) return;
         m_observer->onSectionIndexChanged(m_backend->currentActiveSectionIndex());
-    });
+    };
+    connect(m_backend, &MainUIBackend::currentActiveSectionIndexChanged, this, showSection);
+    // The person chooses the page that they see: its app did not come, and is loaded again [G1518].
+    connect(m_backend, &MainUIBackend::currentSectionChosenAgain, this, showSection);
 
     connect(m_backend, &MainUIBackend::navigateToApps, this, [this]() {
         if (!m_observer) return;

@@ -2063,6 +2063,26 @@ def test():
         stop()
         assert "ended unexpectedly" not in shell_log()
 
+    if not FORM_B:   # else the view is a part of the window's program
+        @step("App Manager's page that did not come: the person presses its button again, and it is there")
+        def _():
+            started_again()
+            must("module", "stop", "app_manager_ui_view")   # so that it is not open at the next start
+            stop()
+            basecamp()
+            until(20, "the window", main_window)
+            program = APP + "/bin/lcn-qt-view-host"
+            os.rename(program, program + ".away")
+            person.click(*APP_MANAGER)
+            notice = until(45, "it says that the app did not open", lambda: person.find("Couldn.t Load App"), every=0.5)[0]
+            os.rename(program + ".away", program)
+            assert not app_managers_page()
+            person.close(notice)
+            time.sleep(1)
+            person.click(*APP_MANAGER)
+            until(20, "App Manager's page", app_managers_page, every=0.5)
+            stop()
+
     @step("a window that was hidden stays hidden when logosd starts it again after a crash, and a start brings it back")
     def _():
         started_again()

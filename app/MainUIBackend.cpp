@@ -413,6 +413,8 @@ void MainUIBackend::setCurrentActiveSectionIndex(int index)
     if (m_currentActiveSectionIndex != index && index >= 0) {
         m_currentActiveSectionIndex = index;
         emit currentActiveSectionIndexChanged();
+    } else if (index >= 0) {
+        emit currentSectionChosenAgain();
     }
 }
 

@@ -1099,6 +1099,15 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
   show that the real `logosd` answers `daemon-info` while it stops an app slowly. On Windows the last step of the apps test reads in the logs that no
   precise timer was refused.
 
+### G1518: A manager's page that did not come is loaded again when the person chooses it again
+- **Kind:** IMPL · **Specs:** none.
+- **Why:** App Manager and Package Manager are pages of the window, and a page loads its app when the person comes to it. When that failed, "Couldn't
+  Load App" came, and the person stood on the empty page. A press on the same button of the sidebar changed nothing, and neither did a link: the
+  page was the chosen one already. Only the way over another page helped, and nothing said so.
+- **Decision.** Choosing the page that is shown already counts as choosing it. An empty page loads its app then. For a page that has its app, and
+  for one whose app is on its way, nothing changes.
+- **Verification:** `intents-e2e-test`: the program of the views is away at the first press and back at the second.
+
 ### G1519: The first app that is opened after a start comes in front
 - **Kind:** IMPL · **Specs:** none.
 - **Why:** when an app has loaded, the window goes to the apps' page. For App Manager and Package Manager, which are pages of their own, it held back the
