@@ -17,7 +17,7 @@ import threading
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from launcher_end import APP, env, main, processes, step, tree, until   # noqa: E402
+from launcher_end import APP, PACKAGE, env, main, processes, step, tree, until   # noqa: E402
 from launcher_own_rules import path, refused, told, write   # noqa: E402
 from launcher_renew import LINK_META, configuration, instances, logged, modules, package, result, running, starts   # noqa: E402
 
@@ -33,7 +33,7 @@ FORBID = f"{RULE} --kind=deny --subject-module={BACKEND} --action=call --contrac
 CONTROL = f"{RULE} --kind=allow --subject-instance=lcn_call --scope=runtime-control --method=stop_module --target-module={BACKEND}"
 ITS_OWN = f"{RULE} --kind=deny --subject-instance=lcn_call --action=call --contract={BACKEND} --method=answer"
 
-VIEWS_RUN_ALONE = os.path.exists(APP + "/bin/lcn-qt-view-host")   # else they are a part of the window's program
+VIEWS_RUN_ALONE = os.path.exists(PACKAGE + "/bin/lcn-qt-view-host")   # else they are a part of the window's program. APP is not there yet
 
 env["QT_FORCE_STDERR_LOGGING"] = "1"   # else Qt writes to the journal where there is one, and nowhere here
 

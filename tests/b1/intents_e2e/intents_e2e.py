@@ -2216,6 +2216,8 @@ def test():
             kill(process)
             until(60, "another process has the window", lambda: runs("basecamp_shell") and shell_process() not in (None, process), every=0.5)
             until(20, "the window", main_window)
+            if not FORM_B:   # where it opens it comes in front, also of a page that was clicked before
+                until(60, "the app is open again", lambda: opened() > before)
             time.sleep(3)
             person.click(*APP_MANAGER)
             until(15, "App Manager's page", app_managers_page, every=0.5)
@@ -2322,10 +2324,12 @@ def test():
         @step("App Manager's page that did not come: the person presses its button again, and it is there")
         def _():
             started_again()
+            show_probe()
             must("module", "stop", "app_manager_ui_view")   # so that it is not open at the next start
             stop()
             basecamp()
             until(20, "the window", main_window)
+            until(60, "the app that was open is there", tabs)   # else it needs the program too, or comes in front of the page later
             program = APP + "/bin/lcn-qt-view-host"
             os.rename(program, program + ".away")
             person.click(*APP_MANAGER)
