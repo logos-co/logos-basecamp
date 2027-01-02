@@ -238,12 +238,17 @@ void ShellRuntimeAdapter::readNextPage() {
                          std::fprintf(stderr, "basecamp_shell: list_modules failed: %s\n", why.toUtf8().constData());
                          std::fflush(stderr);
                      }
-                     // The next one begins first: who is told may open a dialog here, and that waits for a person.
                      const auto read = std::exchange(m_reading, nullptr);
                      if (!m_nextListFor.empty()) readModules();
+                     // Each in a turn of its own, after what hears of the new list below. Should one of them wait for a person there, it
+                     // holds up nobody, and after one that ends the shell nobody is told.
+                     for (auto& told : read->wanted) {
+                         if (!told) continue;
+                         QMetaObject::invokeMethod(this, [this, told = std::move(told), ok]() {
+                             if (!m_shuttingDown.load(std::memory_order_acquire)) told(ok);
+                         }, Qt::QueuedConnection);
+                     }
                      if (ok) takeModules(std::move(read->pages).records());
-                     for (const auto& told : read->wanted)
-                         if (told) told(ok);
                  });
 }
 

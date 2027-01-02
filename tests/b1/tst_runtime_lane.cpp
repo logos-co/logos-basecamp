@@ -301,6 +301,38 @@ void theListIsFromAfterTheQuestion() {
     }
 }
 
+// Everybody who is told of a list has a turn of the window's loop: who waits for a person in theirs holds up nobody, and after the shell's
+// end nobody is told any more.
+void eachIsToldByItself() {
+    for (const QString who : {QStringLiteral("one who asked"), QStringLiteral("the window"), QStringLiteral("the end")}) {
+        const std::string name = "each by itself, " + who.toStdString();
+        Shell s(name.c_str());
+        QStringList heard;
+        const auto waits = [&heard] {
+            heard.append(QStringLiteral("waits"));
+            runFor(500);
+            heard.append(QStringLiteral("has waited"));
+        };
+        s.adapter->refreshModulesAsync([&](bool) {   // the next list is for both below
+            if (who != QLatin1String("the window")) return;
+            QObject::connect(s.adapter.get(), &ShellRuntimeAdapter::modulesUpdated, s.adapter.get(), waits, Qt::SingleShotConnection);
+        });
+        s.adapter->refreshModulesAsync([&](bool) {
+            if (who == QLatin1String("one who asked")) return waits();
+            if (who == QLatin1String("the end")) s.adapter->shutdown();
+            heard.append(QStringLiteral("the first"));
+        });
+        s.adapter->refreshModulesAsync([&heard](bool) { heard.append(QStringLiteral("the second")); });
+        const QStringList as = who == QLatin1String("one who asked") ? QStringList{"waits", "the second", "has waited"}
+                               : who == QLatin1String("the window")  ? QStringList{"waits", "the first", "the second", "has waited"}
+                                                                     : QStringList{"the first"};
+        CHECK(comes([&] { return heard.size() >= as.size(); }));
+        runFor(50);
+        if (heard != as) std::cerr << qPrintable(heard.join(QStringLiteral("; "))) << "\n";
+        CHECK(heard == as);
+    }
+}
+
 // An app's start was refused as out of date, and then logosd stands still. Once it goes on the app is not started any more: its tab has
 // given up by then, and would not be there for it.
 void aStartThatComesTooLateIsNone() {
@@ -462,6 +494,7 @@ int main(int argc, char** argv) {
     aPageThatFails();
     manyAskAtOnce();
     theListIsFromAfterTheQuestion();
+    eachIsToldByItself();
     aStartThatComesTooLateIsNone();
     theEventsComeFirst();
     aQuitWhileLogosdStandsStill();
