@@ -5,6 +5,7 @@
 
 #include <QApplication>
 #include <QBoxLayout>
+#include <QCursor>
 #include <QDebug>
 #include <QDir>
 #include <QDirIterator>
@@ -20,6 +21,7 @@
 #include <QMouseEvent>
 #include <QPainterPath>
 #include <QPixmap>
+#include <QPoint>
 #include <QQmlContext>
 #include <QQmlEngine>
 #include <QQuickItem>
@@ -64,6 +66,11 @@ protected:
         painter.drawLine(cross.topRight(), cross.bottomLeft());
     }
 };
+
+std::optional<QPoint> mouseOn(const QTabBar* tabBar)
+{
+    return tabBar->underMouse() ? std::optional(tabBar->mapFromGlobal(QCursor::pos())) : std::nullopt;
+}
 
 class ZeroTitleWidget : public QWidget {
 public:
@@ -596,6 +603,11 @@ void WorkspaceArea::closeDock(const QString& moduleName)
     emit pluginClosed(moduleName);
 }
 
+void WorkspaceArea::closeAppInFront()
+{
+    if (const auto app = appInFront()) closeDock(*app);   // the welcome page is none
+}
+
 void WorkspaceArea::activatePluginDock(const QString& moduleName)
 {
     QDockWidget* dock = m_docks.value(moduleName);
@@ -782,6 +794,7 @@ void WorkspaceArea::customizeTabBarStyle(QTabBar* tabBar)
     connect(tabBar, &QTabBar::currentChanged, this,
             [this, tabBar](int index) {
                 Q_UNUSED(index)
+                showCrosses(tabBar, mouseOn(tabBar));
                 updateQmlPluginActiveStates();
                 syncWelcomeVisibility();
                 QPointer<QTabBar> guard(tabBar);
@@ -863,12 +876,22 @@ void WorkspaceArea::installTabBarCloseButtons(QTabBar* tabBar)
                 }
             }
         });
-        btn->installEventFilter(this);
         tabBar->setTabButton(i, closeSide, btn);   // which shows it
-        btn->setVisible(false);                    // hover-show only
     }
+    showCrosses(tabBar, mouseOn(tabBar));
     tabBar->setMouseTracking(true);
     hideSpacerTab(tabBar);
+}
+
+// Always on the tab in front, since a finger and the keys bring no mouse over a tab, and on the one under the mouse.
+void WorkspaceArea::showCrosses(QTabBar* tabBar, std::optional<QPoint> mouse)
+{
+    for (int i = 0; i < tabBar->count(); ++i) {
+        QWidget* cross = tabBar->tabButton(i, QTabBar::LeftSide);
+        if (!cross) continue;
+        const bool under = mouse && (tabBar->tabRect(i).contains(*mouse) || cross->geometry().contains(*mouse));
+        cross->setVisible(under || i == tabBar->currentIndex());
+    }
 }
 
 void WorkspaceArea::hideSpacerTab(QTabBar* tabBar)
@@ -999,7 +1022,7 @@ void WorkspaceArea::updateQmlPluginActiveStates()
 }
 
 // ---------------------------------------------------------------------------
-// Event filter — hover-show for close buttons + wheel-scroll between tabs.
+// Event filter — the crosses under the mouse + wheel-scroll between tabs.
 // Ported from MdiView's eventFilter, minus the "+" add-button branch.
 // ---------------------------------------------------------------------------
 
@@ -1023,23 +1046,11 @@ bool WorkspaceArea::eventFilter(QObject* watched, QEvent* event)
             break;
         }
         case QEvent::MouseMove: {
-            const QPoint pos = static_cast<QMouseEvent*>(event)->position().toPoint();
-            for (int i = 0; i < tabBar->count(); ++i) {
-                QWidget* closeBtn = tabBar->tabButton(i, QTabBar::LeftSide);
-                if (closeBtn) {
-                    const QRect tabRect = tabBar->tabRect(i);
-                    const bool overTabOrButton = tabRect.contains(pos)
-                        || closeBtn->geometry().contains(pos);
-                    closeBtn->setVisible(overTabOrButton);
-                }
-            }
+            showCrosses(tabBar, static_cast<QMouseEvent*>(event)->position().toPoint());
             break;
         }
         case QEvent::Leave: {
-            for (int i = 0; i < tabBar->count(); ++i) {
-                QWidget* closeBtn = tabBar->tabButton(i, QTabBar::LeftSide);
-                if (closeBtn) closeBtn->setVisible(false);
-            }
+            showCrosses(tabBar, std::nullopt);
             break;
         }
         case QEvent::Wheel: {
@@ -1064,17 +1075,6 @@ bool WorkspaceArea::eventFilter(QObject* watched, QEvent* event)
         }
         default:
             break;
-        }
-    }
-
-    // Close button hover persistence — show when pointer enters the
-    // button itself, hide on leave.
-    if (event->type() == QEvent::Enter || event->type() == QEvent::Leave) {
-        if (auto* btn = qobject_cast<QToolButton*>(watched)) {
-            if (qobject_cast<QTabBar*>(btn->parent())) {
-                btn->setVisible(event->type() == QEvent::Enter);
-                return false;
-            }
         }
     }
 

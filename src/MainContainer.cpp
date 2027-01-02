@@ -118,7 +118,10 @@ MainContainer::MainContainer(IShellHost* host, QWidget* parent)
                 [this](const QString&) { m_shortcutBridge->rebindDeferred(); });
     }
 
-    new WindowParts(this, [this] { return windowParts(); });
+    new WindowParts(this, [this] { return windowParts(); }, [this] {
+        // A page of the window, as a manager's, has no cross and stays.
+        if (!m_onboardingWidget && m_contentStack->currentWidget() == m_workspaceArea) m_workspaceArea->closeAppInFront();
+    });
 
     // Subscribe to the host. These five arrive as IShellObserver virtual calls
     // rather than signals: a signal/slot connection would make both sides agree

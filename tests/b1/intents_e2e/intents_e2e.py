@@ -1705,6 +1705,25 @@ def test():
                 show_probe()
                 gets_a_file()
 
+        @step("Ctrl+W closes the app that has the keyboard, and nothing on a manager's page")
+        def _():
+            open_app()
+            until(30, SHIPPED_VIEW + " runs", lambda: runs(SHIPPED_VIEW), every=0.3)
+            time.sleep(1)
+            person.click(683, 500)   # into the app
+            link("basecamp://app/package_manager_ui")
+            time.sleep(1)
+            person.press(main_window()[0], ["ctrl+w"])
+            time.sleep(2)
+            assert runs(SHIPPED_VIEW) and runs(PROBE_VIEW) and runs("package_manager_ui_view"), modules()
+            person.click(*WORKSPACE)
+            time.sleep(1)
+            person.click(683, 500)
+            person.press(main_window()[0], ["ctrl+w"])
+            until(10, "the app is closed", lambda: not runs(SHIPPED_VIEW), every=0.3)
+            time.sleep(1)
+            gets_a_file()   # the other one is in front, and was not closed
+
     @step("the app whose tab comes to the front because the one before it is gone may ask for a file")
     def _():
         open_app()

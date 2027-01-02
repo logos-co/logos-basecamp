@@ -300,13 +300,14 @@ TestCase {
         }
     }
 
-    // The only place where the way out of an app without a mouse is written down.
-    function test_keyboard_section_names_the_key() {
+    // The only place where the ways out of an app without a mouse are written down.
+    function test_keyboard_section_names_the_keys() {
         const view = makeView()
         const text = findChild(view, "appearance.keyboard.description")
         verify(text && text.visible)
         verify(text.text.indexOf("Press F6 to") >= 0, text.text)
         verify(text.text.indexOf(Qt.platform.os === "osx" ? "⇧F6" : "Shift+F6") >= 0, text.text)
+        verify(text.text.indexOf(Qt.platform.os === "osx" ? "⌘W" : "Ctrl+W") >= 0, text.text)
         verify(text.text.indexOf("%") < 0, "a key left unfilled")
     }
 

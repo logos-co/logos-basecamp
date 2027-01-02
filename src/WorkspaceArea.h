@@ -3,6 +3,7 @@
 #include <QMainWindow>
 #include <QMap>
 #include <QPointer>
+#include <QPoint>
 #include <QStringList>
 
 #include <optional>
@@ -36,6 +37,7 @@ public:
                             : QStringLiteral("tabbed");
     }
     Q_INVOKABLE void closeDock(const QString& moduleName);
+    void closeAppInFront();   // as the cross on its tab does
 
     // False when the app was there, under its stopped panel: the panel goes, and nobody is taken to the app.
     bool addPluginDock(QWidget* pluginWidget,
@@ -86,6 +88,7 @@ private:
     void wireWelcomePage(QObject* root);
     void customizeTabBarStyle(QTabBar* tabBar);
     void installTabBarCloseButtons(QTabBar* tabBar);
+    static void showCrosses(QTabBar* tabBar, std::optional<QPoint> mouse);
     void insetTabBarGeometry(QTabBar* tabBar, int insetPx);
     void styleAllTabBars();
     void hideSpacerTab(QTabBar* tabBar);

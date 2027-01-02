@@ -162,7 +162,7 @@ Item {
                 color: Theme.palette.borderSubtle
             }
 
-            // The key is WindowParts'.
+            // The keys are WindowParts'.
             ColumnLayout {
                 Layout.fillWidth: true
                 spacing: Theme.spacing.tiny
@@ -178,8 +178,8 @@ Item {
                 }
                 LogosText {
                     objectName: "appearance.keyboard.description"
-                    text: qsTr("Press %1 to go from an app to its tab, to the sidebar and back to the app, and %2 to go the other way. The arrow keys change the tab, and Space opens what is marked in the sidebar.")
-                          .arg("F6", Qt.platform.os === "osx" ? "⇧F6" : "Shift+F6")
+                    text: qsTr("Press %1 to go from an app to its tab, to the sidebar and back to the app, and %2 to go the other way. The arrow keys change the tab, and Space opens what is marked in the sidebar. %3 closes the app in front.")
+                          .arg("F6", Qt.platform.os === "osx" ? "⇧F6" : "Shift+F6", Qt.platform.os === "osx" ? "⌘W" : "Ctrl+W")
                     font.pixelSize: Theme.typography.secondaryText
                     color: Theme.palette.textSecondary
                     wrapMode: Text.WordWrap

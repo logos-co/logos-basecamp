@@ -31,10 +31,19 @@ Qt::FocusReason reasonFor(const QWidget* place)
     return page && page->quickWindow()->contentItem()->scopedFocusItem() ? Qt::ShortcutFocusReason : Qt::TabFocusReason;
 }
 
+bool isClose(const QKeyEvent* key)
+{
+#ifdef Q_OS_WIN
+    // With a layout of other letters, as the Russian one, Qt has such a letter for the key, and Windows still has W.
+    if (key->nativeVirtualKey() == 'W' && key->modifiers() == Qt::ControlModifier) return true;
+#endif
+    return key->matches(QKeySequence::Close);
+}
+
 } // namespace
 
-WindowParts::WindowParts(QWidget* inWindow, std::function<QList<QWidget*>()> parts)
-    : QObject(inWindow), m_inWindow(inWindow), m_parts(std::move(parts))
+WindowParts::WindowParts(QWidget* inWindow, std::function<QList<QWidget*>()> parts, std::function<void()> closeTheApp)
+    : QObject(inWindow), m_inWindow(inWindow), m_parts(std::move(parts)), m_closeTheApp(std::move(closeTheApp))
 {
     qApp->installEventFilter(this);
 }
@@ -43,10 +52,29 @@ bool WindowParts::eventFilter(QObject* watched, QEvent* event)
 {
     if (event->type() != QEvent::ShortcutOverride && event->type() != QEvent::KeyPress && event->type() != QEvent::KeyRelease) return false;
     const auto* key = static_cast<QKeyEvent*>(event);
-    if (key->key() != Qt::Key_F6 || (key->modifiers() & ~Qt::ShiftModifier)) return false;
     if (!m_inWindow || watched != m_inWindow->window()->windowHandle()) return false;
+    const bool isF6 = key->key() == Qt::Key_F6 && !(key->modifiers() & ~Qt::ShiftModifier);
+    if (!isF6 && !takesClose(key)) return false;
     event->accept();   // so that Qt looks for no shortcut
-    if (event->type() == QEvent::KeyPress && !key->isAutoRepeat()) go(key->modifiers() & Qt::ShiftModifier);
+    if (isF6 && event->type() == QEvent::KeyPress && !key->isAutoRepeat()) go(key->modifiers() & Qt::ShiftModifier);
+    return true;
+}
+
+bool WindowParts::takesClose(const QKeyEvent* key)
+{
+    if (key->type() == QEvent::KeyRelease) {   // Ctrl may be up before it
+        if (key->key() != m_closedBy) return false;
+        if (!key->isAutoRepeat()) m_closedBy = 0;
+        return true;
+    }
+    if (!isClose(key)) {
+        if (key->key() == m_closedBy) m_closedBy = 0;   // macOS tells of no end of a key under Cmd
+        return false;
+    }
+    if (key->type() == QEvent::KeyPress) {
+        m_closedBy = key->key();
+        if (!key->isAutoRepeat()) m_closeTheApp();   // one app for each press
+    }
     return true;
 }
 

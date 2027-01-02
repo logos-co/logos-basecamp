@@ -761,9 +761,9 @@ private slots:
         }
     }
 
-    // A tab's cross is there under the mouse alone, and in a colour that a person can see: on Windows the style's own cross was
-    // black on dark grey, and every tab showed one.
-    void aTabsCrossShowsUnderTheMouse()
+    // A tab's cross is there on the tab in front and under the mouse, and in a colour that a person can see: on Windows the style's own
+    // cross was black on dark grey, and every tab showed one.
+    void aTabsCrossShowsInFrontAndUnderTheMouse()
     {
         QObject backend;
         WorkspaceArea ws(&backend);
@@ -781,12 +781,15 @@ private slots:
                 if (QWidget* cross = bar->tabButton(i, QTabBar::LeftSide); cross && cross->isVisible()) on << bar->tabText(i);
             return on;
         };
-        QCOMPARE(crosses(), QStringList());
+        bar->setCurrentIndex(tabIndexFor(bar, "Alpha"));
+        processDeferred();
+        QCOMPARE(crosses(), QStringList{"Alpha"});
+        bar->setCurrentIndex(tabIndexFor(bar, "Charlie"));   // by the keys, or by a finger
+        QCOMPARE(crosses(), QStringList{"Charlie"});
 
         const int bravo = tabIndexFor(bar, "Bravo");
         QTest::mouseMove(bar, bar->tabRect(bravo).center());
-        processDeferred();
-        QCOMPARE(crosses(), QStringList{"Bravo"});
+        QCOMPARE(crosses(), QStringList({"Bravo", "Charlie"}));
 
         const QColor mark = Logos::ThemeStore::instance()->color(QStringLiteral("textSecondary"));
         const QImage tab = bar->grab(bar->tabButton(bravo, QTabBar::LeftSide)->geometry()).toImage();
@@ -798,14 +801,17 @@ private slots:
 
         QEvent leave(QEvent::Leave);
         QCoreApplication::sendEvent(bar, &leave);
-        QCOMPARE(crosses(), QStringList());
+        QCOMPARE(crosses(), QStringList{"Charlie"});
 
-        // An app that is opened later, and one that is closed, bring none of them back.
+        // An app that is opened later, and one that is closed, show no other.
         ws.addPluginDock(makePluginWidget("Delta"), "Delta");
         processDeferred();
         ws.removePluginDock("Alpha");
         processDeferred();
-        QCOMPARE(crosses(), QStringList());
+        QCOMPARE(crosses(), QStringList{bar->tabText(bar->currentIndex())});
+        ws.removePluginDock(bar->tabText(bar->currentIndex()));   // the next one that comes in front has its cross without the mouse
+        processDeferred();
+        QCOMPARE(crosses(), QStringList{bar->tabText(bar->currentIndex())});
     }
 
     // Only the docks' tab bar is Basecamp's to style and place: an app's own

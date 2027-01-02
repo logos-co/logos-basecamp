@@ -56,6 +56,10 @@ struct TheWindow {
         row->addWidget(&workspace, 1);
         window.resize(1000, 600);
         window.show();
+        QObject::connect(&workspace, &WorkspaceArea::pluginClosed, &workspace, [this](const QString& app) {   // as the shell does
+            closed << app;
+            workspace.removePluginDock(app);
+        });
     }
     void load(QQuickWidget* page, const QByteArray& content)
     {
@@ -99,7 +103,8 @@ struct TheWindow {
     QQuickWidget sidebar;
     QObject backend;
     WorkspaceArea workspace{&backend};   // with the Welcome page's tab
-    WindowParts* parts = new WindowParts(&window, [this] { return QList<QWidget*>(workspace.parts()) << &sidebar; });
+    QStringList closed;
+    WindowParts* parts = new WindowParts(&window, [this] { return QList<QWidget*>(workspace.parts()) << &sidebar; }, [this] { workspace.closeAppInFront(); });
 };
 
 } // namespace
@@ -225,6 +230,49 @@ private slots:
         w.press(Qt::Key_F6, Qt::ControlModifier);
         QCOMPARE(w.at(), QStringLiteral("Chat"));
         QCOMPARE(chat->heard.size(), 2);
+    }
+
+    // Ctrl+W closes the app in front [G1545], wherever the keyboard is. An app that has a use for it itself never hears it, and the one
+    // that comes in front hears nothing of the key's end.
+    void ctrlWClosesTheAppInFront()
+    {
+        TheWindow w;
+        AppView* wallet = w.open(QStringLiteral("Wallet"));
+        AppView* chat = w.open(QStringLiteral("Chat"));
+        QVERIFY(QTest::qWaitForWindowActive(&w.window));
+        int taken = 0;
+        auto* shortcut = new QShortcut(QKeySequence(Qt::CTRL | Qt::Key_W), chat);
+        connect(shortcut, &QShortcut::activated, this, [&] { ++taken; });
+        connect(shortcut, &QShortcut::activatedAmbiguously, this, [&] { ++taken; });
+        chat->setFocus();
+        QTest::keyPress(w.window.windowHandle(), Qt::Key_W, Qt::ControlModifier);
+        w.settle();
+        wallet->setFocus();
+        for (int i = 0; i < 3; ++i) {   // it is held
+            QKeyEvent again(QEvent::KeyPress, Qt::Key_W, Qt::ControlModifier, {}, true);
+            QCoreApplication::sendEvent(w.window.windowHandle(), &again);
+        }
+        QTest::keyRelease(w.window.windowHandle(), Qt::Key_W);   // Ctrl came up first
+        w.settle();
+        QCOMPARE(w.closed, QStringList{QStringLiteral("Chat")});
+        QCOMPARE(taken, 0);
+        QCOMPARE(wallet->heard, QStringList());
+
+        w.press(Qt::Key_W);   // the letter is the app's
+        QCOMPARE(wallet->heard, (QStringList{QStringLiteral("W"), QStringLiteral("up W")}));
+        w.sidebar.setFocus();
+        w.press(Qt::Key_W, Qt::ControlModifier);
+        QCOMPARE(w.closed, (QStringList{QStringLiteral("Chat"), QStringLiteral("Wallet")}));
+        w.press(Qt::Key_W, Qt::ControlModifier);   // the welcome page stays
+        QCOMPARE(w.closed.size(), 2);
+
+        w.open(QStringLiteral("Notes"));
+        QDialog sheet(&w.window);
+        sheet.setWindowModality(Qt::WindowModal);
+        sheet.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&sheet));
+        w.press(Qt::Key_W, Qt::ControlModifier);
+        QCOMPARE(w.closed.size(), 2);
     }
 
     void notBehindASheet()
