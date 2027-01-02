@@ -1168,19 +1168,26 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
     minutes counts as come back. Another window that starts within two minutes of the apps' return leaves the channels of all apps unread that
     come by themselves in that time, stops their views as for a closed tab, and tells the person that the apps were not opened again and that a
     click in the sidebar opens one. App Manager's and Package Manager's pages come as ever. Another `logosd` begins anew.
-- **Limits:** an app that ends the window more than two minutes after it came back comes back each time. After nine crashes in one series there is no
-  window any more, and nothing on the screen says so; a click on Basecamp's icon brings it back and begins a new series. An app that somebody
-  starts by command in the two minutes in which none may come back is stopped like the others; a click opens it. A view whose channel is lost for
-  another reason still has no second one. That needs core or `logos-qt-host`. Of several apps that come back, the one in front need not be the one from
-  before. On macOS and Windows the views end with the window's program, and `logosd` brings back the window alone: there the person opens the apps
-  again.
+- **Limits:** an app that ends the window more than two minutes after it came back comes back each time. After a number of crashes `logosd`
+  starts the window no more, and nothing on the screen says so; a click on Basecamp's icon brings it back and begins a new series. Where each view
+  has a process of its own, that is after eight starts, so after the ninth crash, and `logosd` waits up to a minute before the last ones. Where the
+  views share the window's program, as on macOS and Windows, the group's limit counts (`max_group_restarts`): five starts in a row that do not last
+  five seconds, or five crashes within a minute. There `logosd` counts anew once it has seen the window run for five seconds after the click, which
+  takes up to about ten: after a crash before that it takes another click. Both are `logosd`'s own rules, and the difference is no fault.
+  An app that somebody starts by command in the two minutes in which none may come back is stopped like the others; a click opens it. Where `logosd`
+  does not say how the background part stands, the opening takes it as stopped. One that came back with the view `logosd` starts itself. But if
+  somebody has started the view alone by command, the app then opens without its background part, and nobody says so. A view whose
+  channel is lost for another reason still has no second one. That needs core or `logos-qt-host`. Of several apps that come back, the one in front
+  need not be the one from before. On macOS and Windows the views end with the window's program, and `logosd` brings back the window alone: there
+  the person opens the apps again.
 - **Verification:** `tst_trusted_dialogs` (in `b1-unit-tests`, Linux); `intents-e2e-test`: after a crash of the window's program App Manager's page
   and the open app are in the next window under the app's own name, and the app may ask for a file; one that ends the window again is closed, the
   person reads it, and opens it by hand; after a power cut, with the app up before the window has the list of apps and after it, the first crash
   counts as the first. Both apps tests: an app that is started by command has one tab under its own name, and App Manager's page stays in front of
   it. `window_parts_test` and `workspace_area_test` (`unit-tests`, and on Windows) for what counts as use and for the tab behind, and
   `surface_ownership_test` (`phase5-e2e-test`) for whose wish it is. `closed_app_test` there, and `intents-e2e-test` with a window that stands
-  still while it opens the app: what was stopped meanwhile stays stopped, and a click opens it. Every apps test: nine crashes in one series, no window, the icon, a window.
+  still while it opens the app: what was stopped meanwhile stays stopped, and a click opens it. Both apps tests: nine crashes in
+  one series, or five or six with the shared program, no window, the icon, a window, and after one more crash the next one.
   `launcher-own-rules-apps-test`: an open app that is installed anew is held back by the person's rule, in both orders, and also where the window
   hears of it late. `tst_sheet_gate`: how long it is remembered. `intents-form-b-e2e-test`: App Manager's page is in the next window.
 

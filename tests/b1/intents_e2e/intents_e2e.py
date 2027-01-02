@@ -1272,8 +1272,11 @@ def stop():
 
 def stop_after_crashes():
     """logosd counts the window's crashes as one series, a power cut among them too, and over its own starts. It starts the window eight times
-    in a series, and waits longer before each. The series ends once the window has been there for a minute, or when somebody stops it."""
+    in a series, and waits longer before each. The series ends once the window has been there for a minute, or when somebody stops it. Where
+    the views share the window's program it counts for the group, with a limit of its own."""
     must("module", "stop", "basecamp_shell", "--instance", "shell")
+    if FORM_B:
+        must("group", "clear-quarantine", "ui")
     stop()
 
 
@@ -2544,27 +2547,40 @@ def test():
         assert not main_window(), "the window came by itself"
         basecamp()
         until(5, "the window is back", main_window)
-        stop()
+        stop_after_crashes()
 
-    @step("a window that crashes at each start: logosd starts it no more after eight times, and a click on Basecamp's icon does")
+    @step("a window that crashes at each start: logosd starts it no more after a number of times, and a click on Basecamp's icon does")
     def _():
+        # The first window, and the eight that logosd starts after it, in three minutes. Where the views share the window's program it gives up
+        # after five in a row that were not there for five seconds: so a first one that was there longer is one more.
+        said, crashes = ("bootstrap_member shell used up max_group_restarts", (5, 6)) if FORM_B else ("restart attempts exhausted after 8 of 8", (9,))
+        before, killed = shell_log().count(said), []
+        gives_up = lambda: shell_log().count(said) > before
         started_again()
-        killed, gives_up = [], lambda: "restart attempts exhausted after 8 of 8" in shell_log()
-        for crash in range(1, 10):   # the first window, and the eight that logosd starts after it
-            def another_window():
-                assert not gives_up(), f"already after {len(killed)} crashes"
-                process = shell_process()
-                return runs("basecamp_shell") and process not in (None, *killed) and process
-            killed.append(until(100, f"a window for crash {crash}", another_window, every=0.5))   # it waits a minute before the last ones
-            kill(killed[-1])
-        until(20, "logosd gives up", gives_up, every=0.5)
+
+        def another_window():
+            process = shell_process()
+            return gives_up() or runs("basecamp_shell") and process not in (None, *killed) and process
+        # It waits a minute before the last ones.
+        while (window := until(100, lambda: f"a window after {len(killed)} crashes", another_window, every=0.5)) is not True:
+            assert len(killed) < max(crashes), "logosd does not give up"
+            killed.append(window)
+            kill(window)
+        assert len(killed) in crashes, f"after {len(killed)} crashes"
         time.sleep(5)
         assert not shell_process() and not main_window(), "a window after it has given up"
+        anew = "shell settled; the group is not used up any more"
+        cleared = shell_log().count(anew)
         basecamp()
         until(20, "the window is back", main_window)
         assert runs("basecamp_shell")
         open_managers()
-        stop()
+        if FORM_B:   # two looks, five seconds apart
+            until(30, "logosd counts anew", lambda: shell_log().count(anew) > cleared, every=0.5)
+        killed.append(shell_process())
+        kill(killed[-1])   # the click has begun a new series
+        until(20, "the window comes back by itself", lambda: runs("basecamp_shell") and shell_process() not in (None, *killed) and main_window(), every=0.5)
+        stop_after_crashes()
 
     with only(not WINDOWS, "Python has no AF_UNIX there, so nobody can change what logosd answers"):
         @step("a Quit before logosd's first answer: once it has failed the window takes the answer, and \"Try again\" ends Basecamp")
