@@ -1098,3 +1098,11 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
 - **Verification:** `tst_runtime_lane` and `tst_shell_routes` (in `b1-unit-tests`), over a played Runtime of which each operation can be held. They cannot
   show that the real `logosd` answers `daemon-info` while it stops an app slowly. On Windows the last step of the apps test reads in the logs that no
   precise timer was refused.
+
+### G1519: The first app that is opened after a start comes in front
+- **Kind:** IMPL · **Specs:** none.
+- **Why:** when an app has loaded, the window goes to the apps' page. For App Manager and Package Manager, which are pages of their own, it held back the
+  next such step. But on Linux `logosd` starts both by itself in a session that starts again, and then no such step follows. So it was the first app
+  that the person opened which stayed behind App Manager's page: it ran, and nothing on the screen said so until a second press.
+- **Decision.** Only the step that comes at once with the same view is held back.
+- **Verification:** `intents-e2e-test`: after a start with both managers running, an app that is opened is on the screen.

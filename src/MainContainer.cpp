@@ -581,9 +581,17 @@ MainContainer::SectionPage* MainContainer::pageForWidget(const QWidget* widget)
     return nullptr;
 }
 
+// Holds back the way to the Apps view that comes right after a loaded app's widget, and no other: a view that came by itself has none, and
+// the next app that the person opened stayed behind this page [G1519].
+void MainContainer::stayOnThisPage()
+{
+    m_suppressNextNavToApps = true;
+    QTimer::singleShot(0, this, [this]() { m_suppressNextNavToApps = false; });
+}
+
 void MainContainer::onNavigateToApps()
 {
-    // Suppressed exactly once after a section app is folded into the content
+    // Suppressed after a section app is folded into the content
     // stack — that path installs the pane itself and must not also bounce the
     // user to the Apps view.
     if (m_suppressNextNavToApps) {
@@ -613,7 +621,7 @@ void MainContainer::onPluginWindowRequested(QWidget* widget, const QString& titl
             page->stoppedPanel = nullptr;
         }
         if (m_shortcutBridge) m_shortcutBridge->rebindDeferred();   // the view's QML is a new one
-        m_suppressNextNavToApps = true;
+        stayOnThisPage();
         return;
     }
     if (page && !page->widget && offersSection(page->section)) {
@@ -632,7 +640,7 @@ void MainContainer::onPluginWindowRequested(QWidget* widget, const QString& titl
         // Shortcut { } blocks inside it. Deferred, so the QML tree has time to
         // instantiate.
         if (m_shortcutBridge) m_shortcutBridge->rebindDeferred();
-        m_suppressNextNavToApps = true;
+        stayOnThisPage();
         // Standalone mode opening it as the app under development: show it.
         if (QObject* backend = m_host->backendObject();
             backend && backend->property("currentVisibleApp").toString() == title)
@@ -644,7 +652,7 @@ void MainContainer::onPluginWindowRequested(QWidget* widget, const QString& titl
         const QString resolved = m_host->displayNameFor(title);
         const QString label = resolved.isEmpty() ? title : resolved;
         if (!m_workspaceArea->addPluginDock(widget, title, label)) {
-            m_suppressNextNavToApps = true;   // started again by command: the person stays where they are
+            stayOnThisPage();   // started again by command: the person stays where they are
             if (m_shortcutBridge) m_shortcutBridge->rebindDeferred();
             return;
         }

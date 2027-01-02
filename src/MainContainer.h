@@ -101,6 +101,7 @@ private:
     SectionPage* pageForApp(const QString& app);
     SectionPage* pageForWidget(const QWidget* widget);
     QList<SectionPage> m_sectionPages;
+    void stayOnThisPage();
     bool m_suppressNextNavToApps = false;
 
     // Content views (QML for Settings)
