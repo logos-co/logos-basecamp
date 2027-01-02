@@ -14,12 +14,19 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
+#include <QProcess>
 #include <QQuickItem>
 #include <QQuickWidget>
 #include <QQuickWindow>
 #include <QShortcut>
 #include <QTabBar>
 #include <QTemporaryDir>
+
+#ifdef Q_OS_WIN
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#endif
 
 namespace {
 
@@ -358,6 +365,88 @@ private slots:
         w.press(Qt::Key_W);
         QCOMPARE(notes->heard, (QStringList{QStringLiteral("W"), QStringLiteral("up W")}));
     }
+
+#ifdef Q_OS_WIN
+    // With a layout of other letters Qt may have such a letter for the key. AltGr is Ctrl and Alt there, and what it types is the app's.
+    void theKeyOfAnotherLayoutClosesToo()
+    {
+        TheWindow w;
+        AppView* notes = w.open(QStringLiteral("Notes"));
+        AppView* chat = w.open(QStringLiteral("Chat"));
+        QVERIFY(QTest::qWaitForWindowActive(&w.window));
+        const auto key = [&](QEvent::Type type, Qt::KeyboardModifiers held) {
+            QKeyEvent event(type, 0x0426, held, 0x11, 'W', 0);   // a Russian one
+            QCoreApplication::sendEvent(w.window.windowHandle(), &event);
+            w.settle();
+        };
+        chat->setFocus();
+        key(QEvent::KeyPress, Qt::ControlModifier | Qt::AltModifier);
+        key(QEvent::KeyRelease, Qt::ControlModifier | Qt::AltModifier);
+        QCOMPARE(w.closed, QStringList());
+        QCOMPARE(chat->heard.size(), 2);
+        key(QEvent::KeyPress, Qt::ControlModifier);
+        notes->setFocus();
+        key(QEvent::KeyRelease, {});
+        QCOMPARE(w.closed, QStringList{QStringLiteral("Chat")});
+        QCOMPARE(notes->heard, QStringList());
+    }
+
+    // As Windows tells of it. When Ctrl goes up or down while W is held, Qt has the next repeat for a new press.
+    void aHeldKeyIsNobodysAsWindowsTellsOfIt()
+    {
+        if (QGuiApplication::platformName() != QLatin1String("windows")) {   // only Qt's own platform for Windows reads them: this row again, there
+            QProcess there;
+            QProcessEnvironment with = QProcessEnvironment::systemEnvironment();
+            with.insert(QStringLiteral("QT_QPA_PLATFORM"), QStringLiteral("windows"));
+            there.setProcessEnvironment(with);
+            there.setProcessChannelMode(QProcess::MergedChannels);
+            there.start(QCoreApplication::applicationFilePath(), {QString::fromLatin1(QTest::currentTestFunction())});
+            QVERIFY2(there.waitForFinished(60000), qPrintable(there.errorString()));
+            const QByteArray said = there.readAll();
+            QVERIFY2(there.exitStatus() == QProcess::NormalExit && there.exitCode() == 0, said.constData());
+            QVERIFY2(said.contains(QByteArrayLiteral("PASS   : WindowPartsTest::") + QTest::currentTestFunction()), said.constData());
+            return;
+        }
+        TheWindow w;
+        AppView* notes = w.open(QStringLiteral("Notes"));
+        AppView* chat = w.open(QStringLiteral("Chat"));
+        const HWND window = reinterpret_cast<HWND>(w.window.winId());
+        SendMessageW(window, WM_SETFOCUS, 0, 0);   // no desktop is needed
+        bool ctrl = false;
+        const auto key = [&](UINT message, WPARAM which, LPARAM place, bool again) {
+            if (which == VK_CONTROL) ctrl = message == WM_KEYDOWN;
+            BYTE held[256] = {};
+            if (ctrl) held[VK_CONTROL] = held[VK_LCONTROL] = 0x80;
+            SetKeyboardState(held);
+            const LPARAM how = message == WM_KEYUP ? 0xC0000000 : again ? 0x40000000 : 0;
+            PostMessageW(window, message, which, how | place << 16 | 1);
+            w.settle();
+        };
+        chat->setFocus();
+        key(WM_KEYDOWN, 'W', 0x11, false);
+        key(WM_KEYUP, 'W', 0x11, false);
+        QCOMPARE(chat->heard, (QStringList{QStringLiteral("W"), QStringLiteral("up W")}));   // the messages arrive
+        key(WM_KEYDOWN, VK_CONTROL, 0x1D, false);
+        key(WM_KEYDOWN, 'W', 0x11, false);
+        QCOMPARE(w.closed, QStringList{QStringLiteral("Chat")});
+        notes->setFocus();
+        for (int i = 0; i < 3; ++i) key(WM_KEYDOWN, 'W', 0x11, true);
+        QCOMPARE(w.closed.size(), 1);
+        key(WM_KEYUP, VK_CONTROL, 0x1D, false);
+        for (int i = 0; i < 3; ++i) key(WM_KEYDOWN, 'W', 0x11, true);
+        QCOMPARE(notes->heard, QStringList());
+        key(WM_KEYDOWN, VK_CONTROL, 0x1D, false);
+        for (int i = 0; i < 3; ++i) key(WM_KEYDOWN, 'W', 0x11, true);
+        QCOMPARE(w.closed.size(), 1);
+        key(WM_KEYUP, VK_CONTROL, 0x1D, false);
+        key(WM_KEYUP, 'W', 0x11, false);
+        QCOMPARE(notes->heard, QStringList());
+
+        key(WM_KEYDOWN, 'W', 0x11, false);   // the next press is the app's
+        key(WM_KEYUP, 'W', 0x11, false);
+        QCOMPARE(notes->heard, (QStringList{QStringLiteral("W"), QStringLiteral("up W")}));
+    }
+#endif
 
     void notBehindASheet()
     {
