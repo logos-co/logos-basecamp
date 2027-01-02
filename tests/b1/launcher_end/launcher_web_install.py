@@ -171,11 +171,11 @@ def test():
             assert len(gone) == 1, gone
             session.ctl("module", "start", FETCH, "--instance", fetch(session)["instance"])
             until(20, "it runs", lambda: fetch(session)["state"] == "ready")
-            mine = {p for p, (_, c) in processes().items() if "logos-module-host" in c} - hosts
+            new = lambda: {p for p, (_, c) in processes().items() if "logos-module-host" in c} - hosts
+            mine = new()
             assert len(mine) == 1, mine
-            os.kill(mine.pop(), signal.SIGKILL)
-            until(10, "logosd sees it", lambda: fetch(session)["state"] != "ready", every=0.02)
-            until(30, "it is back", lambda: fetch(session)["state"] == "ready")
+            os.kill(min(mine), signal.SIGKILL)
+            until(40, "it is back", lambda: new() - mine and fetch(session)["state"] == "ready")
             same({i: m["state"] for i, m in modules(session).items()}, before)
             web.catalog(session)
             install(session)

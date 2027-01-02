@@ -1001,8 +1001,10 @@ def shell_log():
 
 
 def print_log(what):
+    """Its end, without what the test itself asked while it waited, and without Qt's word about each picture."""
+    dull = re.compile(r": exit 0|logosctl: (list_modules|host-stats) from .*: (OK|ok)$|QQuickRenderControl: No QRhi")
     print(f"--- {what} ---")
-    for line in [x for x in shell_log().splitlines() if ": exit 0" not in x][-250:]:
+    for line in [x for x in shell_log().splitlines() if not dull.search(x)][-250:]:
         print(line[:400])
 
 
@@ -1435,11 +1437,12 @@ def test():
     @step("after a restart of intents_module the sheet of before is gone, and both managers' requests are answered again")
     def _():
         ask(PACKAGES, "request_uninstall", PROBE_APP, "Uninstall")
-        # The shell asks whether an instance of the module runs.
+        # The shell asks whether an instance of the module runs. It may have started it again before anybody sees it stopped.
+        loads = lambda: shell_log().count("intents_module stopped; loading it again")
+        before = loads()
         must("module", "stop", "intents_module", "--instance", "intents_twin")
         must("module", "stop", "intents_module", "--instance", "intents")
-        until(30, "stopped", lambda: modules()["intents"]["state"] != "ready", every=0.3)
-        until(60, "the shell starts it again", lambda: modules()["intents"]["state"] == "ready", every=0.3)
+        until(60, "the shell starts it again", lambda: loads() > before and modules()["intents"]["state"] == "ready", every=0.3)
         until(20, "the sheet of before is gone", lambda: not sheets("Uninstall"), every=0.3)
         assert settled(PACKAGES, PROBE_APP)[0] == 7, row(PACKAGES, PROBE_APP)   # not known; till then it is asked for already
         for manager, name in ((APPS, SHIPPED), (PACKAGES, PROBE_APP)):
