@@ -209,22 +209,34 @@ private slots:
     }
 
     void theAppsComeBackOnce() {
-        namespace fs = std::filesystem;
-        using namespace std::chrono_literals;
         QTemporaryDir dir;
-        const fs::path session = dir.path().toStdU16String(), file = session / kAppsCameBackFile;
-        const auto ago = [&](std::chrono::seconds s) { fs::last_write_time(file, fs::file_time_type::clock::now() - s); };
-        QVERIFY(appsMayComeBack(session));
-        QVERIFY(!appsMayComeBack(session));
-        ago(110s);
-        QVERIFY(!appsMayComeBack(session));   // and this does not count as a time that they came
-        ago(121s);
-        QVERIFY(appsMayComeBack(session) && !appsMayComeBack(session));
-        ago(-3600s);   // the clock was set back
-        QVERIFY(appsMayComeBack(session) && !appsMayComeBack(session));
-        forgetAppsCameBack(session);
-        QVERIFY(!fs::exists(file) && appsMayComeBack(session));
-        QVERIFY(!appsMayComeBack({}) && !appsMayComeBack(session / "nowhere"));   // it cannot be written down
+        const std::filesystem::path session = dir.path().toStdU16String();
+        bool takesAFile = true;
+        const auto write = [&](const std::filesystem::path& file, const std::vector<std::uint8_t>& bytes) {
+            if (!takesAFile) return false;
+            std::ofstream out(file, std::ios::binary);
+            return out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size())).good();
+        };
+        // A window that starts at `now` seconds under the logosd `whose`, and finds views of apps.
+        const auto come = [&](std::int64_t now, std::uint64_t whose = 7) { return AppsComeBack(session, whose, write).may(now * 1000); };
+        const auto aWindowWithoutApps = [&](std::uint64_t whose = 7) { AppsComeBack(session, whose, write); };
+
+        QVERIFY(come(1000));    // logosd has started them, as after a power cut: no window has crashed on them
+        QVERIFY(come(1001));    // the first crash
+        QVERIFY(!come(1002));   // the second
+        QVERIFY(!come(1120));   // and the one before does not count as a time that they came
+        QVERIFY(come(1121) && !come(1122));
+        QVERIFY(come(900) && !come(901));   // the clock was set back
+
+        QVERIFY(come(902, 8) && come(903, 8) && !come(904, 8));   // Basecamp was started again
+        aWindowWithoutApps(9);   // the person opens one in it
+        QVERIFY(come(906, 9) && !come(907, 9));
+        aWindowWithoutApps(9);
+        QVERIFY(!come(908, 9) && come(1026, 9));
+
+        QVERIFY(!AppsComeBack({}, 7, write).may(1));
+        takesAFile = false;   // what cannot be written down may not be
+        QVERIFY(!come(2000, 10) && !come(5000, 9));
     }
 
     void withoutAnIconAnAppIsRefused() {

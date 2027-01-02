@@ -1216,6 +1216,17 @@ def use_catalog(file):
         must(*reload)
 
 
+def power_goes():
+    """Everything of Basecamp's ends at once, logosd first: it would start the window again."""
+    def all_of_it():
+        return [int(p) for p in os.listdir("/proc") if p.isdigit() and os.path.exists(f"/proc/{p}/exe")
+                and os.readlink(f"/proc/{p}/exe").startswith(APP + "/")]
+    for pid in pids_of("logosd") + all_of_it():
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(pid, signal.SIGKILL)
+    until(10, "everything has ended", lambda: not all_of_it())
+
+
 def started_again():
     """Both managers open, as in the first start."""
     basecamp()
@@ -2180,6 +2191,22 @@ def test():
             stop()
 
     if not FORM_B:   # else no app comes back by itself
+        @step("after a power cut logosd brings the open app back with the window; that was no crash, and after the first one the app comes back too")
+        def _():
+            started_again()
+            show_probe()
+            until(5, "the app's picture", lambda: person.look_for(PROBE_BLUE, 93, 40), every=0.5)
+            opened = lambda: shell_log().count(f'Successfully loaded UI app surface: "{PROBE_APP}"')
+            power_goes()
+            basecamp()
+            until(60, "logosd brings the app back", lambda: opened() > 0)   # each start of Basecamp begins a new log
+            back = opened()
+            kill(shell_process())
+            until(60, "the app comes back after the crash", lambda: opened() > back)
+            assert not person.find("Apps Not Reopened")
+            assert os.stat(SESS + "/apps-came-back").st_mode & 0o777 == 0o600, "others may read or write it"
+            stop()
+
         @step("an open app that ends the window each time comes back once; then it is closed, the person is told, and can open it")
         def _():
             started_again()

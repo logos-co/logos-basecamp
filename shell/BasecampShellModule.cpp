@@ -1274,9 +1274,11 @@ private:
                     this, &ShellWindowController::onViewUnresponsive);
             connect(m_formA.get(), &logos::views::FormAViewManager::viewLeftOut, this, &ShellWindowController::closeWhatIsLeftOut);
             QString formAErr;
-            const auto mayBeShown = [this, may = std::optional<bool>()](const QString& module) mutable {
+            const auto comeBack = std::make_shared<logos::lcn::AppsComeBack>(
+                logos::lcn::pathOf(QString::fromStdString(m_config.session_dir)), m_core->startedAtMs(), &logos::lcn::writeWhole);
+            const auto mayBeShown = [comeBack, may = std::optional<bool>()](const QString& module) mutable {
                 if (logos::builtin::isBuiltIn(appIdForModule(module, {}))) return true;
-                if (!may) may = logos::lcn::appsMayComeBack(logos::lcn::pathOf(QString::fromStdString(m_config.session_dir)));
+                if (!may) may = comeBack->may(QDateTime::currentMSecsSinceEpoch());
                 return *may;
             };
             if (!m_formA->start(&formAErr, mayBeShown)) {

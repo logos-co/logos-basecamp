@@ -24,7 +24,6 @@
 #include "OwnPlace.h"
 #include "lcn/DaemonCtlClient.h"
 #endif
-#include "lcn/AppsComeBack.h"
 #include "lcn/HiddenWindow.h"
 #include "Progress.h"
 #include "RenewSession.h"
@@ -1786,7 +1785,6 @@ static int startBasecamp(const std::vector<std::string>& args) {
         };
         if (stopped()) return endStopped();
         logos::lcn::forgetHidden(sessPath);
-        logos::lcn::forgetAppsCameBack(sessPath);
         if (!begin()) return endFailed("failed to start logosd: " + spawnErr);
 
         // Wait until logosd answers `module list` and `"shell"` is ready (or fails), as long as it gets on.
