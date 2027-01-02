@@ -165,8 +165,11 @@ def is_held(session, words="One of your rules is for own-rules-probe. Restart Ba
 
 
 def window_of(session):
+    """The window's process. On Linux its command line is the same as that of each module's host, and only its program's name tells it."""
     ps = processes()
-    return next((p for d in session.daemons() for p in tree(d, ps) if ps[p][1].split(" ")[0].endswith("/lcn-qt-host")), None)
+    names = subprocess.run(["ps", "-axo", "pid=,ucomm="], capture_output=True, text=True, check=True).stdout.splitlines()
+    windows = {int(pid) for pid, name in (line.split(None, 1) for line in names) if name.strip() == "lcn-qt-host"}
+    return next((p for d in session.daemons() for p in tree(d, ps) if p in windows), None)
 
 
 @contextlib.contextmanager
