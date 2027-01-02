@@ -508,7 +508,6 @@ void PackageCoordinator::removeNow(const QString& moduleName, std::function<void
         m_uiPluginManager->teardownUiPluginWidget(moduleName);
 
     if (m_coreModuleManager) {
-        m_coreModuleManager->unloadModuleWithDependents(moduleName);
         // The package's instances are the Runtime's (an app's backend is its pair's), never names
         // made from the package's. The steps that wait run away from the GUI thread, as the
         // install's do (Fable's smaller point on 70b4d0a).
@@ -516,6 +515,7 @@ void PackageCoordinator::removeNow(const QString& moduleName, std::function<void
             lcn->uninstallPackageOffThread(moduleName, installedVersion(moduleName), this, std::move(done));
             return;
         }
+        m_coreModuleManager->unloadModuleWithDependents(moduleName);
     }
     done(true, QString());
 }

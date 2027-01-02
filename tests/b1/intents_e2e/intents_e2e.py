@@ -657,6 +657,29 @@ def answered(word, name, there):
 
 # ── Form B: an installed app in the shell's own process ─────────────────────
 
+@contextlib.contextmanager
+def all_places_taken(while_s=0.5, free_s=0.25):
+    """The four connections that logosd serves at a time on logosctl's socket are somebody else's, again and again for a moment."""
+    over = threading.Event()
+
+    def take():
+        while not over.is_set():
+            held = [socket.socket(socket.AF_UNIX) for _ in range(4)]
+            for s in held:
+                s.connect(SESS + "/run/logosctl.sock")
+            over.wait(while_s)
+            for s in held:
+                s.close()
+            over.wait(free_s)
+    taker = threading.Thread(target=take)
+    taker.start()
+    try:
+        yield
+    finally:
+        over.set()
+        taker.join()
+
+
 class Admissions:
     """Stands on logosctl's socket before the daemon, and keeps each admission that the shell asks for. `spoil`: the contents' root
     that is changed in the first of them on the way. `older`: every answer says that the window has to restart for it."""
@@ -1563,6 +1586,18 @@ def test():
             until(30, "Package Manager knows it", lambda: row(PACKAGES, PROBE_APP)["installed"], every=0.5)
             uninstall(PROBE_APP)
             assert not there(), there()
+
+    with only(not WINDOWS, "Python has no such sockets there"):
+        @step("logosd has no place free for a moment, again and again, while an app is installed and uninstalled: both go on")
+        def _():
+            with all_places_taken():
+                for word, more in ("Install", {"version": "1.0.0"}), ("Uninstall", {}):
+                    ask(PACKAGES, "request_" + word.lower(), PROBE_APP, **more)   # its sheet may be late here
+                    answer(word, "yes")
+                    assert settled(PACKAGES, PROBE_APP)[0] == 2, row(PACKAGES, PROBE_APP)
+                    until(30, f"{word} is done", lambda: row(PACKAGES, PROBE_APP)["installed"] == (word == "Install"), every=0.5)
+            left = [m for m in modules().values() if m["module"] in (PROBE, PROBE_VIEW)]
+            assert not left and not person.find("Couldn.t"), left
 
     with only(not WINDOWS, "it needs the mouse"):
         @step("App Manager's page: Install in an app's details, and once it is there Uninstall in the same details")

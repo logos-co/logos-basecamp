@@ -215,8 +215,16 @@ struct FakeLcnCall {
         return ::listen(listenFd, 1) == 0;
     }
 
-    void serve(QByteArray stdoutText, QByteArray stderrText, int exitCode) {
-        thread = std::thread([this, stdoutText, stderrText, exitCode]() {
+    void serve(QByteArray stdoutText, QByteArray stderrText, int exitCode, int busyFirst = 0) {
+        thread = std::thread([this, stdoutText, stderrText, exitCode, busyFirst]() {
+            for (int i = 0; i < busyFirst; ++i) {
+                const int c = ::accept(listenFd, nullptr, nullptr);
+                char some[4096];
+                (void)!::recv(c, some, sizeof some, 0);
+                sendReply(c, Value::map({Entry{Value::text("status"), Value::text("refused")}, Entry{Value::text("reason"), Value::text("busy")}}));
+                while (::recv(c, some, sizeof some, 0) > 0) {}
+                ::close(c);
+            }
             const int c = ::accept(listenFd, nullptr, nullptr);
             if (c < 0) return;
             std::uint8_t hdr[4];
@@ -437,10 +445,42 @@ private slots:
         QCOMPARE(err, QStringLiteral("Not connected to a node"));
     }
 
-    // N2 (Fable's Q3/Q9 addendum): logosd's `busy` is a live node whose command did not run. The read
-    // asks again within its time and takes the answer that follows; busy to the end, it fails, saying so.
-    // Planted control: with no second ask the first busy fails the read (and, at three in a row over
-    // 30 s, closes every open view).
+    // [G1548] logosd had no worker free, and read nothing: each command is sent again, one that changes something too. What it says
+    // otherwise, or a connection that ends, is the answer. The window's own thread does not wait.
+    void aBusyNodeIsAskedAgain_data()
+    {
+        QTest::addColumn<QString>("says");   // and then that it is done
+        QTest::addColumn<bool>("onTheWindowsThread");
+        QTest::addColumn<int>("asked");
+        QTest::newRow("busy, and then free") << QStringLiteral("busy") << false << 3;
+        QTest::newRow("on the window's thread") << QStringLiteral("busy") << true << 1;
+        QTest::newRow("it ends") << QStringLiteral("closing") << false << 1;
+    }
+    void aBusyNodeIsAskedAgain()
+    {
+        QFETCH(const QString, says);
+        QFETCH(const bool, onTheWindowsThread);
+        QFETCH(const int, asked);
+        QTemporaryDir dir(QStringLiteral("/tmp/pavt-XXXXXX"));
+        QVERIFY(dir.isValid());
+        const Value no = Value::map({Entry{Value::text("status"), Value::text("refused")}, Entry{Value::text("reason"), Value::text(says.toStdString())}});
+        const Value yes = Value::map({Entry{Value::text("status"), Value::text("ok")}, Entry{Value::text("result"), Value::bytes(logos::sdk::cbor::encode(Value::map({})))}});
+        FakeCtl fake;
+        QVERIFY(fake.start(QDir(dir.path()).filePath(QStringLiteral("a.sock"))));
+        fake.serveEach({no, no, yes});
+        CtlReply reply;
+        std::thread([&] {
+            if (onTheWindowsThread) neverWaitHere();
+            reply = DaemonCtlClient(fake.path.toStdString()).clearPackagePin("a_module");
+        }).join();
+        fake.stopping = true;
+        fake.thread.join();
+        QCOMPARE(fake.served.load(), asked);
+        QCOMPARE(reply.ok, asked == 3);
+        if (!reply.ok) QCOMPARE(QString::fromStdString(reply.error_reason), says);
+    }
+
+    // The same for a reading, and busy to the end it fails, saying so.
     void aBusyNodeIsAskedAgainWithinTheRead()
     {
         QTemporaryDir dir(QStringLiteral("/tmp/pavt-XXXXXX"));
@@ -479,7 +519,7 @@ private slots:
             fake.stopping = true;
             fake.thread.join();
             QVERIFY(!snap.has_value());
-            QCOMPARE(err, QStringLiteral("logosd did not answer view-pairs: ctl command refused: busy"));
+            QCOMPARE(err, QStringLiteral("logosd did not answer view-pairs: ") + QLatin1String(kStillBusy));
             QVERIFY2(fake.served.load() >= 3 && took < 1500, qPrintable(QStringLiteral("%1 asks in %2 ms")
                                                                           .arg(fake.served.load()).arg(took)));
         }
@@ -1161,6 +1201,19 @@ private slots:
         QCOMPARE(fake.fdNames, std::vector<QString>({QStringLiteral("stdout"), QStringLiteral("stderr")}));
         QCOMPARE(textAt(fake.command, "op"), QStringLiteral("describe"));
         QVERIFY(r.result().toObject().value(QStringLiteral("grants")).isArray());
+    }
+
+    // [G1548] As of logosd.
+    void aBusyCliIsAskedAgain()
+    {
+        QTemporaryDir dir(QStringLiteral("/tmp/pavt-XXXXXX"));
+        QVERIFY(dir.isValid());
+        FakeLcnCall fake;
+        QVERIFY(fake.start(QDir(dir.path()).filePath(QStringLiteral("lcn_call.sock"))));
+        fake.serve("{\"status\":\"ok\",\"result\":{}}\n", "", 0, 2);
+        const LcnCallResult r = LcnCallClient(fake.path).run(cliPackageCommand(QStringLiteral("remove"), QStringLiteral("p"), QStringLiteral("1.0.0")), 10000);
+        fake.thread.join();
+        QVERIFY2(r.ok(), qPrintable(r.failureText()));
     }
 
     void cliClientReportsAFailedCommand()

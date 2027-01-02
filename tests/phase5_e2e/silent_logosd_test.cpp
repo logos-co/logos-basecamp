@@ -77,6 +77,7 @@ struct Shown {
         logos::lcn::NodeConnectionConfig c;
         c.mode = logos::lcn::NodeConnectionMode::ExternalLocal;
         c.sessionDir = dir.path();
+        logos::lcn::neverWaitHere();   // as the shell says it for the window's thread
         core = std::make_unique<logos::lcn::LcnCoreRuntime>(std::move(c));
         core->start();
         QVERIFY(core->hasAnswered());
@@ -222,6 +223,58 @@ private slots:
     }
 
     // logosd holds a start's connection as long as Basecamp waits for the answer. With lcn_call's it has something to do afterwards.
+    void aModuleIsUnloadedBesideTheWindow_data() {
+        QTest::addColumn<bool>("isBusy");
+        QTest::newRow("logosd has no place free, twice") << true;
+        QTest::newRow("logosd goes without an answer") << false;
+    }
+    void aModuleIsUnloadedBesideTheWindow() {
+        QFETCH(bool, isBusy);
+        Shown s;
+        s.open();
+        if (QTest::currentTestFailed()) return;
+        QSignalSpy said(s.window.get(), &MainUIBackend::startupNoticeRequested);
+        if (isBusy) s.logosd->isBusyFor("stop_module", 2);
+        else s.logosd->noAnswerTo("stop_module", false);
+        Heartbeat heart;
+        if (isBusy) s.logosd->holdEach("stop_module");
+        s.window->unloadCoreModule(QStringLiteral("first_module"));
+        QTRY_COMPARE(s.logosd->asked("stop_module"), 1);
+        QTest::qWait(3000);   // and logosd does not hurry
+        QVERIFY2(heart.longest() < 2000, qPrintable(QString::number(heart.longest())));
+        s.logosd->letAnswer();
+        if (isBusy) {
+            QTRY_COMPARE(s.logosd->stopped(), std::vector<std::string>{"first_module"});
+            QCOMPARE(s.logosd->asked("stop_module"), 3);
+            QTest::qWait(500);
+            QVERIFY(said.isEmpty());
+        } else {
+            QTRY_COMPARE(said.size(), 1);
+            QCOMPARE(said.first().at(1).toString(), QStringLiteral("first_module"));
+            QVERIFY(s.logosd->stopped().empty());
+        }
+    }
+
+    void anUninstallReadsWhatToStopBesideTheWindow() {
+        Shown s;
+        s.open();
+        if (QTest::currentTestFailed()) return;
+        s.packages->setInstalled(R"([{"identity":{"package":"some_app","version":"1.0.0"},"modules":[{"module":"its_backend"}]}])", {});
+        s.logosd->addInstance("m-1", "its_backend");
+        s.logosd->isBusyFor("list_modules", 2);
+        s.logosd->holdEach("list_modules");
+        Heartbeat heart;
+        QString said = QStringLiteral("nothing");
+        s.core->uninstallPackageOffThread(QStringLiteral("some_app"), QStringLiteral("1.0.0"), s.window.get(),
+                                          [&said](bool ok, const QString& why) { said = ok ? QString() : why; });
+        QTest::qWait(3000);   // and logosd does not hurry
+        QVERIFY2(heart.longest() < 2000, qPrintable(QString::number(heart.longest())));
+        s.logosd->letAnswer();
+        QTRY_COMPARE_WITH_TIMEOUT(s.logosd->stopped(), std::vector<std::string>{"m-1"}, 20000);
+        QTRY_COMPARE_WITH_TIMEOUT(said, QString(), 20000);
+        QCOMPARE(s.packages->removals(), std::vector<std::string>{"some_app 1.0.0"});
+    }
+
     void logosdHoldsAStartNoLongerThanBasecampWaits_data() {
         QTest::addColumn<QString>("module");
         QTest::addColumn<int>("limit");
@@ -267,7 +320,7 @@ private slots:
         QVERIFY(!s.window->installedUnknown());
         s.logosd->refusals = 1000;
         QVERIFY(!s.core->loadModule(QStringLiteral("second_module")));
-        QCOMPARE(s.core->lastStartError(QStringLiteral("second_module")), QStringLiteral("every worker is busy"));
+        QCOMPARE(s.core->lastStartError(QStringLiteral("second_module")), QString::fromLatin1(logos::lcn::kStillBusy));
         s.logosd->refusals = 0;
 
         // One reading of its packages is still out.

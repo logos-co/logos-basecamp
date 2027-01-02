@@ -182,6 +182,8 @@ public:
     bool hasModules() const;
     bool loadModule(const QString& name, LoadPolicy policy = LoadPolicy::RequiredDeps) override;
     bool unloadModule(const QString& name, bool withDependents = false) override;
+    // The stop of the module that has this name in the last list, on the node of now; for any thread. It says why it was not taken, or nothing.
+    std::function<QString()> stopOf(const QString& name) const;
     QString registerModuleFile(const QString& path) override;
     QString modulesInfoJson() const override;
     void refreshModules() override;   // any thread
@@ -386,11 +388,8 @@ private:
     std::optional<std::vector<logos::lcn::UninstallInstance>> packageInstances(const QString& package,
                                                                                const QString& version,
                                                                                QString* errorOut) const;
-    // The uninstall's GUI-thread part: the built-in refusal and the app's view closed. Nullopt, with
-    // `errorOut`, when it is refused.
-    std::optional<UninstallJob> beginUninstall(const std::vector<logos::lcn::UninstallInstance>& instances,
-                                               const QString& packageName, const QString& packageVersion,
-                                               QString* errorOut);
+    // On any thread: an uninstall of a built-in app, or while logosd has not answered yet, is refused, with `errorOut`.
+    bool mayUninstall(const QString& packageName, QString* errorOut) const;
     // The rest, on any thread (UninstallOrder.h).
     bool runUninstallJob(const UninstallJob& job, QString* errorOut) const;
     logos::lcn::UninstallOps uninstallOps() const;

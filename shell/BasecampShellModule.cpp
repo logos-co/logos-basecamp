@@ -900,6 +900,8 @@ public:
         }
 #endif
 
+        logos::lcn::neverWaitHere();
+
         // Install event filter on QCoreApplication to intercept QEvent::Quit (B1-C5)
         // and QEvent::FileOpen (warm basecamp:// links).
         if (QCoreApplication* app = QCoreApplication::instance()) {

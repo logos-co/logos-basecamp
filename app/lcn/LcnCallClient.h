@@ -112,10 +112,11 @@ public:
     void setActivator(Activator activator) { m_activator = std::move(activator); }
 
     // Runs one command and waits up to `timeoutMs` for its end; past that it shuts its write side
-    // (lcn_call's cancel) and reports the timeout.
+    // (lcn_call's cancel) and reports the timeout. One that lcn_call has no worker for is sent again, by the rule of askWhenFree().
     LcnCallResult run(const logos::sdk::cbor::Value& command, int timeoutMs = 20000) const;
 
 private:
+    LcnCallResult runWhenItIsUp(const logos::sdk::cbor::Value& command, int timeoutMs) const;
     LcnCallResult runOnce(const logos::sdk::cbor::Value& command, int timeoutMs, bool* connectFailed) const;
 
     mutable std::mutex m_pathMu;

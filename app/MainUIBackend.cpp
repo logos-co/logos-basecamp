@@ -264,6 +264,10 @@ MainUIBackend::MainUIBackend(ICoreRuntime* core,
            this,              &MainUIBackend::installFailureNoticeRequested);
     reemit(m_uiPluginManager, &UIPluginManager::pluginLoadFailedNotice,
            this,              &MainUIBackend::loadFailureNoticeRequested);
+    connect(m_uiPluginManager, &UIPluginManager::moduleNotUnloaded, this, [this](const QString& name, const QString& why) {
+        emit startupNoticeRequested(QStringLiteral("Logos Basecamp — Couldn't Unload Module"),
+                                    m_packageCoordinator ? m_packageCoordinator->displayNameFor(name) : name, why);
+    });
     reemit(m_uiPluginManager, &UIPluginManager::missingDepsPopupRequested,
            this,              &MainUIBackend::missingDepsPopupRequested);
     reemit(m_uiPluginManager, &UIPluginManager::unloadCascadeConfirmationRequested,
@@ -1077,7 +1081,9 @@ void MainUIBackend::wireIntentsModule()
     // Someone else may hold it now: it does not keep running.
     connect(m_intentsHost, &IntentsModuleHost::presenterRoleLost, this, [this]() {
         qWarning() << "intents_module could not be claimed again; unloading it";
-        m_coreModuleManager->unloadModule(QStringLiteral("intents_module"));
+        m_coreModuleManager->unloadModuleInBackground(QStringLiteral("intents_module"), [](const QString& why) {
+            if (!why.isEmpty()) qWarning().noquote() << "intents_module is not unloaded:" << why;
+        });
     });
     connect(m_intentsHost, &IntentsModuleHost::installOffered, this,
             [this](const QString& intent) {

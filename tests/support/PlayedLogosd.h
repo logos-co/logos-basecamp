@@ -261,6 +261,10 @@ public:
         m_let.notify_all();
     }
     std::atomic<int> refusals{0};   // the next questions are refused, as with all of logosd's connections taken
+    void isBusyFor(std::string what, int times) {   // the next ones of this kind
+        std::lock_guard<std::mutex> lock(m_mu);
+        m_busyFor = std::pair{std::move(what), times};
+    }
     int asked() {
         std::lock_guard<std::mutex> lock(m_mu);
         return static_cast<int>(m_asked.size());
@@ -381,7 +385,10 @@ private:
         const Value* command = message->find("command");
         std::string what(command->find("op")->text_view());
         if (what == "rc") what = std::string(command->find("method")->text_view());
-        const bool refused = refusals > 0 && refusals-- > 0;
+        const bool refused = (refusals > 0 && refusals-- > 0) || [&] {
+            std::lock_guard<std::mutex> lock(m_mu);
+            return m_busyFor.first == what && m_busyFor.second-- > 0;
+        }();
         const bool notNow = what == "start_module" && isRefused(*command->find("params"));
         std::vector<Value> modules;
         bool silent = false;
@@ -461,6 +468,7 @@ private:
     std::condition_variable m_let;
     bool m_held = false, m_next = false, m_oneHeld = false;
     std::string m_heldOne;
+    std::pair<std::string, int> m_busyFor;
     std::optional<std::pair<std::string, Value>> m_always;
     std::vector<std::string> m_modules{"basecamp_view"};
     std::string m_state = "ready";   // of each of them

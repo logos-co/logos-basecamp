@@ -617,8 +617,12 @@ void UIPluginManager::unloadCoreModule(const QString& moduleName)
                 return;
             }
         }
-        if (m_coreModuleManager && m_coreModuleManager->unloadModule(moduleName))
-            emit coreModulesChanged();
+        if (!m_coreModuleManager) return;
+        m_coreModuleManager->unloadModuleInBackground(moduleName, [self = QPointer<UIPluginManager>(this), moduleName](const QString& why) {
+            if (!self) return;
+            if (why.isEmpty()) emit self->coreModulesChanged();
+            else emit self->moduleNotUnloaded(moduleName, why);
+        });
     }, Qt::QueuedConnection);
 }
 
@@ -697,20 +701,24 @@ void UIPluginManager::confirmUnloadCascade(const QString& moduleName)
     m_pendingUnload = {};
 
     QMetaObject::invokeMethod(this, [this, moduleName] {
-        const QStringList loadedDeps = loadedDependentsOf(moduleName);
-        const bool ok = m_coreModuleManager
-            ? m_coreModuleManager->unloadModuleWithDependents(moduleName)
-            : false;
-        if (!ok) return;
+        if (!m_coreModuleManager) return;
+        const auto ended = [self = QPointer<UIPluginManager>(this), moduleName, loadedDeps = loadedDependentsOf(moduleName)](const QString& why) {
+            if (!self) return;
+            if (!why.isEmpty()) {
+                emit self->moduleNotUnloaded(moduleName, why);
+                return;
+            }
+            for (const QString& dep : loadedDeps)
+                self->teardownUiPluginWidget(dep);
 
-        for (const QString& dep : loadedDeps)
-            teardownUiPluginWidget(dep);
+            self->unloadUiModuleImpl(moduleName);
 
-        unloadUiModuleImpl(moduleName);
-
-        emit coreModulesChanged();
-        emit uiModulesChanged();
-        emit launcherAppsChanged();
+            emit self->coreModulesChanged();
+            emit self->uiModulesChanged();
+            emit self->launcherAppsChanged();
+        };
+        if (m_coreModuleManager->lcnRuntime()) m_coreModuleManager->unloadModuleInBackground(moduleName, ended);
+        else ended(m_coreModuleManager->unloadModuleWithDependents(moduleName) ? QString() : QStringLiteral("It could not be stopped."));
     }, Qt::QueuedConnection);
 }
 

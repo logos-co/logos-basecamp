@@ -57,6 +57,8 @@ public:
     void setInstalledModulesRoot(const QString& dir);
     QString registerModuleFile(const QString& path);
     bool unloadModule(const QString& name);
+    // Off the window's thread, so that a busy logosd is asked again. `done` hears on the window's thread why it was not taken; empty: it was.
+    void unloadModuleInBackground(const QString& name, std::function<void(const QString& why)> done);
     bool unloadModuleWithDependents(const QString& name);
     bool recoverModule(const QString& name, QString* errorOut = nullptr);
 

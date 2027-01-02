@@ -115,6 +115,7 @@ signals:
                                             const QStringList& loadedDependents);
 
     void pluginLoadFailedNotice(const QString& name, const QString& error);
+    void moduleNotUnloaded(const QString& name, const QString& why);
     void appBackendStopped(const QString& name, QWidget* widget);
     void stoppedAppsChanged();
 

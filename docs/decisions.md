@@ -1277,3 +1277,33 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
   window's end, which waits for none of it. The apps tests (`intents-e2e-test`, `intents-form-b-e2e-test`, and on Windows) with a real `logosd`:
   closed, hidden, opened again while the backend still ends, and on Linux a crash, and the second one that closes the apps.
 - **Status:** built.
+
+### G1548: A command that logosd had no place for is sent again
+- **Kind:** IMPL (planning's order of 2 January 2027) · **Specs:** none; `busy` is a word of `logosd`'s own two protocols (its DAEMON.md §7, §7a).
+- **Why:** `logosd` serves four connections at a time on `logosctl`'s socket (`ctl.workers`), and answers one more with `busy` as it accepts it.
+  Nothing has run then. Only the reading of the views' channels and a Quit asked again. Any other command failed by it, so one full moment ended an
+  install with "Couldn't Set Up App" and took back what it had done. On 2 January 2027 that made 32 steps of one full run on GitHub red. A start
+  of a module holds its place for up to 30 seconds, so a person could meet it on a busy computer.
+- **Decision.** Each command to `logosd` is sent again after `busy`, in the time that it has: after 100 ms, and then after twice as long each time,
+  up to a second. One that changes something too, since `logosd` has read nothing of it. The last one goes while there is a second left for the
+  answer, or half of the time of a short command.
+  - **Only after `busy`.** After `closing`, a connection that ends or no answer in time nobody knows whether the command has run, and it is not
+    sent again.
+  - **Not on the window's own thread.** The window would stand still meanwhile, so there `busy` is the answer, as before. What is still sent from it:
+    - In Settings, a change of a module's permissions, the end of a grant, and a call in the Module Inspector. They change something, and the same
+      page says that `logosd` is busy, has not done it, and that the person can try again.
+    - In Settings, the readings of a module's permissions, grants, methods and events. After `busy` the page shows none of them until it is opened
+      again. So it is after any other failure.
+    - At a start, `daemon-info` and the first list of the modules. Without an answer the first is asked for again on another thread, and the
+      list is read again every two seconds. In one whole run of the apps test nothing else came from that thread.
+  - **"Unload" in the Module Inspector has left that thread,** with the modules that need it or without. It ended without a word when `logosd`
+    refused it, and the window stood still until the answer came. Now a notice, "Couldn't Unload Module", says why.
+  - **An uninstall reads off that thread which instances it has to stop.** It did so on it, where one `busy` ended it: "The node's module list could
+    not be read". A stop before that, of a module with the package's name, is gone: the uninstall's own steps stop all modules of the package.
+  - **`lcn_call` the same.** It serves eight commands at a time (`cli.workers`) and uses the same word. An uninstall ended by it at its last step, the
+    removal of the package: the app's modules were gone by then, and the package was still there. `logosctl` has asked it again since it is there.
+- **Limits:** a computer whose four places stay taken for the whole time of a command, ten seconds or more for most, still fails it.
+- **Verification:** `per_app_view_test` (`unit-tests`) for both clients, for `closing`, and for the window's thread. `silent_logosd_test`
+  (`phase5-e2e-test`): "Unload" and an uninstall while `logosd` is busy and slow, with the window going on, and "Unload" without an answer.
+  `intents-e2e-test` and `intents-form-b-e2e-test` with a real `logosd`: an app is installed and uninstalled while all four places are taken again
+  and again.

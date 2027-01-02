@@ -2,13 +2,16 @@
 
 #include <logos/sdk/cbor.hpp>
 
+#include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <mutex>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 namespace logos::lcn {
@@ -274,6 +277,28 @@ std::optional<std::uint32_t> decodeFrameLength(std::span<const std::uint8_t> hea
 std::vector<std::uint8_t> encodeCtlCommand(const logos::sdk::cbor::Value& commandMap);
 CtlReply decodeCtlReply(std::span<const std::uint8_t> cborBytes);
 
+// All of logosd's workers can be taken, as by starts of modules. It says "busy" then while it accepts the connection, and has read nothing.
+// So `ask(leftMs)` comes again within `mostMs`: after 100 ms, and then after twice as long each time, up to a second. It comes for the last
+// time while there is a second for the answer, or half of a short call's time [G1548].
+bool mayWaitHere() noexcept;
+template <typename Ask, typename IsBusy>
+auto askWhenFree(int mostMs, Ask ask, IsBusy isBusy) {
+    using namespace std::chrono;
+    const auto end = steady_clock::now() + milliseconds(mostMs);
+    const milliseconds forTheAnswer(std::min(1000, mostMs / 2));
+    for (milliseconds pause(100);; pause = std::min(pause * 2, milliseconds(1000))) {
+        const auto left = duration_cast<milliseconds>(end - steady_clock::now()).count();
+        auto reply = ask(static_cast<int>(std::max<long long>(left, 1)));
+        if (!isBusy(reply) || !mayWaitHere() || steady_clock::now() + pause + forTheAnswer >= end) return reply;
+        std::this_thread::sleep_for(pause);
+    }
+}
+// What is said of a command that logosd had no place for to the end.
+inline constexpr const char* kStillBusy = "logosd is busy and has not done this. Try again in a moment.";
+
+// For the window's own thread: "busy" is the answer there, since the window would stand still meanwhile.
+void neverWaitHere() noexcept;
+
 // Connects to `<run_dir>/logosctl.sock`, verifies POSIX peer UID (SO_PEERCRED /
 // LOCAL_PEERCRED) matches `geteuid()` BEFORE sending a single byte ([BC-C1]),
 // and speaks `logos-core-nim.ctl.v1` (`ctl.cddl`).
@@ -295,7 +320,7 @@ public:
     // Verifies the socket exists, is connectable, and belongs to the current user.
     bool ping(int timeoutMs = 2000) const;
 
-    // Low-level single round trip.
+    // One command, by the rule of askWhenFree(): "busy" comes back only if logosd said so to the end.
     CtlReply roundTrip(const logos::sdk::cbor::Value& commandMap, int timeoutMs = 15000) const;
 
     // `daemon-info`
@@ -429,6 +454,8 @@ public:
     CtlReply shutdownRuntime(int timeoutMs = 15000) const;
 
 private:
+    CtlReply ask(const logos::sdk::cbor::Value& commandMap, int timeoutMs) const;
+
     mutable std::mutex path_mu_;
     std::string socket_path_;
 };

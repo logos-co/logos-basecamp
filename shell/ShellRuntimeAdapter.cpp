@@ -517,21 +517,6 @@ std::optional<ShellModuleRecord> ShellRuntimeAdapter::findByModule(const QString
     return std::nullopt;
 }
 
-// All of logosd's connections can be in use, by module starts for example. It says "busy" then at once and has done nothing, so it is asked
-// again for `mostMs`, but not when hardly any time is left for the answer: a Quit that is taken then comes after the person has read that
-// there was none [G1483].
-static logos::lcn::CtlReply askWhenFree(const std::function<logos::lcn::CtlReply(int leftMs)>& ask, int mostMs) {
-    using namespace std::chrono;
-    constexpr milliseconds pause(200), forTheAnswer(1000);
-    const auto end = steady_clock::now() + milliseconds(mostMs);
-    while (true) {
-        const auto left = duration_cast<milliseconds>(end - steady_clock::now());
-        logos::lcn::CtlReply reply = ask(std::max<int>(static_cast<int>(left.count()), 1));
-        if (!reply.is_refused || reply.error_reason != "busy" || steady_clock::now() + pause + forTheAnswer >= end) return reply;
-        std::this_thread::sleep_for(pause);
-    }
-}
-
 bool executeQuitAction(QuitAction action, logos::lcn::DaemonCtlClient& ctl, const std::string& shellInstance) {
     switch (action) {
         case QuitAction::ShutdownRuntime:
@@ -539,7 +524,7 @@ bool executeQuitAction(QuitAction action, logos::lcn::DaemonCtlClient& ctl, cons
             // directly (`cancelAtClose = false` on `logosctl.sock`) without calling `stop-group("ui")`
             // first — `stop-group("ui")` kills `lcn-qt-host` before returning, which would abort
             // `shutdown_runtime` and strand an orphan `logosd`!
-            return askWhenFree([&ctl](int leftMs) { return ctl.shutdownRuntime(leftMs); }, 15000).ok;
+            return ctl.shutdownRuntime(15000).ok;
         case QuitAction::StopUiGroup: {
             // [B1-B, B1B-R1, D2] External/Remote Form B: leave external `logosd` running and
             // stop group `"ui"` (non-bootstrap views first, `"shell"` last, reaping `lcn-qt-host`),
@@ -588,7 +573,7 @@ void ShellRuntimeAdapter::askWhetherItAnswers(int mostMs, std::function<void(boo
     logos::lcn::workers::start([self, sock = m_ctl.socketPath(), mostMs, then = std::move(then)]() {
         const Value question = Value::map({Entry{Value::text("op"), Value::text("daemon-info")}});
         const logos::lcn::DaemonCtlClient ctl(sock);
-        const bool answers = askWhenFree([&](int leftMs) { return ctl.roundTrip(question, leftMs); }, mostMs).ok;
+        const bool answers = ctl.roundTrip(question, mostMs).ok;
         QMetaObject::invokeMethod(qApp, [self, answers, then]() {
             if (self && !self->m_shuttingDown.load(std::memory_order_acquire)) then(answers);
         }, Qt::QueuedConnection);

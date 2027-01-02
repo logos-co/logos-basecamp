@@ -154,8 +154,8 @@ private slots:
         a = ops.take(plan);
         QVERIFY(a.is == Is::Failed && !a.notNow);
         QCOMPARE(a.why, QStringLiteral("the store is full"));
-        m_logosd->refusals = 1;
-        QVERIFY(ops.take(plan).is == Is::Failed);
+        m_logosd->refusals = 1;   // with all its workers taken it has read nothing, and is asked again [G1548]
+        QVERIFY(ops.take(plan).is == Is::Moved);
         m_logosd->nextMove(answered({field("answer", Value::text("not-allowed")), field("refusal", Value::map({field("code", Value::text("no-state"))}))}));
         a = ops.take(plan);
         QVERIFY(a.is == Is::NotAllowed);

@@ -222,6 +222,20 @@ bool CoreModuleManager::unloadModule(const QString& name)
     return m_core->unloadModule(name, /*withDependents=*/false);
 }
 
+void CoreModuleManager::unloadModuleInBackground(const QString& name, std::function<void(const QString&)> done)
+{
+    auto* lcn = lcnRuntime();
+    if (!lcn) return done(m_core->unloadModule(name) ? QString() : QStringLiteral("It could not be stopped."));
+    logos::lcn::runOffThread(
+        this,
+        [lcn, stop = lcn->stopOf(name)](QString* why) {
+            *why = stop();
+            lcn->refreshModules();
+            return why->isEmpty();
+        },
+        [done = std::move(done)](bool, const QString& why) { done(why); });
+}
+
 bool CoreModuleManager::unloadModuleWithDependents(const QString& name)
 {
     return m_core->unloadModule(name, /*withDependents=*/true);

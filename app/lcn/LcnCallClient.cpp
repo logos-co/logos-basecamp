@@ -437,6 +437,13 @@ QJsonObject variantMapToCliJson(const QVariantMap& map) {
 }
 
 LcnCallResult LcnCallClient::run(const Value& command, int timeoutMs) const {
+    const auto isBusy = [](const LcnCallResult& r) { return r.refusedReason == QLatin1String("busy"); };
+    LcnCallResult r = askWhenFree(timeoutMs, [&](int leftMs) { return runWhenItIsUp(command, leftMs); }, isBusy);
+    if (isBusy(r)) r.error = QString::fromLatin1(kStillBusy);
+    return r;
+}
+
+LcnCallResult LcnCallClient::runWhenItIsUp(const Value& command, int timeoutMs) const {
     const auto deadline = Clock::now() + std::chrono::milliseconds(std::max(timeoutMs, 1));
     bool connectFailed = false;
     LcnCallResult r = runOnce(command, timeoutMs, &connectFailed);

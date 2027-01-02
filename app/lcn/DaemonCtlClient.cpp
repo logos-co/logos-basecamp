@@ -640,7 +640,18 @@ bool DaemonCtlClient::ping(int timeoutMs) const {
     return daemonInfo(&err, timeoutMs).has_value();
 }
 
+static thread_local bool t_neverWaits = false;
+void neverWaitHere() noexcept { t_neverWaits = true; }
+bool mayWaitHere() noexcept { return !t_neverWaits; }
+
 CtlReply DaemonCtlClient::roundTrip(const Value& commandMap, int timeoutMs) const {
+    const auto isBusy = [](const CtlReply& reply) { return reply.is_refused && reply.error_reason == "busy"; };
+    CtlReply reply = askWhenFree(timeoutMs, [&](int leftMs) { return ask(commandMap, leftMs); }, isBusy);
+    if (isBusy(reply)) reply.error_message = kStillBusy;
+    return reply;
+}
+
+CtlReply DaemonCtlClient::ask(const Value& commandMap, int timeoutMs) const {
     CtlReply reply;
 #if defined(_WIN32)
     std::string err;
