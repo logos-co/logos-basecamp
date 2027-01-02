@@ -8,13 +8,16 @@ import contextlib
 import glob
 import json
 import os
+import re
 import shutil
+import signal
 import subprocess
 import sys
+import threading
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from launcher_end import APP, env, main, step, until   # noqa: E402
+from launcher_end import APP, env, main, processes, step, tree, until   # noqa: E402
 from launcher_own_rules import path, refused, told, write   # noqa: E402
 from launcher_renew import LINK_META, configuration, instances, logged, modules, package, result, running, starts   # noqa: E402
 
@@ -29,6 +32,8 @@ ALLOW = f"{RULE} --kind=allow --subject-module={BACKEND} {ASKS} --method=registe
 FORBID = f"{RULE} --kind=deny --subject-module={BACKEND} --action=call --contract=intents_module --method=cancel_intent"
 CONTROL = f"{RULE} --kind=allow --subject-instance=lcn_call --scope=runtime-control --method=stop_module --target-module={BACKEND}"
 ITS_OWN = f"{RULE} --kind=deny --subject-instance=lcn_call --action=call --contract={BACKEND} --method=answer"
+
+VIEWS_RUN_ALONE = os.path.exists(APP + "/bin/lcn-qt-view-host")   # else they are a part of the window's program
 
 env["QT_FORCE_STDERR_LOGGING"] = "1"   # else Qt writes to the journal where there is one, and nowhere here
 
@@ -65,9 +70,13 @@ def seen(session, version):
         return False
 
 
-def install(session, version):
+def puts_in(session, version):
     install.number += 1
     driver(session, "install-expect-ok", version, f"own-rules-{install.number}")
+
+
+def install(session, version):
+    puts_in(session, version)
     until(30, version + " in the list", lambda: seen(session, version))
 
 
@@ -153,6 +162,46 @@ def is_held(session, words="One of your rules is for own-rules-probe. Restart Ba
     clicks(session)
     until(20, "the shell says why", lambda: shell_said(session, words) > before, every=0.3)
     assert all(of(session, m)["state"] == "unloaded" for m in (backend, VIEW)), modules(session)
+
+
+def window_of(session):
+    ps = processes()
+    return next((p for d in session.daemons() for p in tree(d, ps) if ps[p][1].split(" ")[0].endswith("/lcn-qt-host")), None)
+
+
+@contextlib.contextmanager
+def stands_still(pid):
+    os.kill(pid, signal.SIGSTOP)
+    try:
+        yield
+    finally:
+        os.kill(pid, signal.SIGCONT)
+
+
+@contextlib.contextmanager
+def app_is_first(session):
+    """`running`, and the app that was open at the last end is there before the window has read the installed apps."""
+    def hold():
+        window = until(60, "the window's process", lambda: window_of(session), every=0.02)
+        until(30, "it has begun", lambda: "LcnCoreRuntime: NON-PRODUCTION" in session.log(), every=0.01)
+        with stands_still(window):
+            until(60, "logosd starts the app's view", lambda: f"Sandbox configured for plugin={VIEW}" in session.log())
+            time.sleep(2)
+    holds = threading.Thread(target=hold)
+    holds.start()
+    with running(session, APP):
+        holds.join()
+        yield
+
+
+@contextlib.contextmanager
+def app_is_started(session):
+    """`running`, and somebody starts the app's view by command once the window has read the installed apps."""
+    with running(session, APP):
+        until(30, "the window has the list", lambda: "the installed apps are read" in session.log())
+        assert of(session, VIEW)["state"] == "unloaded", modules(session)
+        starts_backend(session, VIEW)
+        yield
 
 
 @contextlib.contextmanager
@@ -326,6 +375,37 @@ def test():
         write(session)
         with running(session, APP):         # and it was the rule that refused
             may_ask(session, True, *(roots - old))
+
+    # In the window the app is open, and nobody has clicked it there. Whoever came first, and however late the window hears of the new
+    # version, its tab goes with the version that it shows, so that the next click is a start and the rule is asked.
+    for comes in (app_is_first, app_is_started) if VIEWS_RUN_ALONE else (app_is_started,):
+        for late in (False, True):
+            @step("a deny on an app's own contract: an open app that is installed anew is held back. "
+                  + ("The app was there before the window had its list" if comes is app_is_first else "It was started by command")
+                  + (", and the window hears of the new version when it is there" if late else ""))
+            def _(session):
+                prepared(session)
+                with running(session, APP):
+                    install(session, FIRST)
+                write(session, ITS_OWN)
+                with running(session, APP):
+                    remove(session, FIRST)
+                    install(session, OTHERS)        # the same contract
+                    opens(session)
+                    for module in (VIEW, BACKEND) if comes is app_is_started else ():
+                        session.ctl("module", "stop", module, "--instance", of(session, module)["instance"])
+                with comes(session):
+                    until(30, "the app is open", lambda: f'Successfully loaded UI app surface: "{NAME}"' in session.log())
+                    assert ("until the installed apps are read, these views wait" in session.log()) == (comes is app_is_first)
+                    tabs = re.findall(r'Added plugin dock to WorkspaceArea: (".*") \(module: "(.*?)"', session.log())
+                    print("   tabs:", tabs)
+                    assert [app for _, app in tabs] == [NAME], "not in one tab of its own name"
+                    with stands_still(window_of(session)) if late else contextlib.nullcontext():
+                        remove(session, OTHERS)
+                        puts_in(session, MORE)
+                    until(30, MORE + " in the list", lambda: seen(session, MORE))
+                    until(20, "the tab goes", lambda: f"{NAME} was removed, or is installed anew: its tab is closed" in session.log())
+                    is_held(session)
 
     @step("a deny on an app's own contract: with another name for it the app does not open, until the line has that name")
     def _(session):

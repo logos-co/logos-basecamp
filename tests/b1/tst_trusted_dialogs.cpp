@@ -303,15 +303,16 @@ void testAViewThatIsThereBeforeTheWindow() {
         views.push_back(comes("other_view"));
         assert(formA.start(nullptr, [](const QString& view) { return view == "other_view"; }));
         assert(isClosed(views[views.size() - 2]));
-        views.push_back(comes("two_view"));   // the window was faster than core: it ran before all the same
+        views.push_back(comes("two_view"));   // the window was faster than core: it comes by itself all the same
         assert(isClosed(views.back()));
-        assert(!formA.wasThereBefore("one_view", "one_view") && formA.wasThereBefore("other_view", "other_view"));
-        formA.nowTheViewsAreNew();
-        views.push_back(comes("one_view"));   // opened again, it is a view like any other
+        formA.isAskedFor("one_view", "one_view");
+        views.push_back(comes("one_view"));   // the person opens it, and then it is a view like any other
         for (QDeadlineTimer wait(5000); connected.size() < 2 && !wait.hasExpired();) QApplication::processEvents(QEventLoop::AllEvents, 20);
         connected.sort();
         assert(connected == QStringList({"one_view", "other_view"}) && leftOut == QStringList({"one_view", "two_view"}));
-        assert(!isClosed(views.back()) && !formA.wasThereBefore("one_view", "one_view"));
+        assert(!isClosed(views.back()));
+        views.push_back(comes("two_view"));
+        assert(isClosed(views.back()));   // one that is asked for lets no other in
     }
     {   // The host has read its handler, and calls it only when the shell has ended: it does not wait for such a call.
         auto formA = std::make_unique<logos::views::FormAViewManager>(&table, nullptr, folder.path() + "/saves.cbor");

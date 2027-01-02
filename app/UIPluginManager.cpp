@@ -481,6 +481,23 @@ QString UIPluginManager::appOfView(const QString& module) const
     return {};
 }
 
+QString UIPluginManager::viewInstanceOf(const QString& app) const
+{
+    const auto* surface = m_surfaces.value(app);
+    return surface ? surface->viewInstance() : QString();
+}
+
+void UIPluginManager::closeWhatIsGone(const QStringList& instances)
+{
+    for (const QString& app : m_surfaces.keys()) {
+        const QString shown = viewInstanceOf(app);
+        if (shown.isEmpty() || instances.contains(shown) || logos::builtin::isBuiltIn(app)) continue;
+        qInfo().noquote() << app << "was removed, or is installed anew: its tab is closed";
+        m_moduleBackends.remove(app);   // it is stopped by its name, which another installation may have by now
+        teardownUiPluginWidget(app);
+    }
+}
+
 QString UIPluginManager::appOfBackend(const QString& module) const
 {
     const QString suffix = QStringLiteral("_backend");

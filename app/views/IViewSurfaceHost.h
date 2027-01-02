@@ -83,6 +83,8 @@ public:
     virtual QString appName() const = 0;
     virtual QString backendModule() const = 0;
     virtual bool isLoaded() const = 0;
+    // The Runtime's instance that its view is; empty: not known.
+    virtual QString viewInstance() const { return {}; }
 
     // Prepares the backend (hydrating view state & prefetch models before QML setSource),
     // applies `QmlSandbox` confinement, and mounts the view.

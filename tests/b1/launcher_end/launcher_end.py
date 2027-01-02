@@ -114,6 +114,13 @@ class Session:
         with open(self.dir + "/logs/logosd.log", errors="replace") as f:
             return f.read()
 
+    def tell_logs(self):
+        """The end of what a failed step's start has written: nobody can read these files once the check is over."""
+        for file in [self.dir + "/logs/launcher.log", *self.logs()]:
+            with contextlib.suppress(FileNotFoundError), open(file, errors="replace") as f:
+                lines = f.read().splitlines()[-300:]
+                print(f"   -- {os.path.basename(file)}, its last {len(lines)} lines", *(line[:400] for line in lines), sep="\n   | ")
+
     def nothing_left(self):
         def left():
             ps = processes()
@@ -204,6 +211,7 @@ def step(name):
         except Exception as e:   # noqa: BLE001 - every step is tried
             ok = False
             print(f"   {type(e).__name__}: {e}")
+            session.tell_logs()
         for pid in session.daemons():   # of a step that failed
             os.kill(pid, signal.SIGKILL)
         results.append((name, ok))

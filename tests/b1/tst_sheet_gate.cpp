@@ -218,8 +218,8 @@ private slots:
             return out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size())).good();
         };
         // A window that starts at `now` seconds under the logosd `whose`, and finds views of apps.
-        const auto come = [&](std::int64_t now, std::uint64_t whose = 7) { return AppsComeBack(session, whose, write).may(now * 1000); };
-        const auto aWindowWithoutApps = [&](std::uint64_t whose = 7) { AppsComeBack(session, whose, write); };
+        const auto come = [&](std::int64_t now, std::uint64_t whose = 7) { return AppsComeBack(session, whose, now * 1000, write).may(now * 1000); };
+        const auto aWindowWithoutApps = [&](std::uint64_t whose = 7) { AppsComeBack(session, whose, 1, write); };
 
         QVERIFY(come(1000));    // logosd has started them, as after a power cut: no window has crashed on them
         QVERIFY(come(1001));    // the first crash
@@ -234,7 +234,21 @@ private slots:
         aWindowWithoutApps(9);
         QVERIFY(!come(908, 9) && come(1026, 9));
 
-        QVERIFY(!AppsComeBack({}, 7, write).may(1));
+        {   // In one window several come, and some of them later.
+            QVERIFY(come(3000, 11));
+            AppsComeBack second(session, 11, 3001'000, write);
+            QVERIFY(second.may(3001'000) && second.may(3002'000) && second.may(3500'000));
+            AppsComeBack third(session, 11, 3003'000, write);
+            QVERIFY(!third.may(3003'000) && !third.may(3120'000));   // also one that is slower than the window
+            QVERIFY(third.may(3121'000) && third.may(3400'000));
+            QVERIFY(!come(3122, 11) && come(3241, 11));
+        }
+        {   // Started by command in a window that stands for long: it has not come back.
+            aWindowWithoutApps(12);
+            QVERIFY(AppsComeBack(session, 12, 4000'000, write).may(4600'000) && come(4601, 12) && !come(4602, 12));
+        }
+
+        QVERIFY(!AppsComeBack({}, 7, 1, write).may(1));
         takesAFile = false;   // what cannot be written down may not be
         QVERIFY(!come(2000, 10) && !come(5000, 9));
     }

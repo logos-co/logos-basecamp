@@ -46,28 +46,22 @@ void FormAViewManager::channelTrampoline(void* user,
 }
 
 void FormAViewManager::take(const EarlyChannel& c) {
-    if (!m_viewsAreNew) {
-        const QString module = QString::fromStdString(c.module), instance = QString::fromStdString(c.instance);
+    const QString module = QString::fromStdString(c.module), instance = QString::fromStdString(c.instance);
+    if (!m_askedFor.contains({module, instance})) {
         const bool shown = !m_mayBeShown || m_mayBeShown(module);
-        qInfo("FormAViewManager: the view %s (%s) was there before the window%s", c.module.c_str(), c.instance.c_str(), shown ? "" : " and is not shown");
+        qInfo("FormAViewManager: the view %s (%s) came by itself%s", c.module.c_str(), c.instance.c_str(), shown ? "" : " and is not shown");
         if (!shown) {
             if (c.fd >= 0) ::close(c.fd);
             QMetaObject::invokeMethod(this, [this, module, instance] { emit viewLeftOut(module, instance); }, Qt::QueuedConnection);
             return;
         }
-        m_before.insert({module, instance});
     }
     m_channelHost->acceptChannelFromMemberThread(c.name.c_str(), c.module.c_str(), c.instance.c_str(), c.fd);
 }
 
-void FormAViewManager::nowTheViewsAreNew() {
+void FormAViewManager::isAskedFor(const QString& moduleName, const QString& instanceId) {
     std::lock_guard<std::mutex> lock(door().mu);
-    m_viewsAreNew = true;
-}
-
-bool FormAViewManager::wasThereBefore(const QString& moduleName, const QString& instanceId) const {
-    std::lock_guard<std::mutex> lock(door().mu);
-    return m_before.contains({moduleName, instanceId});
+    m_askedFor.insert({moduleName, instanceId});
 }
 
 bool FormAViewManager::listen(QString* errorOut) {

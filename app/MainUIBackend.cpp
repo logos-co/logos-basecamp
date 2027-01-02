@@ -486,6 +486,8 @@ QVariantList MainUIBackend::recentlyClosedApps() const { return m_uiPluginManage
 QString      MainUIBackend::currentVisibleApp() const{ return m_uiPluginManager->currentVisibleApp(); }
 QString      MainUIBackend::workspaceApp() const     { return m_uiPluginManager->workspaceApp(); }
 QString      MainUIBackend::appOfView(const QString& module) const { return m_uiPluginManager->appOfView(module); }
+QString      MainUIBackend::viewInstanceOf(const QString& app) const { return m_uiPluginManager->viewInstanceOf(app); }
+void         MainUIBackend::closeWhatIsGone(const QStringList& instances) { m_uiPluginManager->closeWhatIsGone(instances); }
 QStringList  MainUIBackend::loadingModules() const   { return m_uiPluginManager->loadingModules(); }
 QStringList  MainUIBackend::stoppedApps() const      { return m_uiPluginManager->stoppedApps(); }
 

@@ -54,20 +54,19 @@ public:
     // and a view whose channel was closed runs on without a picture. What comes before `start()` is kept for it [G1517].
     bool listen(QString* errorOut = nullptr);
 
-    // Starts the socketless FormACompositor, sweeps stale Form A save temp files, and takes the channels. Until `nowTheViewsAreNew()` each
-    // is of a view that ran already. Of these it takes the ones that `mayBeShown` allows, which is asked on any thread, one at a time. The
-    // others' are closed, unread, with `viewLeftOut`.
+    // Starts the socketless FormACompositor, sweeps stale Form A save temp files, and takes the channels. Of the views that nobody asked
+    // for it takes the ones that `mayBeShown` allows, which is asked on any thread, one at a time. The others' are closed, unread, with
+    // `viewLeftOut`.
     bool start(QString* errorOut = nullptr, std::function<bool(const QString& moduleName)> mayBeShown = {});
-    void nowTheViewsAreNew();
+
+    // Somebody opens this view in this window, so that it does not come by itself. Before its start.
+    void isAskedFor(const QString& moduleName, const QString& instanceId);
 
     // Ordered teardown (`G1109`): unregisters C2 channel handler, closes all open view channels,
     // and destroys channel host & compositor cleanly.
     void shutdown();
 
     bool isRunning() const noexcept;
-
-    // The view's channel came before `nowTheViewsAreNew()`: it ran already when the window was made.
-    bool wasThereBefore(const QString& moduleName, const QString& instanceId) const;
 
     void setActiveView(const QString& moduleName, const QString& instanceId);
     void clearActiveView();
@@ -119,11 +118,10 @@ private:
     bool m_channelRegistered = false;
     bool m_stopped = false;
 
-    bool m_takesChannels = false;   // this and the next four under the door's lock: channels come on the member's thread
+    bool m_takesChannels = false;   // this and the next three under the door's lock: channels come on the member's thread
     std::vector<EarlyChannel> m_early;
-    bool m_viewsAreNew = false;
     std::function<bool(const QString&)> m_mayBeShown;
-    QSet<std::pair<QString, QString>> m_before;
+    QSet<std::pair<QString, QString>> m_askedFor;
 
     std::unique_ptr<::lcn::qt::embed::FormACompositor> m_compositor;
     std::unique_ptr<::lcn::qt::embed::FormAFileService> m_fileService;

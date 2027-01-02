@@ -1132,24 +1132,35 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
   window is there is kept and handed over with it. What is still kept when the shell ends is closed. So is what comes later: the host reads the
   shell's handler and calls it only after it has let its own lock go, so a call can come when the shell has taken the handler back. It finds a lock
   of ours that is never freed, and nobody behind it.
-  - **An app that was open when the window's program ended comes back as the person's open app**, by the same door as a click on it. That waits until
-    the installed apps are read, since the channel names a module, and so does the Runtime's list. Docked as it came, the app would be in a tab
-    with the module's name, a click on the app would make a second tab, and the app could not ask for a file.
+  - **A view that nobody has asked for in this window is opened as the person's app**, by the same door as a click on it, whenever it comes. It ran on
+    when the window's program ended, or `logosd` brings it back at a start, or somebody starts it by command. That waits until the installed apps
+    are read, since the channel names a module, and so does the Runtime's list. Docked as it came, the app would be in a tab with the module's
+    name, a click on the app would make a second tab, and the app could not ask for a file. Until 2 January 2027 that was so for each view that came
+    after the list was read, and who is first is chance. Only a view that no installed app is opened with is still docked as it comes. App
+    Manager's and Package Manager's pages take their views as before.
+  - **An open app whose installation is gone is closed**, also where somebody else has removed it and installed it anew at once. The window goes by
+    the instance that its tab shows, since the Runtime gives no instance a second time. The tab stayed with its panel "stopped", and a click
+    on the app brought it to the front and did nothing more: the new version did not start, and where a rule of the person's held it back, nobody
+    said so.
   - **They come back once.** One of them may be what the window crashed on. An app that ended the window each time did so nine times in two minutes;
     then core started no window any more (its rule is eight tries, with a minute at most before each). So the shell writes down when they
     came back (`AppsComeBack.h`, in the session's folder) before it takes their channels. It writes down the start of its `logosd` too: the first
     window of a `logosd` has no crash behind it, also where `logosd` had an app up before that window looked. After a power cut that can be: both
-    wait for the Package Manager, and either may be first. Another window that starts within two minutes of the apps' return leaves the channels of
-    all apps unread, stops their views as for a closed tab, and tells the person that the apps were not opened again and that a click in the sidebar
-    opens one. App Manager's and Package Manager's pages come as ever. Another `logosd` begins anew.
-- **Limits:** an app that ends the window more than two minutes after it came back comes back each time. A view whose channel is lost for another
+    wait for the Package Manager, and either may be first. What comes by itself in a window's first two minutes counts as come back. Another
+    window that starts within two minutes of the apps' return leaves the channels of all apps unread that come by themselves in that time, stops
+    their views as for a closed tab, and tells the person that the apps were not opened again and that a click in the sidebar opens one. App
+    Manager's and Package Manager's pages come as ever. Another `logosd` begins anew.
+- **Limits:** an app that ends the window more than two minutes after it came back comes back each time. An app that somebody starts by command in
+  the two minutes in which none may come back is stopped like the others; a click opens it. A view whose channel is lost for another
   reason still has no second one. That needs core or `logos-qt-host`. Of several apps that come back, the one in front need not be the one from
   before. On macOS and Windows the views end with the window's program, and `logosd` brings back the window alone: there the person opens the apps
   again.
 - **Verification:** `tst_trusted_dialogs` (in `b1-unit-tests`, Linux); `intents-e2e-test`: after a crash of the window's program App Manager's page
   and the open app are in the next window under the app's own name, and the app may ask for a file; one that ends the window again is closed, the
-  person reads it, and opens it by hand; after a power cut, with the app up before the window looks, the first crash counts as the first.
-  `tst_sheet_gate`: how long it is remembered. `intents-form-b-e2e-test`: App Manager's page is in the next window.
+  person reads it, and opens it by hand; after a power cut, with the app up before the window has the list of apps and after it, the first crash
+  counts as the first. Both apps tests: an app that is started by command has one tab under its own name. `launcher-own-rules-apps-test`: an open app
+  that is installed anew is held back by the person's rule, in both orders, and also where the window hears of it late. `tst_sheet_gate`: how long
+  it is remembered. `intents-form-b-e2e-test`: App Manager's page is in the next window.
 
 ### G1518: A manager's page that did not come is loaded again when the person chooses it again
 - **Kind:** IMPL · **Specs:** none.

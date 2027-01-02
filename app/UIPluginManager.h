@@ -65,6 +65,10 @@ public:
     QMap<QString, QVariantMap> uiPluginMetadataSnapshot() const;
     QString appOfBackend(const QString& module) const;
     QString appOfView(const QString& module) const;   // by the installed apps' own records
+    QString viewInstanceOf(const QString& app) const;  // what its tab shows; empty: it is not open
+    // `instances`: all that the Runtime has now. An open app whose view is not among them was removed by somebody else, and may have been
+    // installed again. Its tab is closed, as by an uninstall.
+    void closeWhatIsGone(const QStringList& instances);
     QString backendOfApp(const QString& app) const;
 
     bool isUiAppLoaded(const QString& moduleName) const;

@@ -60,6 +60,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QMap>
 #include <QMetaObject>
 #include <QPointer>
 #include <QSet>
@@ -195,6 +196,7 @@ public:
     QString appName() const override { return m_appName; }
     QString backendModule() const override { return m_backendModule; }
     bool isLoaded() const override { return m_loaded; }
+    QString viewInstance() const override { return m_viewInstance; }
 
     void load(const logos::views::ViewSurfaceSpec& spec) override {
         m_appName = spec.appName;
@@ -442,6 +444,7 @@ public:
     QString appName() const override { return m_appName; }
     QString backendModule() const override { return m_backendModule; }
     bool isLoaded() const override { return m_loaded; }
+    QString viewInstance() const override { return m_viewInstance; }
 
     void load(const logos::views::ViewSurfaceSpec& spec) override {
         m_appName = spec.appName;
@@ -1123,7 +1126,7 @@ public:
 #endif
         m_mountedViews.clear();
         m_claimedViews.clear();
-        m_ranOn.clear();
+        m_cameByItself.clear();
 
         if (m_core) m_core->endAsking();
         if (m_runtime) {
@@ -1275,11 +1278,10 @@ private:
             connect(m_formA.get(), &logos::views::FormAViewManager::viewLeftOut, this, &ShellWindowController::closeWhatIsLeftOut);
             QString formAErr;
             const auto comeBack = std::make_shared<logos::lcn::AppsComeBack>(
-                logos::lcn::pathOf(QString::fromStdString(m_config.session_dir)), m_core->startedAtMs(), &logos::lcn::writeWhole);
-            const auto mayBeShown = [comeBack, may = std::optional<bool>()](const QString& module) mutable {
-                if (logos::builtin::isBuiltIn(appIdForModule(module, {}))) return true;
-                if (!may) may = comeBack->may(QDateTime::currentMSecsSinceEpoch());
-                return *may;
+                logos::lcn::pathOf(QString::fromStdString(m_config.session_dir)), m_core->startedAtMs(), QDateTime::currentMSecsSinceEpoch(),
+                &logos::lcn::writeWhole);
+            const auto mayBeShown = [comeBack](const QString& module) {
+                return logos::builtin::isBuiltIn(appIdForModule(module, {})) || comeBack->may(QDateTime::currentMSecsSinceEpoch());
             };
             if (!m_formA->start(&formAErr, mayBeShown)) {
                 qCritical().noquote() << "basecamp_shell: FormAViewManager failed to start:" << formAErr;
@@ -1576,13 +1578,17 @@ private:
                         names.reserve(static_cast<int>(mods.size()));
                         for (const auto& m : mods) names << m.instance;
                         names.sort();
+                        m_window->backend()->closeWhatIsGone(names);   // before the list of apps is made anew
                         if (names != m_lastKnownInstances) {
                             m_lastKnownInstances = names;
                             m_window->backend()->whenAppsRead();
                         }
                         lookAtApps();
                     });
-            connect(m_window->backend(), &MainUIBackend::dependencyDataReadyChanged, this, &ShellWindowController::openWhatRanOn);
+            connect(m_window->backend(), &MainUIBackend::dependencyDataReadyChanged, this, [this]() {
+                if (m_window && m_window->backend() && m_window->backend()->dependencyDataReady()) qInfo() << "basecamp_shell: the installed apps are read";
+                openWhatCame();
+            });
             m_runtime->startAsyncDiscovery();
         }
 
@@ -1752,6 +1758,9 @@ private:
                            const QString& backendInst) {
         const QString key = viewMod + QLatin1Char('/') + viewInst;
         m_claimedViews.insert(key);
+#if defined(__linux__) && !defined(LOGOS_LINUX_FORM_B)
+        if (m_formA) m_formA->isAskedFor(viewMod, viewInst);
+#endif
         if (!appName.isEmpty()) {
             if (const auto it = m_mountedViews.find(key); it != m_mountedViews.end()) it->second.appId = appName;
             if (!viewMod.isEmpty()) m_moduleAppIds[viewMod] = appName;
@@ -1813,13 +1822,14 @@ private:
         m_mountedViews.emplace(key, mv);
 
         updateActiveView();
-        // If externally started (not claimed by a FormASurfaceHost), dock into MainShellView directly.
+        // Nobody has asked for it in this window. The managers' pages take their views as they come; whose any other view is, the installed
+        // apps' records say. The Runtime's list of modules does not.
         if (!m_claimedViews.contains(key) && m_window && m_window->backend()) {
-            if (isAppThatRanOn(moduleName, instanceId)) {
-                m_ranOn.insert(key);
-                openWhatRanOn();
-            } else {
+            if (logos::builtin::isBuiltIn(appIdForModule(moduleName, {}))) {
                 emit m_window->backend()->pluginWindowRequested(widget, mv.appId);
+            } else {
+                m_cameByItself.insert(key, false);
+                openWhatCame();
             }
         }
         updateConsentForeground();
@@ -1834,37 +1844,60 @@ private:
             emit m_window->backend()->pluginWindowRemoveRequested(it->second.widget);
         }
         m_claimedViews.remove(key);
-        m_ranOn.remove(key);
+        m_cameByItself.remove(key);
         m_mountedViews.erase(it);
         updateActiveView();
         updateConsentForeground();
     }
 
-    // An installed app whose view was there before the window: it was open in the window that crashed. The managers' pages take their
-    // views as they come; whose any other view is, the installed apps' records say. The Runtime's list of modules does not.
-    bool isAppThatRanOn(const QString& moduleName, const QString& instanceId) const {
-#if defined(__linux__) && !defined(LOGOS_LINUX_FORM_B)
-        return m_formA && m_formA->wasThereBefore(moduleName, instanceId) && !logos::builtin::isBuiltIn(appIdForModule(moduleName, {}));
-#else
-        return false;
-#endif
-    }
-
-    // These come back as the person's open apps, by the same door as a click on the app, once the installed apps are read [G1517].
-    void openWhatRanOn() {
+    // A view that came by itself ran on when the window crashed, or logosd or somebody else has started it. Its app is opened by the same door as
+    // by a click, whenever the view comes, once the installed apps are read [G1517]. A view that no installed app has gets a tab of its own.
+    void openWhatCame() {
         MainUIBackend* backend = m_window ? m_window->backend() : nullptr;
-        if (!backend || !backend->dependencyDataReady()) return;
-#if defined(__linux__) && !defined(LOGOS_LINUX_FORM_B)
-        if (m_formA) m_formA->nowTheViewsAreNew();   // no app is opened before the installed ones are read
-#endif
+        if (!backend || m_cameByItself.isEmpty()) return;
+        if (!backend->dependencyDataReady()) {
+            qInfo().noquote() << "basecamp_shell: until the installed apps are read, these views wait:" << m_cameByItself.keys().join(QLatin1Char(' '));
+            return;
+        }
         QStringList apps;
+        std::vector<MountedView> asTheyAre;
+        QStringList unknown;
         for (const auto& [key, view] : m_mountedViews) {
-            if (!m_ranOn.remove(key) || m_claimedViews.contains(key)) continue;
+            const auto came = m_cameByItself.find(key);
+            if (came == m_cameByItself.end()) continue;
             const QString app = backend->appOfView(view.moduleName);
-            if (app.isEmpty()) qWarning().noquote() << "basecamp_shell: no installed app has the view" << view.moduleName << "that ran before this window";
+            const QString shown = backend->viewInstanceOf(app);
+            if (app.isEmpty() && !*came) {   // it may have been installed just now
+                unknown << key;
+                continue;
+            }
+            m_cameByItself.erase(came);
+            if (m_claimedViews.contains(key) || shown == view.instanceId) continue;   // the app's own surface takes it
+            if (app.isEmpty() || !shown.isEmpty() || !isTheLastOf(view.moduleName, view.instanceId)) asTheyAre.push_back(view);
             else apps << app;
         }
         for (const QString& app : apps) backend->loadUiModule(app);
+        for (const MountedView& view : asTheyAre) {
+            qWarning().noquote() << "basecamp_shell: no installed app is opened with the view" << view.moduleName << view.instanceId;
+            if (view.widget) emit backend->pluginWindowRequested(view.widget, view.appId);
+        }
+        if (unknown.isEmpty()) return;
+        backend->whenAppsRead([self = QPointer<ShellWindowController>(this), unknown] {
+            if (!self) return;
+            for (const QString& key : unknown)
+                if (const auto it = self->m_cameByItself.find(key); it != self->m_cameByItself.end()) *it = true;
+            self->openWhatCame();
+        });
+    }
+
+    // An app is opened with the last instance of its view module. Somebody may have made more of them by command.
+    bool isTheLastOf(const QString& module, const QString& instance) const {
+        bool isThere = false, isLast = true;
+        for (const auto& r : m_runtime ? m_runtime->cachedModules() : std::vector<ShellModuleRecord>()) {
+            if (r.instance == instance) isThere = true;
+            else if (isThere && r.module == module) isLast = false;
+        }
+        return isLast;
     }
 
     // An app that came back to a window that soon ended too (AppsComeBack.h). It is closed, as by the person.
@@ -1957,7 +1990,7 @@ private:
     std::map<QString, QString> m_moduleAppIds;
     std::map<QString, QString> m_instanceAppIds;
     QSet<QString> m_claimedViews;
-    QSet<QString> m_ranOn;   // mounted, and not open as an app yet
+    QMap<QString, bool> m_cameByItself;   // mounted, and not in a tab yet; true: the list of apps was read for it
     bool m_toldOfLeftOut = false;
     QStringList m_lastKnownInstances;
 };

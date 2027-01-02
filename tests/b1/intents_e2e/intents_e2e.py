@@ -2216,8 +2216,30 @@ def test():
                 assert opened() == before + 1, "it is not open under the app's own name"
             stop()
 
-    if not FORM_B:   # else no app comes back by itself
-        @step("after a power cut logosd brings the open app back with the window; that was no crash, and after the first one the app comes back too")
+    def tabs():   # each start of Basecamp begins a new log
+        return re.findall(r'Added plugin dock to WorkspaceArea: .* \(module: "(.*?)"', shell_log())
+
+    @step("an app that somebody starts by command while the window runs is the person's app: in one tab under its own name, and it gets a file")
+    def _():
+        started_again()
+        show_probe()
+        for module in (PROBE_VIEW, PROBE):
+            must("module", "stop", module)
+        stop()
+        started_again()
+        assert not runs(PROBE_VIEW) and not tabs(), (modules(), tabs())
+        must("module", "start", PROBE_VIEW)
+        until(30, "its tab", tabs, every=0.5)
+        if not WINDOWS:   # it looks at the screen
+            until(5, "the app's picture", lambda: person.look_for(PROBE_BLUE, 93, 40), every=0.5)
+            gets_a_file()
+        show_probe()
+        assert tabs() == [PROBE_APP]
+        stop()
+
+    for app_first in (True, False) if not FORM_B else ():   # else no app comes back by itself
+        @step("after a power cut logosd brings the open app back with the window; that was no crash, and after the first one the app comes back too. "
+              + ("The app is there before the window has the list of apps" if app_first else "The window has the list of apps before the app is there"))
         def _():
             started_again()
             show_probe()
@@ -2226,17 +2248,32 @@ def test():
             power_goes()
             start = threading.Thread(target=basecamp)
             start.start()
-            window = until(60, "the window's process", lambda: pids_of("lcn-qt-host"), every=0.05)[0]
-            until(30, "it has begun", lambda: "LcnCoreRuntime: NON-PRODUCTION" in shell_log(), every=0.01)
-            os.kill(window, signal.SIGSTOP)   # else it is chance whether the app is there before the window looks who is
-            try:
-                until(60, "logosd starts the app's view", lambda: f"Sandbox configured for plugin={PROBE_VIEW}" in shell_log())
-                time.sleep(2)
+            held = set()
+            try:   # else it is chance who is first
+                if app_first:
+                    window = until(60, "the window's process", lambda: pids_of("lcn-qt-host"), every=0.05)[0]
+                    until(30, "it has begun", lambda: "LcnCoreRuntime: NON-PRODUCTION" in shell_log(), every=0.01)
+                    os.kill(window, signal.SIGSTOP)
+                    held.add(window)
+                    until(60, "logosd starts the app's view", lambda: f"Sandbox configured for plugin={PROBE_VIEW}" in shell_log())
+                    time.sleep(2)
+                else:
+                    def has_the_list():
+                        for view in set(pids_of("lcn-qt-view-host")) - held:
+                            os.kill(view, signal.SIGSTOP)
+                            held.add(view)
+                        return "the installed apps are read" in shell_log()
+                    until(90, "the window has the list", has_the_list, every=0.02)
             finally:
-                os.kill(window, signal.SIGCONT)
+                for pid in held:
+                    os.kill(pid, signal.SIGCONT)
             start.join()
-            until(30, "the app is open again", lambda: opened() > 0)   # each start of Basecamp begins a new log
-            assert re.search(rf"the view {PROBE_VIEW} .* was there before the window", shell_log()), "the window was there first"
+            until(30, "the app is open again", lambda: opened() > 0)
+            waited = re.search(rf"until the installed apps are read, these views wait: .*{PROBE_VIEW}", shell_log())
+            assert bool(waited) == app_first, waited
+            assert tabs() == [PROBE_APP]
+            until(5, "the app's picture", lambda: person.look_for(PROBE_BLUE, 93, 40), every=0.5)
+            gets_a_file()
             back = opened()
             kill(shell_process())
             until(60, "the app comes back after the crash", lambda: opened() > back)
@@ -2244,6 +2281,7 @@ def test():
             assert os.stat(SESS + "/apps-came-back").st_mode & 0o777 == 0o600, "others may read or write it"
             stop()
 
+    if not FORM_B:
         @step("an open app that ends the window each time comes back once; then it is closed, the person is told, and can open it")
         def _():
             started_again()
