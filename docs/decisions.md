@@ -1218,8 +1218,10 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
 - **Why:** the Runtime answers with a page of 100 records and says where the next one begins. The shell took the first page for the whole list. An app's
   view behind it was not there for the shell, so a click on the app failed, and since G1517 the tab of an open one would close at each change of the
   list. An app has one record or two, so a page is full with about 45 apps. The modules that provide nothing come first, the views among them, and
-  the others follow in no order that a name tells: so what the shell missed first were apps' programs and built-in parts. An update of Basecamp
-  adds no record: the former built-in parts are retired and leave the list. The program outside the shell has always read all pages (`ModuleList.h`).
+  the others follow in no order that a name tells: so what the shell missed first were apps' programs and built-in parts. **With about 45 apps or more
+  installed, Basecamp could lose sight of its own parts: neither manager could ask for an install, and Package Manager's page did not open.** That was
+  seen with a real `logosd` and 97 modules more, on 2 January 2027. An update of Basecamp adds no record: the former built-in parts are retired and
+  leave the list. The program outside the shell has always read all pages (`ModuleList.h`).
 - **Decision.** The shell reads page after page, by the same code, and takes the list with its last page. All pages come from the Runtime's one look at
   its modules. Until the last one is there, and where a page fails, the list of before stays.
   - **One list is read at a time, and one waits.** Each event of the Runtime asks for a list, and many come at once. Who asks while one is read gets the
