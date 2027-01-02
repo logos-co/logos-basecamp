@@ -1216,6 +1216,13 @@ def stop():
     must("daemon", "stop", "--wait", timeout=90)
 
 
+def stop_after_crashes():
+    """logosd counts the window's crashes as one series, a power cut among them too, and over its own starts. It starts no window after the
+    eighth, and waits longer before each. The series ends once the window has been there for a minute, or when somebody stops it."""
+    must("module", "stop", "basecamp_shell", "--instance", "shell")
+    stop()
+
+
 def use_catalog(file):
     """logosctl names it by its digest alone, so the store has to have it too."""
     reload = ("catalog", "reload", "--storage", "local", "--file", file)
@@ -2293,7 +2300,7 @@ def test():
             until(60, "the app comes back after the crash", lambda: opened() > back)
             assert not person.find("Apps Not Reopened")
             assert os.stat(SESS + "/apps-came-back").st_mode & 0o777 == 0o600, "others may read or write it"
-            stop()
+            stop_after_crashes()
 
     if not FORM_B:
         @step("an open app that ends the window each time comes back once; then it is closed, the person is told, and can open it")
@@ -2318,7 +2325,7 @@ def test():
             show_probe()
             until(5, "the app's picture", lambda: person.look_for(PROBE_BLUE, 93, 40), every=0.5)
             gets_a_file()
-            stop()
+            stop_after_crashes()
 
     if not FORM_B:   # else the view is a part of the window's program
         @step("App Manager's page that did not come: the person presses its button again, and it is there")
