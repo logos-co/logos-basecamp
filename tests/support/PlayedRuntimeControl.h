@@ -1,7 +1,7 @@
 #pragma once
 // Runtime Control that is played for the shell module, with one module instance that is started, stopped and recovered as the Runtime does
-// it: each change gives a new revision, a start gives a new wish, and a request that names an old revision changes nothing.
-// [SPEC RUNTIME §9.1, §9.3]
+// it: each change gives a new revision, a start gives a new wish, and a request that names an old revision changes nothing. Its list
+// comes in pages of 100 records, all of them from the moment of the first. [SPEC RUNTIME §9.1, §9.3]
 
 #include <logos/sdk/cbor.hpp>
 #include <logos/sdk/consumer.hpp>
@@ -34,6 +34,7 @@ public:
         std::string instance = "m-0123-2", module = "notes_ui_view", state = "unloaded";
         std::uint64_t revision = 1;
         std::optional<std::uint64_t> wish;
+        int others = 0;   // so many instances stand before it in the list
 
         void started() {   // by somebody's command
             wish = ++revision;
@@ -108,10 +109,10 @@ public:
         const std::lock_guard<std::mutex> lock(m_mu);
         m_before.push_back({method, std::move(happens)});
     }
-    // The next question of this kind fails without a word from the Runtime.
-    void failNext(const std::string& method) {
+    // The next question of this kind fails without a word from the Runtime, or the one after so many others.
+    void failNext(const std::string& method, int after = 0) {
         const std::lock_guard<std::mutex> lock(m_mu);
-        m_failing.push_back(method);
+        m_failing.push_back({method, after});
     }
     Module now() {
         const std::lock_guard<std::mutex> lock(m_mu);
@@ -198,6 +199,20 @@ private:
             }};
         return &vt;
     }
+    static Value record(const Module& m) {
+        std::vector<::logos::sdk::cbor::Entry> execution{field("intent", Value::text(m.wish ? "requested" : "stopped")),
+                                                        field("revision", Value::uint(m.revision))};
+        if (m.wish) execution.push_back(field("intent_revision", Value::uint(*m.wish)));
+        return Value::map({field("instance", Value::text(m.instance)), field("module", Value::text(m.module)),
+                           field("mode", Value::text("direct")), field("state", Value::text(m.state)),
+                           field("execution", Value::map(std::move(execution)))});
+    }
+    static Value other(int i) {
+        Module m;
+        m.instance = "m-0000-" + std::to_string(i);
+        m.module = "another_" + std::to_string(i);
+        return record(m);
+    }
     void goesInto(const std::string& what) {
         std::unique_lock<std::mutex> lock(m_mu);
         ++m_called[what];
@@ -248,18 +263,25 @@ private:
             m_before.erase(it);
             happens(m_module);
         }
-        if (const auto it = std::find(m_failing.begin(), m_failing.end(), call.method); it != m_failing.end()) {
-            m_failing.erase(it);
+        const auto fails = std::find_if(m_failing.begin(), m_failing.end(), [&call](const auto& f) { return f.first == call.method; });
+        if (fails != m_failing.end() && fails->second-- == 0) {
+            m_failing.erase(fails);
             return {LOGOS_ERR_TIMEOUT};
         }
         Module& m = m_module;
         if (call.method == "list_modules") {
-            std::vector<::logos::sdk::cbor::Entry> execution{field("intent", Value::text(m.wish ? "requested" : "stopped")),
-                                                            field("revision", Value::uint(m.revision))};
-            if (m.wish) execution.push_back(field("intent_revision", Value::uint(*m.wish)));
-            return {LOGOS_OK, Value::map({field("modules", Value::array({Value::map({
-                field("instance", Value::text(m.instance)), field("module", Value::text(m.module)), field("mode", Value::text("direct")),
-                field("state", Value::text(m.state)), field("execution", Value::map(std::move(execution)))})}))})};
+            const auto request = ::logos::sdk::cbor::decode(call.params);
+            const Value* cursor = request ? request->find("cursor") : nullptr;
+            const std::string of = cursor ? std::string(cursor->text_view()) : std::to_string(m_lists.size()) + ":0";
+            if (!cursor) m_lists.push_back(m);
+            const auto colon = of.find(':');
+            const Module& then = m_lists.at(std::stoul(of.substr(0, colon)));
+            const int from = std::stoi(of.substr(colon + 1)), all = then.others + 1;
+            std::vector<Value> page;
+            for (int i = from; i < all && i < from + 100; ++i) page.push_back(i < then.others ? other(i) : record(then));
+            std::vector<::logos::sdk::cbor::Entry> says{field("modules", Value::array(std::move(page)))};
+            if (from + 100 < all) says.push_back(field("next_cursor", Value::text(of.substr(0, colon + 1) + std::to_string(from + 100))));
+            return {LOGOS_OK, Value::map(std::move(says))};
         }
         const auto asked = ::logos::sdk::cbor::decode(call.params);
         if (const Value* expected = asked->find("expected_execution_revision"); expected && expected->arg() != m.revision)
@@ -290,7 +312,9 @@ private:
     int m_waiting = 0;
     std::deque<std::pair<std::shared_ptr<Call>, bool>> m_calls;
     std::vector<Happens> m_before;
-    std::vector<std::string> m_failing, m_asked;
+    std::vector<std::pair<std::string, int>> m_failing;
+    std::vector<std::string> m_asked;
+    std::vector<Module> m_lists;   // what each list was made from, by its number
     int m_stops = 0;
     bool m_busy = false, m_ends = false;
     logos_runtime_control_vtable_t m_vtable{};

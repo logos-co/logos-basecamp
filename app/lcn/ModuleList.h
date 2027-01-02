@@ -13,6 +13,8 @@
 
 #include <functional>
 #include <optional>
+#include <string>
+#include <utility>
 #include <vector>
 
 namespace logos::lcn {
@@ -24,6 +26,25 @@ using ModulePageFetch =
 
 // Pages read at most; a cursor that goes on past them counts as "cannot tell".
 inline constexpr int kMaxModulePages = 64;
+
+// The pages themselves, for the shell, which cannot wait for an answer [G1546]: `request()` is asked and its answer taken, until the
+// list is whole. All pages come from the Runtime's one look at its modules, the one for the first page.
+class ModulePages {
+public:
+    explicit ModulePages(QString module = {}) : m_module(std::move(module)) {}
+    logos::sdk::cbor::Value request() const;
+    // False (with `err`): no answer to list_modules, or the pages do not end. The list stays unknown then.
+    bool take(const logos::sdk::cbor::Value& answer, QString* err);
+    bool whole() const noexcept { return m_taken > 0 && !m_cursor; }
+    // Nothing before the list is whole.
+    std::vector<logos::sdk::cbor::Value> records() && { return whole() ? std::move(m_records) : std::vector<logos::sdk::cbor::Value>{}; }
+
+private:
+    QString m_module;
+    std::vector<logos::sdk::cbor::Value> m_records;
+    std::optional<std::string> m_cursor;
+    int m_taken = 0;
+};
 
 // Every record `list_modules` gives, page by page, following `next_cursor`; only `module`'s records
 // when it is not empty. Nullopt (with `err`) when a page cannot be read, is not a list_modules

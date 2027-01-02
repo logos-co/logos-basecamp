@@ -181,6 +181,7 @@ add_executable(tst_own_rules_news
     tst_own_rules_news.cpp
     ../../app/lcn/DaemonCtlClient.cpp
     ../../app/lcn/KnownApps.cpp
+    ../../app/lcn/ModuleList.cpp
     ../../app/lcn/OwnRulesFiles.cpp
     ../../app/lcn/OwnRulesNews.cpp
     ../../app/lcn/WorkerThreads.cpp
@@ -448,6 +449,8 @@ add_executable(tst_form_b_trusted_dialog
     ../../app/views/FormBViewManager.cpp
     ../../app/lcn/DaemonCtlClient.h
     ../../app/lcn/DaemonCtlClient.cpp
+    ../../app/lcn/ModuleList.h
+    ../../app/lcn/ModuleList.cpp
     ../../app/lcn/WorkerThreads.h
     ../../app/lcn/WorkerThreads.cpp
     ../../shell/Mailbox.h
@@ -507,6 +510,7 @@ add_executable(tst_late_stop
     ../support/PlayedRuntimeControl.h
     ../../app/lcn/DaemonCtlClient.cpp
     ../../app/lcn/LateStop.h
+    ../../app/lcn/ModuleList.cpp
     ../../app/lcn/WorkerThreads.cpp
     ../../shell/Mailbox.h
     ../../shell/RuntimeLane.h
@@ -534,6 +538,7 @@ add_executable(tst_runtime_lane
     ../support/PlayedLogosd.h
     ../support/PlayedRuntimeControl.h
     ../../app/lcn/DaemonCtlClient.cpp
+    ../../app/lcn/ModuleList.cpp
     ../../app/lcn/WorkerThreads.cpp
     ../../shell/Mailbox.h
     ../../shell/RuntimeLane.h

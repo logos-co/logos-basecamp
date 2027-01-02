@@ -139,6 +139,8 @@ public:
     bool quitRequested() const noexcept { return m_quitInProgress.load(std::memory_order_acquire); }
 
     // Async Runtime Control operations (`S1` `RouteSet::prepare_rc_raw`, marshalled to GUI thread).
+    // The list is read whole, page by page, and is taken with its last page. Until then, and where a page fails, the one before stays.
+    // Of two readings the one that was asked for later holds, whichever ends first. After `ok` the list is from after this call [G1546].
     void refreshModulesAsync(std::function<void(bool ok)> onDone = {});
     // A start or a recovery that began and failed is not `ok` either: `error` is then the failure's class, else the Runtime's words.
     void startModuleAsync(const QString& instanceId,
@@ -218,7 +220,9 @@ private:
     void openIntentsRoute();
     void answerStart(bool ok, const std::vector<std::uint8_t>& answer, const QString& error, const QString& instance,
                      const std::function<void(bool ok, const QString& error)>& onDone);
-    void parseModulesList(std::span<const std::uint8_t> cborBytes);
+    struct Reading;
+    void readModules(std::shared_ptr<Reading> reading);
+    void takeModules(const std::vector<logos::sdk::cbor::Value>& records);
     void askWhetherItAnswers(int mostMs, std::function<void(bool answers)> then);
     void stopViewsAndQuit(const QStringList& openViewInstances);
     void quitWithoutTheStops();
@@ -241,6 +245,7 @@ private:
     mutable std::mutex m_mu;
     std::string m_localRuntimeId;
     std::vector<ShellModuleRecord> m_modules;
+    std::uint64_t m_lastReading = 0, m_modulesAreOf = 0;   // the window's thread alone
 
     std::unique_ptr<RuntimeEvents> m_events;
     std::optional<logos::sdk::RouteRequest> m_intentsRequest;  // its provider: the one that m_intents asks for

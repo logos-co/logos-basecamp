@@ -1,6 +1,7 @@
 #include "ShellRuntimeAdapter.h"
 
 #include "../app/lcn/LateStop.h"
+#include "../app/lcn/ModuleList.h"
 #include "../app/lcn/WindowRestart.h"
 #include "../app/lcn/WorkerThreads.h"
 
@@ -169,15 +170,16 @@ void ShellRuntimeAdapter::startSubscriptions() {
     m_events->subscribe(events);
 }
 
-void ShellRuntimeAdapter::parseModulesList(std::span<const std::uint8_t> cborBytes) {
-    auto dec = logos::sdk::cbor::decode(cborBytes);
-    if (!dec || !dec->is(Kind::Map)) return;
-    const Value* mods = dec->find("modules");
-    if (!mods || !mods->is(Kind::Array)) return;
+struct ShellRuntimeAdapter::Reading {
+    std::uint64_t number = 0;
+    std::function<void(bool ok)> onDone;
+    logos::lcn::ModulePages pages;
+};
 
+void ShellRuntimeAdapter::takeModules(const std::vector<Value>& records) {
     std::vector<ShellModuleRecord> next;
-    next.reserve(mods->items().size());
-    for (const Value& item : mods->items()) {
+    next.reserve(records.size());
+    for (const Value& item : records) {
         if (!item.is(Kind::Map)) continue;
         ShellModuleRecord r;
         r.instance = QString::fromStdString(textField(item, "instance"));
@@ -212,15 +214,29 @@ void ShellRuntimeAdapter::parseModulesList(std::span<const std::uint8_t> cborByt
 }
 
 void ShellRuntimeAdapter::refreshModulesAsync(std::function<void(bool ok)> onDone) {
-    submitRcCall("list_modules", Value::map({}),
-                 [this, onDone = std::move(onDone)](bool ok, std::vector<std::uint8_t> bytes, std::string err) {
-                     if (!ok) {
-                         std::fprintf(stderr, "basecamp_shell: list_modules failed: %s\n", err.c_str());
-                         std::fflush(stderr);
-                     } else {
-                         parseModulesList(bytes);
+    readModules(std::make_shared<Reading>(Reading{++m_lastReading, std::move(onDone), logos::lcn::ModulePages{}}));
+}
+
+void ShellRuntimeAdapter::readModules(std::shared_ptr<Reading> reading) {
+    submitRcCall("list_modules", reading->pages.request(),
+                 [this, reading](bool ok, std::vector<std::uint8_t> bytes, std::string err) {
+                     QString why = QString::fromStdString(err);
+                     if (ok) {
+                         const auto said = logos::sdk::cbor::decode(bytes);
+                         ok = reading->pages.take(said ? *said : Value::map({}), &why);
+                         if (ok && !reading->pages.whole()) return readModules(reading);
                      }
-                     if (onDone) onDone(ok);
+                     if (!ok) {
+                         std::fprintf(stderr, "basecamp_shell: list_modules failed: %s\n", why.toUtf8().constData());
+                         std::fflush(stderr);
+                     }
+                     // A reading of several pages may end after a later one, which then has what is new.
+                     if (reading->number < m_modulesAreOf) ok = true;
+                     else if (ok) {
+                         m_modulesAreOf = reading->number;
+                         takeModules(std::move(reading->pages).records());
+                     }
+                     if (reading->onDone) reading->onDone(ok);
                  });
 }
 

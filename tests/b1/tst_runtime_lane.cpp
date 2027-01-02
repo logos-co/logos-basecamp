@@ -215,6 +215,58 @@ void theOrderStays() {
     CHECK(asked == std::vector<std::string>({"stop_module", "start_module"}));
 }
 
+// The Runtime's list comes in pages of 100 [G1546]. An app's view behind the first one is there as any other, in each list that the window
+// hears of: what closes the tabs of the apps that are gone goes by it.
+void aListOfSeveralPages() {
+    Shell s("several pages");
+    QStringList lists;
+    QObject::connect(s.adapter.get(), &ShellRuntimeAdapter::modulesUpdated, s.adapter.get(), [&] {
+        lists.append(QStringLiteral("%1%2").arg(s.adapter->cachedModules().size())
+                         .arg(s.adapter->findByInstance(kView) ? QString() : QStringLiteral(", without the view")));
+    });
+    for (const int others : {99, 100, 250}) {
+        s.runtime.before("list_modules", [others](Module& m) { m.others = others; });
+        s.through();
+    }
+    CHECK(lists == QStringList({QStringLiteral("100"), QStringLiteral("101"), QStringLiteral("251")}));
+    if (g_wrong) std::cerr << qPrintable(lists.join(QStringLiteral("; "))) << "\n";
+    CHECK(s.runtime.asked("list_modules") == 1 + 2 + 3);
+}
+
+// Without its last page a list says nothing, and the one before stays, as where the first page fails.
+void aPageThatFails() {
+    Shell s("a page fails");
+    s.runtime.before("list_modules", [](Module& m) { m.others = 150; });
+    s.through();
+    int lists = 0;
+    QObject::connect(s.adapter.get(), &ShellRuntimeAdapter::modulesUpdated, s.adapter.get(), [&lists] { ++lists; });
+    s.runtime.before("list_modules", [](Module& m) { m.others = 170; m.stopped(); });
+    s.runtime.failNext("list_modules", 1);
+    QStringList heard;
+    s.adapter->refreshModulesAsync([&heard](bool ok) { heard.append(ok ? QStringLiteral("listed") : QStringLiteral("not listed")); });
+    CHECK(comes([&heard] { return !heard.isEmpty(); }));
+    CHECK(heard == QStringList{QStringLiteral("not listed")} && lists == 0);
+    CHECK(s.adapter->cachedModules().size() == 151 && s.adapter->findByInstance(kView)->running);
+    s.through();
+    CHECK(lists == 1 && s.adapter->cachedModules().size() == 171 && !s.adapter->findByInstance(kView)->running);
+}
+
+// A list of two pages, and one of one page that is asked for after it and is there first: the older one changes nothing any more.
+void theLaterListHolds() {
+    Shell s("the later list");
+    s.runtime.before("list_modules", [](Module& m) { m.others = 150; m.stopped(); });
+    s.runtime.before("list_modules", [](Module& m) { m.others = 0; m.started(); });
+    int lists = 0;
+    QObject::connect(s.adapter.get(), &ShellRuntimeAdapter::modulesUpdated, s.adapter.get(), [&lists] { ++lists; });
+    QStringList heard;
+    for (const char* which : {"the older", "the later"})
+        s.adapter->refreshModulesAsync([&heard, which](bool ok) { heard.append(QLatin1String(which) + (ok ? "" : " not")); });
+    CHECK(comes([&heard] { return heard.size() == 2; }));
+    CHECK(heard == QStringList({QStringLiteral("the later"), QStringLiteral("the older")}));
+    CHECK(lists == 1 && s.adapter->cachedModules().size() == 1);
+    CHECK(s.adapter->findByInstance(kView) && s.adapter->findByInstance(kView)->running);
+}
+
 // The Runtime Control events are subscribed on the lane too, and a list that is asked for afterwards comes after them.
 void theEventsComeFirst() {
     Shell s("the events");
@@ -350,6 +402,9 @@ int main(int argc, char** argv) {
     noCallHoldsAPreciseTimer();
     aCallThatCameTooLateInTheLane();
     theOrderStays();
+    aListOfSeveralPages();
+    aPageThatFails();
+    theLaterListHolds();
     theEventsComeFirst();
     aQuitWhileLogosdStandsStill();
     aQuitDoesNotWaitForASlowStop();

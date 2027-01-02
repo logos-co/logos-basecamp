@@ -1202,3 +1202,20 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
 - **Verification:** `window_parts_test` (in `unit-tests`, and as `tst_window_parts` in `b1-unit-tests` and on Windows), with an app that keeps every
   key and has a shortcut of its own for this one; `workspace_area_test` for the crosses and a played finger; `intents-e2e-test`: from inside an app in a
   process of its own, and on a manager's page.
+
+### G1546: The shell reads the whole list of modules
+- **Kind:** IMPL · **Specs:** RUNTIME §9.3 (`list_modules`). · **With:** G1517, whose rule about a removed app goes by this list.
+- **Why:** the Runtime answers with a page of 100 records and says where the next one begins. The shell took the first page for the whole list. An app's
+  view behind it was not there for the shell, so a click on the app failed, and since G1517 the tab of an open one would close at each change of the
+  list. An app has one record or two, so a page is full with about 45 apps. The modules that provide nothing come first, the views among them, and
+  the others follow in no order that a name tells: so what the shell missed first were apps' programs and built-in parts. An update of Basecamp
+  adds no record: the former built-in parts are retired and leave the list. The program outside the shell has always read all pages (`ModuleList.h`).
+- **Decision.** The shell reads page after page, by the same code, and takes the list with its last page. All pages come from the Runtime's one look at
+  its modules. Until the last one is there, and where a page fails, the list of before stays. Readings have numbers: one with several pages can
+  end after a later one that has fewer, and then changes nothing any more.
+- **Limits:** the Runtime keeps the further pages of eight readings of the shell. Where more are under way at once, the oldest one fails, and a later one
+  brings the list.
+- **Verification:** `tst_runtime_lane` (in `b1-unit-tests` and on Windows) over a Runtime that is played: a view behind the first page, a page that fails,
+  and an older list that ends after a later one. `module_list_test` (in `unit-tests`) for the pages. With a real
+  `logosd` the first run of the apps tests (`intents-e2e-test`, `intents-form-b-e2e-test`, and on Windows) has 97 modules more that nobody starts: the
+  apps are on the second page there, open, and stay open while the list changes.

@@ -965,7 +965,8 @@ def pictures(name):
 
 
 def prepare():
-    """A session with a second intents_module: started first, and running before the shell's own one is."""
+    """A session with a second intents_module: started first, and running before the shell's own one is. And with so many modules more, which
+    nobody starts, that the Runtime's list has a second page, where the apps and most built-in parts are."""
     if not WINDOWS:
         shutil.copytree(PACKAGE, APP, symlinks=True)
         run("chmod", "-R", "u+w", APP, check=True)
@@ -980,6 +981,8 @@ def prepare():
             if "state_assignment" in twin:
                 twin["state_assignment"] = "intents_twin"
             entries.insert(entries.index(e) + 1, twin)   # the shell starts the first one of the list again
+        for e in [e for e in entries if isinstance(e, dict) and e.get("instance") == "package_manager_ui_view"]:
+            entries += [dict(e, instance=f"another_{i:02}") for i in range(97)]   # before the names of apps, `m-…`
     start = config["orchestration"]["start"]
     start.remove("intents")
     start.insert(0, "intents_twin")
@@ -1344,8 +1347,14 @@ def test():
         if FORM_B:
             let_in_by_the_install()
 
-    @step("App Manager: Open starts the app")
+    def behind_the_first_page(module):
+        """The Runtime gives 100 modules at a time [G1546]."""
+        listed = [m["module"] for m in modules().values()]
+        assert listed.index(module) >= 100, (module, listed.index(module), len(listed))
+
+    @step("App Manager: Open starts the app, which is on the second page of the Runtime's list")
     def _():
+        behind_the_first_page(SHIPPED_VIEW)
         assert shipped_state() == "unloaded", shipped_state()
         if FORM_B:
             opens_in_the_running_window()
@@ -1402,6 +1411,9 @@ def test():
         answer("Install", "yes")
         assert settled(PACKAGES, PROBE_APP)[0] == 2, row(PACKAGES, PROBE_APP)
         until(30, "installed", lambda: any(m["module"] == PROBE for m in modules().values()), every=0.5)
+        time.sleep(1)
+        behind_the_first_page(SHIPPED_VIEW)
+        assert runs(SHIPPED_VIEW) and "its tab is closed" not in shell_log(), "the open app went with a change of the list"
 
     if FORM_B and not WINDOWS:   # Python has no AF_UNIX there, so nobody can change the daemon's answer
         @step("an app that the running window cannot take: \"Not now\" changes nothing, \"Restart window\" opens it")
