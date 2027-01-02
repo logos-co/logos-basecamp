@@ -883,7 +883,7 @@ void WorkspaceArea::installTabBarCloseButtons(QTabBar* tabBar)
     hideSpacerTab(tabBar);
 }
 
-// Always on the tab in front, since a finger and the keys bring no mouse over a tab, and on the one under the mouse.
+// Always on the tab in front, since the keys bring no mouse over a tab and a finger only when it taps one, and on the one under the mouse.
 void WorkspaceArea::showCrosses(QTabBar* tabBar, std::optional<QPoint> mouse)
 {
     for (int i = 0; i < tabBar->count(); ++i) {

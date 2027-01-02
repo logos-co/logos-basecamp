@@ -22,6 +22,7 @@
 #include <QQmlContext>
 #include <QQuickWidget>
 #include <QStackedWidget>
+#include <QPointingDevice>
 #include <QTabBar>
 #include <QTabWidget>
 #include <QToolButton>
@@ -31,6 +32,7 @@
 #include <QTemporaryDir>
 
 #include <functional>
+#include <memory>
 
 namespace {
 
@@ -812,6 +814,39 @@ private slots:
         ws.removePluginDock(bar->tabText(bar->currentIndex()));   // the next one that comes in front has its cross without the mouse
         processDeferred();
         QCOMPARE(crosses(), QStringList{bar->tabText(bar->currentIndex())});
+    }
+
+    // A tap on a tab brings its cross out, and a tap on that closes the app.
+    void aFingerClosesAnApp()
+    {
+        QObject backend;
+        WorkspaceArea ws(&backend);
+        ws.resize(1100, 600);
+        ws.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&ws));
+        for (const char* n : {"Alpha", "Bravo", "Charlie"})
+            ws.addPluginDock(makePluginWidget(n), n);
+        processDeferred();
+        QTabBar* bar = tabBarOf(ws);
+        QVERIFY(bar);
+        QSignalSpy closed(&ws, &WorkspaceArea::pluginClosed);
+        const std::unique_ptr<QPointingDevice> screen(QTest::createTouchDevice());
+        const auto tap = [&](const QPoint& inBar) {
+            QWindow* window = ws.windowHandle();
+            const QPoint at = bar->mapTo(&ws, inBar);
+            QTest::touchEvent(window, screen.get()).press(0, at, window);
+            processDeferred();
+            QTest::touchEvent(window, screen.get()).release(0, at, window);
+            processDeferred();
+        };
+        const int alpha = tabIndexFor(bar, "Alpha");
+        tap(bar->tabRect(alpha).center());
+        const QWidget* cross = bar->tabButton(alpha, QTabBar::LeftSide);
+        QVERIFY(cross && cross->isVisible());
+        QCOMPARE(closed.size(), 0);
+        tap(cross->geometry().center());
+        QTRY_COMPARE(closed.size(), 1);
+        QCOMPARE(closed.first().first().toString(), QStringLiteral("Alpha"));
     }
 
     // Only the docks' tab bar is Basecamp's to style and place: an app's own

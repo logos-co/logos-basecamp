@@ -1171,8 +1171,8 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
 
 ### G1545: An app's tab can be closed without a mouse
 - **Kind:** IMPL · **Specs:** none · **With:** G1484, which has the window's other key, F6.
-- **Why:** nothing but the cross on its tab closes an app, and a tab showed its cross under the mouse alone. Who uses only keys, or a finger, could not
-  close one.
+- **Why:** nothing but the cross on its tab closes an app, and a tab showed its cross under the mouse alone. Who uses only keys could not close one. Who
+  uses a finger could, for a tap on a tab brings its cross out, but saw no cross before.
 - **Decision.**
   - **The tab in front always shows its cross,** besides the one under the mouse.
   - **Ctrl+W closes the app in front, Cmd+W on macOS,** and Ctrl+F4 too on Windows, as the cross on its tab does. It closes one app for each
@@ -1187,5 +1187,5 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
 - **Not done:** the window does not close by Cmd+W when no app is open. `logos-qt-host`'s `docs/VIEW-KIT.md` names only F6 to app makers as taken; Ctrl+W
   goes there with its next round.
 - **Verification:** `window_parts_test` (in `unit-tests`, and as `tst_window_parts` in `b1-unit-tests` and on Windows), with an app that keeps every
-  key and has a shortcut of its own for this one; `workspace_area_test` for the crosses; `intents-e2e-test`: from inside an app in a process of its
-  own, and on a manager's page.
+  key and has a shortcut of its own for this one; `workspace_area_test` for the crosses and a played finger; `intents-e2e-test`: from inside an app in a
+  process of its own, and on a manager's page.
