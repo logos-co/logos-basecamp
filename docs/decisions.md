@@ -1099,6 +1099,25 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
   show that the real `logosd` answers `daemon-info` while it stops an app slowly. On Windows the last step of the apps test reads in the logs that no
   precise timer was refused.
 
+### G1517: The window's program takes the pictures of the views from its first moment on
+- **Kind:** IMPL · **Specs:** none.
+- **Why:** on Linux each view is a process of its own, and its picture comes over a channel that core opens once, as soon as the view and the shell
+  are both ready. The shell listened for these channels only when it made its window, which is after core counted it as ready. A channel that came in
+  between was closed without a word. Its view ran on without a picture, and nobody tried again: the page stayed empty, and after 30 seconds "Couldn't
+  Load App" stopped the app. `logosd` starts the views that ran before together with the shell, so it was a race at each start, lost in 8 of 240, and
+  after a crash of the window's program, where all views are there already, nearly always. On macOS and Windows the views are a part of the
+  window's program and were never concerned.
+- **Decision.** The shell registers for the channels before its init returns, which is before core can count it as ready. What comes before the
+  window is there is kept and handed over with it. What is still kept when the shell ends is closed.
+  - **An app that was open when the window's program ended comes back as the person's open app**, by the same door as a click on it. That waits until
+    the installed apps are read, since the channel names a module, and so does the Runtime's list. Docked as it came, the app would be in a tab
+    with the module's name, a click on the app would make a second tab, and the app could not ask for a file.
+- **Limits:** a view whose channel is lost for another reason still has no second one. That needs core or `logos-qt-host`. Of several apps that come
+  back, the one in front need not be the one from before. On macOS and Windows the views end with the window's program, and `logosd` brings back the
+  window alone: there the person opens the apps again.
+- **Verification:** `tst_trusted_dialogs` (in `b1-unit-tests`, Linux); `intents-e2e-test`: after a crash of the window's program App Manager's page
+  and the open app are in the next window under the app's own name, and the app may ask for a file. `intents-form-b-e2e-test`: App Manager's page is.
+
 ### G1518: A manager's page that did not come is loaded again when the person chooses it again
 - **Kind:** IMPL · **Specs:** none.
 - **Why:** App Manager and Package Manager are pages of the window, and a page loads its app when the person comes to it. When that failed, "Couldn't

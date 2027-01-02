@@ -472,6 +472,13 @@ QMap<QString, QVariantMap> UIPluginManager::uiPluginMetadataSnapshot() const
     return m_uiPluginMetadata;
 }
 
+QString UIPluginManager::appOfView(const QString& module) const
+{
+    for (const auto& [app, meta] : m_uiPluginMetadata.asKeyValueRange())
+        if (!module.isEmpty() && meta.value(QStringLiteral("viewModule")).toString() == module) return app;
+    return {};
+}
+
 QString UIPluginManager::appOfBackend(const QString& module) const
 {
     const QString suffix = QStringLiteral("_backend");

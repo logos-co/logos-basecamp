@@ -7,6 +7,8 @@
 
 #include <unistd.h>
 
+#include <utility>
+
 namespace logos::views {
 
 FormAViewManager::FormAViewManager(const lcn_trusted_qt_host_v1_t* hostTable,
@@ -28,13 +30,23 @@ void FormAViewManager::channelTrampoline(void* user,
                                          const char* peerInstanceId,
                                          int fd) {
     auto* self = static_cast<FormAViewManager*>(user);
-    if (self && self->m_channelHost) {
-        self->m_channelHost->acceptChannelFromMemberThread(channelName, peerModule, peerInstanceId, fd);
+    if (!self || !channelName || !peerModule || !peerInstanceId) {
+        if (fd >= 0) ::close(fd);
         return;
     }
-    if (fd >= 0) {
-        ::close(fd);
+    std::lock_guard<std::mutex> lock(self->m_channelMu);
+    if (self->m_takesChannels) self->m_channelHost->acceptChannelFromMemberThread(channelName, peerModule, peerInstanceId, fd);
+    else self->m_early.push_back({channelName, peerModule, peerInstanceId, fd});
+}
+
+bool FormAViewManager::listen(QString* errorOut) {
+    if (m_channelRegistered || !m_hostTable || !m_hostTable->register_channel_handler) return true;
+    if (m_hostTable->register_channel_handler(m_hostTable->host_ctx, &channelTrampoline, this) != 0) {
+        if (errorOut) *errorOut = QStringLiteral("failed to register C2 channel handler on lcn-qt-host");
+        return false;
     }
+    m_channelRegistered = true;
+    return true;
 }
 
 bool FormAViewManager::start(QString* errorOut) {
@@ -88,15 +100,18 @@ bool FormAViewManager::start(QString* errorOut) {
     connect(m_channelHost.get(), &::lcn::qt::embed::FormAChannelHost::viewResponsive,
             this, &FormAViewManager::viewResponsive);
 
-    if (m_hostTable && m_hostTable->register_channel_handler) {
-        if (m_hostTable->register_channel_handler(m_hostTable->host_ctx, &channelTrampoline, this) != 0) {
-            if (errorOut) *errorOut = QStringLiteral("failed to register C2 channel handler on lcn-qt-host");
-            shutdown();
-            return false;
-        }
-        m_channelRegistered = true;
+    if (!listen(errorOut)) {
+        shutdown();
+        return false;
     }
 
+    std::lock_guard<std::mutex> lock(m_channelMu);
+    m_takesChannels = true;
+    for (const EarlyChannel& c : std::exchange(m_early, {})) {
+        qInfo("FormAViewManager: the view %s (%s) was there before the window", c.module.c_str(), c.instance.c_str());
+        m_before.insert({QString::fromStdString(c.module), QString::fromStdString(c.instance)});
+        m_channelHost->acceptChannelFromMemberThread(c.name.c_str(), c.module.c_str(), c.instance.c_str(), c.fd);
+    }
     return true;
 }
 
@@ -107,6 +122,12 @@ void FormAViewManager::shutdown() {
     if (m_channelRegistered && m_hostTable && m_hostTable->register_channel_handler) {
         m_hostTable->register_channel_handler(m_hostTable->host_ctx, nullptr, nullptr);
         m_channelRegistered = false;
+    }
+    {
+        std::lock_guard<std::mutex> lock(m_channelMu);
+        m_takesChannels = false;
+        for (const EarlyChannel& c : std::exchange(m_early, {}))
+            if (c.fd >= 0) ::close(c.fd);
     }
 
     // Destroy in strict reverse dependency order: channel host -> file service -> compositor.

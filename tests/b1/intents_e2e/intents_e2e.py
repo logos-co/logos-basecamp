@@ -2063,6 +2063,29 @@ def test():
         stop()
         assert "ended unexpectedly" not in shell_log()
 
+    if not WINDOWS:   # it looks at the screen
+        @step("the window crashes: App Manager's page is in the next one, and so is the open app where its view ran on")
+        def _():
+            started_again()
+            show_probe()
+            until(5, "the app's picture", lambda: person.look_for(PROBE_BLUE, 93, 40), every=0.5)
+            opened = lambda: shell_log().count(f'Successfully loaded UI app surface: "{PROBE_APP}"')
+            before, process = opened(), shell_process()
+            kill(process)
+            until(60, "another process has the window", lambda: runs("basecamp_shell") and shell_process() not in (None, process), every=0.5)
+            until(20, "the window", main_window)
+            time.sleep(3)
+            person.click(*APP_MANAGER)
+            until(15, "App Manager's page", app_managers_page, every=0.5)
+            if not FORM_B:   # there the views ended with the window
+                person.click(*WORKSPACE)
+                until(15, "the app's picture again", lambda: person.look_for(PROBE_BLUE, 93, 40), every=0.5)
+                asked = file_question()   # it is the app in front, and not only a picture
+                person.close(until(5, "a dialog", file_dialogs)[0])
+                assert file_answer(asked) == "CANCELLED"
+                assert opened() == before + 1, "it is not open under the app's own name"
+            stop()
+
     if not FORM_B:   # else the view is a part of the window's program
         @step("App Manager's page that did not come: the person presses its button again, and it is there")
         def _():

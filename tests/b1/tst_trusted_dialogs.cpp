@@ -34,7 +34,13 @@
 #include <QWindow>
 #include <qpa/qwindowsysteminterface.h>
 
+#if defined(__linux__)
+#include <sys/socket.h>
+#include <unistd.h>
+#endif
+
 #include <cassert>
+#include <cerrno>
 #include <functional>
 #include <iostream>
 #include <memory>
@@ -232,6 +238,65 @@ void testAllTrustedDialogsAndFocusRevocation() {
 #endif
     std::cout << "[PASS] testAllTrustedDialogsAndFocusRevocation\n";
 }
+
+#if defined(__linux__)
+// Core opens a view's channel once, as soon as the shell is ready, and that can be before its window is there [G1517].
+void testAViewThatIsThereBeforeTheWindow() {
+    struct Host {
+        lcn_host_channel_fn fn = nullptr;
+        void* user = nullptr;
+    } host;
+    lcn_trusted_qt_host_v1_t table{};
+    table.version = LCN_TRUSTED_QT_HOST_VERSION;
+    table.size = sizeof(lcn_trusted_qt_host_v1_t);
+    table.host_ctx = &host;
+    table.register_channel_handler = [](void* ctx, lcn_host_channel_fn fn, void* user) {
+        *static_cast<Host*>(ctx) = {fn, user};
+        return 0;
+    };
+    // A view's end of the channel: it has said "hello" at once, as views do.
+    const auto comes = [&host](const char* view) {
+        int ends[2];
+        assert(::socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0, ends) == 0);
+        const char hello[] = "\x00\x00\x00\x17\xa2\x64kind\x65hello\x68versions\x81\x02";
+        assert(::write(ends[1], hello, sizeof(hello) - 1) == static_cast<ssize_t>(sizeof(hello) - 1));
+        host.fn(host.user, "surface", view, view, ends[0]);
+        return ends[1];
+    };
+    const auto isClosed = [](int fd) {
+        char some[256];
+        ssize_t n = 0;
+        while ((n = ::recv(fd, some, sizeof(some), 0)) > 0) {}
+        return n == 0 || errno == ECONNRESET;   // the second: with its "hello" still unread
+    };
+    QTemporaryDir folder;
+    std::vector<int> views;
+    {
+        logos::views::FormAViewManager formA(&table, nullptr, folder.path() + "/saves.cbor");
+        QStringList connected;
+        QObject::connect(&formA, &logos::views::FormAViewManager::viewConnected, [&](const QString& view) { connected << view; });
+        assert(formA.listen() && host.fn != nullptr);
+        views = {comes("one_view"), comes("other_view")};
+        QApplication::processEvents();
+        assert(connected.isEmpty() && !isClosed(views[0]) && !isClosed(views[1]));
+        assert(formA.start());
+        views.push_back(comes("later_view"));
+        for (QDeadlineTimer wait(5000); connected.size() < 3 && !wait.hasExpired();) QApplication::processEvents(QEventLoop::AllEvents, 20);
+        connected.sort();
+        assert(connected == QStringList({"later_view", "one_view", "other_view"}));
+        assert(!isClosed(views[0]));
+    }
+    assert(host.fn == nullptr && isClosed(views[0]));
+    {   // The shell ends before its window was there.
+        logos::views::FormAViewManager formA(&table, nullptr, folder.path() + "/saves.cbor");
+        assert(formA.listen());
+        views.push_back(comes("one_view"));
+    }
+    assert(host.fn == nullptr && isClosed(views.back()));
+    for (const int fd : views) ::close(fd);
+    std::cout << "[PASS] testAViewThatIsThereBeforeTheWindow\n";
+}
+#endif
 
 void testOverlayDialogsQmlHasZeroDecisionDialogs() {
     const QString repoRoot = QString::fromUtf8(qgetenv("BASECAMP_SOURCE_DIR"));
@@ -988,6 +1053,9 @@ int main(int argc, char** argv) {
     QApplication app(argc, argv);
     testLauncherNotice();
     testAllTrustedDialogsAndFocusRevocation();
+#if defined(__linux__)
+    testAViewThatIsThereBeforeTheWindow();
+#endif
     testWindowsO11UnsandboxedNotice();
     testCatalogueSheet();
     testASheetsFirstMoment();

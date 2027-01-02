@@ -4,7 +4,8 @@
 // Wraps `logos-qt-host`'s `LcnQt::embed` (`FormACompositor` + `FormAChannelHost` +
 // `FormAFileService`) over `lcn_trusted_qt_host_v1`:
 //   - Registers C2's `"surface"` channel handler on `hostTable->register_channel_handler`
-//     (handing off delivered fds thread-safely to `FormAChannelHost::acceptChannelFromMemberThread`).
+//     (handing off delivered fds thread-safely to `FormAChannelHost::acceptChannelFromMemberThread`),
+//     from the shell's init on, and keeps what comes before the window is there [G1517].
 //   - Auto-subscribes `FormACompositor` to `hostTable->register_trusted_dialog_observer` (`Q3-C4`)
 //     so opening any trusted Widgets dialog immediately revokes Wayland keyboard focus from views.
 //   - Mounts/unmounts view `QWidget*` surfaces keyed strictly by Runtime-authenticated
@@ -22,9 +23,14 @@
 #include <QMap>
 #include <QObject>
 #include <QPair>
+#include <QSet>
 #include <QString>
 
 #include <memory>
+#include <mutex>
+#include <string>
+#include <utility>
+#include <vector>
 
 class QWidget;
 
@@ -43,8 +49,11 @@ public:
     FormAViewManager(const FormAViewManager&) = delete;
     FormAViewManager& operator=(const FormAViewManager&) = delete;
 
-    // Starts the socketless FormACompositor, sweeps stale Form A save temp files, and registers
-    // C2's channel handler on `hostTable`.
+    // Registers C2's channel handler on `hostTable`. In the shell's init: core opens a view's channel once, as soon as both are ready,
+    // and a view whose channel was closed runs on without a picture. What comes before `start()` is kept for it [G1517].
+    bool listen(QString* errorOut = nullptr);
+
+    // Starts the socketless FormACompositor, sweeps stale Form A save temp files, and takes the channels.
     bool start(QString* errorOut = nullptr);
 
     // Ordered teardown (`G1109`): unregisters C2 channel handler, closes all open view channels,
@@ -52,6 +61,9 @@ public:
     void shutdown();
 
     bool isRunning() const noexcept;
+
+    // The view's channel came before `start()`: it ran already when the window was made.
+    bool wasThereBefore(const QString& moduleName, const QString& instanceId) const { return m_before.contains({moduleName, instanceId}); }
 
     void setActiveView(const QString& moduleName, const QString& instanceId);
     void clearActiveView();
@@ -77,6 +89,11 @@ signals:
     void viewResponsive(const QString& moduleName, const QString& instanceId);
 
 private:
+    struct EarlyChannel {
+        std::string name, module, instance;
+        int fd;
+    };
+
     static void channelTrampoline(void* user,
                                   const char* channelName,
                                   const char* peerModule,
@@ -88,6 +105,11 @@ private:
     QString m_saveRecordsPath;
     bool m_channelRegistered = false;
     bool m_stopped = false;
+
+    std::mutex m_channelMu;   // the next two: channels come on the member's thread
+    bool m_takesChannels = false;
+    std::vector<EarlyChannel> m_early;
+    QSet<std::pair<QString, QString>> m_before;
 
     std::unique_ptr<::lcn::qt::embed::FormACompositor> m_compositor;
     std::unique_ptr<::lcn::qt::embed::FormAFileService> m_fileService;

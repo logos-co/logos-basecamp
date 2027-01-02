@@ -64,6 +64,7 @@ public:
 
     QMap<QString, QVariantMap> uiPluginMetadataSnapshot() const;
     QString appOfBackend(const QString& module) const;
+    QString appOfView(const QString& module) const;   // by the installed apps' own records
     QString backendOfApp(const QString& app) const;
 
     bool isUiAppLoaded(const QString& moduleName) const;

@@ -23,6 +23,7 @@
 #include "../app/lcn/WorkerThreads.h"
 #include "../app/links/LinkUrl.h"
 #include "../app/links/LinkUrlInbox.h"
+#include "../app/utils/BuiltInApps.h"
 #include "../app/utils/Frontmost.h"
 #include "../app/utils/HostProfile.h"
 #include "../app/views/FormBViewManager.h"
@@ -871,6 +872,15 @@ public:
                 m_formB.reset();
             }
         }
+#if defined(__linux__) && !defined(LOGOS_LINUX_FORM_B)
+        // Here too before the init returns: then core counts the shell as ready and opens the channels of all views that run [G1517].
+        if (!m_useFormB) {
+            m_formA = std::make_unique<logos::views::FormAViewManager>(
+                m_hostTable, nullptr, QString::fromStdString(m_config.user_dir) + QStringLiteral("/state/form-a-saves.cbor"), this);
+            QString formAErr;
+            if (!m_formA->listen(&formAErr)) qCritical().noquote() << "basecamp_shell: FormAViewManager does not listen:" << formAErr;
+        }
+#endif
 
         // Install event filter on QCoreApplication to intercept QEvent::Quit (B1-C5)
         // and QEvent::FileOpen (warm basecamp:// links).
@@ -1098,6 +1108,7 @@ public:
 #endif
         m_mountedViews.clear();
         m_claimedViews.clear();
+        m_ranOn.clear();
 
         if (m_core) m_core->endAsking();
         if (m_runtime) {
@@ -1215,7 +1226,7 @@ private:
             if (m_runtime) m_runtime->setStartGuard(m_startGuard);
         }
 
-        // 3. Wire Form B (`m_formB`, registered synchronously in ctor per `Q4-C1`) or Linux Form A
+        // 3. Wire Form B or Linux Form A (both registered synchronously in ctor per `Q4-C1`), and start Form A's
         //    compositor & C2 `"surface"` channel host BEFORE showing window.
         if (m_useFormB && m_formB) {
             PluginLoader::setFormASurfaceFactory([this](QObject* parent) -> logos::views::IViewSurfaceHost* {
@@ -1239,11 +1250,7 @@ private:
             });
         }
 #if defined(__linux__) && !defined(LOGOS_LINUX_FORM_B)
-        if (!m_useFormB) {
-            const QString saveRecPath = QString::fromStdString(m_config.user_dir) +
-                                        QStringLiteral("/state/form-a-saves.cbor");
-            m_formA = std::make_unique<logos::views::FormAViewManager>(
-                m_hostTable, nullptr, saveRecPath, this);
+        if (m_formA) {
             connect(m_formA.get(), &logos::views::FormAViewManager::viewSurfaceMounted,
                     this, &ShellWindowController::onViewSurfaceMounted);
             connect(m_formA.get(), &logos::views::FormAViewManager::viewSurfaceUnmounted,
@@ -1552,6 +1559,7 @@ private:
                         }
                         lookAtApps();
                     });
+            connect(m_window->backend(), &MainUIBackend::dependencyDataReadyChanged, this, &ShellWindowController::openWhatRanOn);
             m_runtime->startAsyncDiscovery();
         }
 
@@ -1719,8 +1727,10 @@ private:
                            const QString& viewInst,
                            const QString& backendMod,
                            const QString& backendInst) {
-        m_claimedViews.insert(viewMod + QLatin1Char('/') + viewInst);
+        const QString key = viewMod + QLatin1Char('/') + viewInst;
+        m_claimedViews.insert(key);
         if (!appName.isEmpty()) {
+            if (const auto it = m_mountedViews.find(key); it != m_mountedViews.end()) it->second.appId = appName;
             if (!viewMod.isEmpty()) m_moduleAppIds[viewMod] = appName;
             if (!viewInst.isEmpty()) m_instanceAppIds[viewInst] = appName;
             if (!backendMod.isEmpty()) m_moduleAppIds[backendMod] = appName;
@@ -1782,7 +1792,12 @@ private:
         updateActiveView();
         // If externally started (not claimed by a FormASurfaceHost), dock into MainShellView directly.
         if (!m_claimedViews.contains(key) && m_window && m_window->backend()) {
-            emit m_window->backend()->pluginWindowRequested(widget, mv.appId);
+            if (isAppThatRanOn(moduleName, instanceId)) {
+                m_ranOn.insert(key);
+                openWhatRanOn();
+            } else {
+                emit m_window->backend()->pluginWindowRequested(widget, mv.appId);
+            }
         }
         updateConsentForeground();
     }
@@ -1796,9 +1811,34 @@ private:
             emit m_window->backend()->pluginWindowRemoveRequested(it->second.widget);
         }
         m_claimedViews.remove(key);
+        m_ranOn.remove(key);
         m_mountedViews.erase(it);
         updateActiveView();
         updateConsentForeground();
+    }
+
+    // An installed app whose view was there before the window: it was open in the window that crashed. The managers' pages take their
+    // views as they come; whose any other view is, the installed apps' records say. The Runtime's list of modules does not.
+    bool isAppThatRanOn(const QString& moduleName, const QString& instanceId) const {
+#if defined(__linux__) && !defined(LOGOS_LINUX_FORM_B)
+        return m_formA && m_formA->wasThereBefore(moduleName, instanceId) && !logos::builtin::isBuiltIn(appIdForModule(moduleName, {}));
+#else
+        return false;
+#endif
+    }
+
+    // These come back as the person's open apps, by the same door as a click on the app, once the installed apps are read [G1517].
+    void openWhatRanOn() {
+        MainUIBackend* backend = m_window ? m_window->backend() : nullptr;
+        if (!backend || !backend->dependencyDataReady()) return;
+        QStringList apps;
+        for (const auto& [key, view] : m_mountedViews) {
+            if (!m_ranOn.remove(key) || m_claimedViews.contains(key)) continue;
+            const QString app = backend->appOfView(view.moduleName);
+            if (app.isEmpty()) qWarning().noquote() << "basecamp_shell: no installed app has the view" << view.moduleName << "that ran before this window";
+            else apps << app;
+        }
+        for (const QString& app : apps) backend->loadUiModule(app);
     }
 
     void onViewUnresponsive(const QString& moduleName, const QString& instanceId) {
@@ -1882,6 +1922,7 @@ private:
     std::map<QString, QString> m_moduleAppIds;
     std::map<QString, QString> m_instanceAppIds;
     QSet<QString> m_claimedViews;
+    QSet<QString> m_ranOn;   // mounted, and not open as an app yet
     QStringList m_lastKnownInstances;
 };
 

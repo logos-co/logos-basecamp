@@ -194,6 +194,7 @@ public:
     QVariantList recentlyClosedApps() const;
     QString      currentVisibleApp() const;
     QString      workspaceApp() const;   // UIPluginManager's: the app in the workspace's front tab
+    QString      appOfView(const QString& module) const;
     QStringList  loadingModules() const;
     QStringList  stoppedApps() const;
     QStringList  waitingApps() const { return m_waitingApps; }
