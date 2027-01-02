@@ -1127,6 +1127,7 @@ public:
         m_mountedViews.clear();
         m_claimedViews.clear();
         m_cameByItself.clear();
+        m_openedByItself.clear();
 
         if (m_core) m_core->endAsking();
         if (m_runtime) {
@@ -1829,8 +1830,14 @@ private:
             if (logos::builtin::isBuiltIn(appIdForModule(moduleName, {}))) {
                 emit m_window->backend()->pluginWindowRequested(widget, mv.appId, true);
             } else {
-                m_cameByItself.insert(key, false);
+                m_cameByItself.insert(key, {});
                 openWhatCame();
+                if (m_runtime) m_runtime->refreshModulesAsync([self = QPointer<ShellWindowController>(this)](bool) {
+                    if (!self) return;
+                    for (Came& came : self->m_cameByItself)
+                        if (!came.ran) came.ran = self->whatRuns();
+                    self->openWhatCame();
+                });
             }
         }
         updateConsentForeground();
@@ -1846,6 +1853,8 @@ private:
         }
         m_claimedViews.remove(key);
         m_cameByItself.remove(key);
+        // Somebody has stopped it, or uninstalls the app: its opening does not start it again.
+        if (const QString app = m_openedByItself.take(key); !app.isEmpty() && m_window && m_window->backend()) m_window->backend()->whatCameIsGone(app);
         m_mountedViews.erase(it);
         updateActiveView();
         updateConsentForeground();
@@ -1860,24 +1869,28 @@ private:
             qInfo().noquote() << "basecamp_shell: until the installed apps are read, these views wait:" << m_cameByItself.keys().join(QLatin1Char(' '));
             return;
         }
-        QStringList apps;
+        QHash<QString, CameByItself> apps;
         std::vector<MountedView> asTheyAre;
         QStringList unknown;
         for (const auto& [key, view] : m_mountedViews) {
             const auto came = m_cameByItself.find(key);
-            if (came == m_cameByItself.end()) continue;
+            if (came == m_cameByItself.end() || !came->ran) continue;
             const QString app = backend->appOfView(view.moduleName);
             const QString shown = backend->viewInstanceOf(app);
-            if (app.isEmpty() && !*came) {   // it may have been installed just now
+            if (app.isEmpty() && !came->appsRead) {   // it may have been installed just now
                 unknown << key;
                 continue;
             }
+            const QSet<QString> ran = *came->ran;
             m_cameByItself.erase(came);
             if (m_claimedViews.contains(key) || shown == view.instanceId) continue;   // the app's own surface takes it
             if (app.isEmpty() || !shown.isEmpty() || !isTheLastOf(view.moduleName, view.instanceId)) asTheyAre.push_back(view);
-            else apps << app;
+            else {
+                m_openedByItself.insert(key, app);
+                apps.insert(app, {view.instanceId, ran});
+            }
         }
-        for (const QString& app : apps) backend->openWhatCame(app);
+        for (auto it = apps.cbegin(); it != apps.cend(); ++it) backend->openWhatCame(it.key(), it.value());
         for (const MountedView& view : asTheyAre) {
             qWarning().noquote() << "basecamp_shell: no installed app is opened with the view" << view.moduleName << view.instanceId;
             if (view.widget) emit backend->pluginWindowRequested(view.widget, view.appId, true);
@@ -1886,9 +1899,17 @@ private:
         backend->whenAppsRead([self = QPointer<ShellWindowController>(this), unknown] {
             if (!self) return;
             for (const QString& key : unknown)
-                if (const auto it = self->m_cameByItself.find(key); it != self->m_cameByItself.end()) *it = true;
+                if (const auto it = self->m_cameByItself.find(key); it != self->m_cameByItself.end()) it->appsRead = true;
             self->openWhatCame();
         });
+    }
+
+    // The modules and instances that run, or that somebody wants to run.
+    QSet<QString> whatRuns() const {
+        QSet<QString> names;
+        for (const auto& r : m_runtime ? m_runtime->cachedModules() : std::vector<ShellModuleRecord>())
+            if (r.running || r.intentRevision) names << r.module << r.instance;
+        return names;
     }
 
     // An app is opened with the last instance of its view module. Somebody may have made more of them by command.
@@ -2000,7 +2021,12 @@ private:
     std::map<QString, QString> m_moduleAppIds;
     std::map<QString, QString> m_instanceAppIds;
     QSet<QString> m_claimedViews;
-    QMap<QString, bool> m_cameByItself;   // mounted, and not in a tab yet; true: the list of apps was read for it
+    struct Came {
+        std::optional<QSet<QString>> ran;   // whatRuns() right after it came
+        bool appsRead = false;              // the list of apps was read for it
+    };
+    QMap<QString, Came> m_cameByItself;   // mounted, and not in a tab yet
+    QHash<QString, QString> m_openedByItself;   // and then the app that is opened with it
     QStringList m_leftOut;   // the views' modules
     bool m_toldOfLeftOut = false;
     QStringList m_lastKnownInstances;

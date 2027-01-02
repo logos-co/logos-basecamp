@@ -503,7 +503,8 @@ void MainUIBackend::setWaitingApps(const QSet<QString>& apps)
 
 // UIPluginManager — UI plugin widget lifecycle + local unload cascade.
 void MainUIBackend::loadUiModule(const QString& n)            { m_uiPluginManager->loadUiModule(n); }
-void MainUIBackend::openWhatCame(const QString& n)            { m_uiPluginManager->openWhatCame(n); }
+void MainUIBackend::openWhatCame(const QString& n, const CameByItself& came) { m_uiPluginManager->openWhatCame(n, came); }
+void MainUIBackend::whatCameIsGone(const QString& n)          { m_uiPluginManager->whatCameIsGone(n); }
 void MainUIBackend::unloadUiModule(const QString& n)          { m_uiPluginManager->unloadUiModule(n); }
 void MainUIBackend::restartUiModule(const QString& n)         { m_uiPluginManager->restartUiModule(n); }
 void MainUIBackend::activateApp(const QString& n)             { m_uiPluginManager->activateApp(n); }

@@ -252,11 +252,16 @@ void UIPluginManager::loadUiModule(const QString& moduleName)
     load(moduleName);
 }
 
-void UIPluginManager::openWhatCame(const QString& appName)
+void UIPluginManager::openWhatCame(const QString& appName, const CameByItself& came)
 {
     if (m_surfaces.contains(appName)) return;
-    m_cameByItself.insert(appName);
+    m_cameByItself.insert(appName, came);
     load(appName);
+}
+
+void UIPluginManager::whatCameIsGone(const QString& appName)
+{
+    if (m_cameByItself.remove(appName)) m_pluginLoader->giveUp(appName);
 }
 
 void UIPluginManager::load(const QString& moduleName)
@@ -337,6 +342,7 @@ void UIPluginManager::load(const QString& moduleName)
     request.ownBackend = isOwnBackend(meta);
     request.coreDependencies = meta.value(QStringLiteral("dependencies")).toList();
     request.optionalCoreDependencies = meta.value(QStringLiteral("optionalDependencies")).toList();
+    if (const auto it = m_cameByItself.constFind(moduleName); it != m_cameByItself.cend()) request.came = *it;
     request.after = m_closedApps->openedAgain(moduleName);
 
     m_pluginLoader->load(request);

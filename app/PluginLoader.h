@@ -1,5 +1,6 @@
 #pragma once
 
+#include "CameByItself.h"
 #include "lcn/ViewPairs.h"
 
 #include <QElapsedTimer>
@@ -14,6 +15,7 @@
 #include <atomic>
 #include <functional>
 #include <memory>
+#include <optional>
 
 class CoreModuleManager;
 class QTimer;
@@ -50,6 +52,7 @@ struct PluginLoadRequest {
     QStringList prefetchModels;
     QString hotReloadDir;    // Standalone --qml-source: rebuild the view on save
 
+    std::optional<CameByItself> came;   // what somebody has stopped since is not started again
     // If set: the app was closed just now, its modules end, and what this is given goes on once they have [G1547].
     std::function<void(std::function<void()>)> after;
     std::shared_ptr<std::atomic<bool>> over;   // PluginLoader's: true once this opening has been given up, on any thread

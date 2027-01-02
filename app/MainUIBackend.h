@@ -15,6 +15,7 @@
 #include <QVariantMap>
 #include <QStringList>
 
+struct CameByItself;
 class AppsModel;
 class CoreModuleManager;
 class PackageCoordinator;
@@ -259,7 +260,8 @@ public slots:
 
     // UI Module operations — delegated to UIPluginManager.
     void loadUiModule(const QString& moduleName);
-    void openWhatCame(const QString& appName);
+    void openWhatCame(const QString& appName, const CameByItself& came);
+    void whatCameIsGone(const QString& appName);
     void unloadUiModule(const QString& moduleName);
     void restartUiModule(const QString& moduleName);
     void activateApp(const QString& appName);

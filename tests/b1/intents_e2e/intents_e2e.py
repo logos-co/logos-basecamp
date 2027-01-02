@@ -2321,7 +2321,44 @@ def test():
             until(5, "the app's picture", lambda: person.look_for(PROBE_BLUE, 93, 40), every=0.5)
         gets_a_file()
         assert tabs() == [PROBE_APP]
-        stop()
+
+    with only(not FORM_B, "the view is a part of the window's process there"):
+        @step("an app that comes by itself, and that somebody stops while the window still opens it, is not started again, and the person "
+              "reads nothing of it; their click opens it")
+        def _():
+            started_again()
+            show_probe()
+
+            def ended():
+                return {m["state"] for m in modules().values() if m["module"] in (PROBE, PROBE_VIEW)} == {"unloaded"}
+            person.press(main_window()[0], ["ctrl+w"])
+            until(20, "the closed app has ended", ended, every=0.3)
+            process, opens = shell_process(), f'Loading UI module: "{PROBE_APP}"'
+            before, were = shell_log().count(opens), tabs()
+
+            def a_little_further():   # in slices: the window is faster than who looks at its log
+                os.kill(process, signal.SIGCONT)
+                time.sleep(0.003)
+                os.kill(process, signal.SIGSTOP)
+                time.sleep(0.001)
+                return shell_log().count(opens) > before
+            must("module", "start", PROBE)
+            start = threading.Thread(target=ctl, args=("module", "start", PROBE_VIEW))   # its answer may wait for the window
+            start.start()
+            try:
+                until(60, "the window opens the app", a_little_further, every=0)
+                assert tabs() == were, "the window was faster"
+                for module in PROBE, PROBE_VIEW:
+                    must("module", "stop", module)
+            finally:
+                os.kill(process, signal.SIGCONT)
+            start.join()
+            time.sleep(6)
+            assert ended() and tabs() == were, ("the window has started it again", modules(), tabs())
+            assert not person.find("Couldn.t Load App"), "a notice"
+            show_probe()
+            until(5, "the app's picture", lambda: person.look_for(PROBE_BLUE, 93, 40), every=0.5)
+            stop()
 
     for app_first in True, False:
         with only(not FORM_B, "no app comes back by itself there"):

@@ -347,10 +347,17 @@ void PluginLoader::loadCoreDependencies(const PluginLoadRequest& request)
     }
 
     m_depLoader->enqueue(depNames, optionalDepNames,
-        [core = m_coreModuleManager, name = request.name, over = request.over,
+        [core = m_coreModuleManager, name = request.name, over = request.over, came = request.came,
          own = !request.ownBackend ? QString() : request.backendInstance.isEmpty() ? request.backendModule : request.backendInstance](
             const QString& dep, bool required) {
             if (!core || *over) return false;
+#ifndef LOGOS_MOCK_BACKEND
+            if (came && core->lcnRuntime()) {
+                QStringList stillWanted{came->view};
+                if (came->ran.contains(dep)) stillWanted << dep;
+                if (core->lcnRuntime()->runsOf(stillWanted).size() < std::size_t(stillWanted.size())) return true;
+            }
+#endif
             if (core->loadModule(dep)) return true;
 #ifndef LOGOS_MOCK_BACKEND
             // The app's own backend only: other apps may use a module of another package. Here and not with the notice, on the window's

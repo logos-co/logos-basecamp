@@ -320,7 +320,7 @@ private slots:
         letTheLoopRun();
         QSignalSpy shown(m_manager.get(), &UIPluginManager::pluginWindowRequested);
         m_surface = nullptr;
-        m_manager->openWhatCame(kApp);
+        m_manager->openWhatCame(kApp, {});
         QTRY_VERIFY(m_surface);
         if (asks == QLatin1String("click")) m_manager->onAppLauncherClicked(kApp);
         if (asks == QLatin1String("load")) m_manager->loadUiModule(kApp);

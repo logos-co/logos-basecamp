@@ -1150,6 +1150,11 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
     Alt or another such key by itself. Nor does a letter: who was typing when the window crashed types on in the next one, and wants the app back.
     What the person does while the app is on its way counts too; where that is a click on the same app, it comes in front. Before, an app came over
     whatever the person had gone to in the first seconds after a crash, and over their work when somebody started it by command.
+  - **Such an app is taken as it runs.** What somebody has stopped since its view came is not started again, neither its background part nor the
+    view. So an app that another program stops or uninstalls in the first seconds after a start stays stopped, and the person reads nothing of it.
+    Its background part is started only where nobody had started it when the view came, as when somebody starts the view alone. If the person
+    clicks on the app meanwhile, it opens as after any click. On 2 January 2027 three steps of one full run on GitHub were red: the app had
+    come back after a start, another program uninstalled it in that moment, and the opening had started it again behind the stop.
   - **An open app whose installation is gone is closed**, also where somebody else has removed it and installed it anew at once. The window goes by
     the instance that its tab shows, since the Runtime gives no instance a second time. The tab stayed with its panel "stopped", and a click
     on the app brought it to the front and did nothing more: the new version did not start, and where a rule of the person's held it back, nobody
@@ -1174,7 +1179,8 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
   person reads it, and opens it by hand; after a power cut, with the app up before the window has the list of apps and after it, the first crash
   counts as the first. Both apps tests: an app that is started by command has one tab under its own name, and App Manager's page stays in front of
   it. `window_parts_test` and `workspace_area_test` (`unit-tests`, and on Windows) for what counts as use and for the tab behind, and
-  `surface_ownership_test` (`phase5-e2e-test`) for whose wish it is. Every apps test: nine crashes in one series, no window, the icon, a window.
+  `surface_ownership_test` (`phase5-e2e-test`) for whose wish it is. `closed_app_test` there, and `intents-e2e-test` with a window that stands
+  still while it opens the app: what was stopped meanwhile stays stopped, and a click opens it. Every apps test: nine crashes in one series, no window, the icon, a window.
   `launcher-own-rules-apps-test`: an open app that is installed anew is held back by the person's rule, in both orders, and also where the window
   hears of it late. `tst_sheet_gate`: how long it is remembered. `intents-form-b-e2e-test`: App Manager's page is in the next window.
 

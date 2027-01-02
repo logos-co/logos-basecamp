@@ -1,4 +1,5 @@
 // An app whose tab is closed runs no more [G1547]: its view ends first, by its own surface, and then the modules that its package brought.
+// And an app that came by itself is opened as it runs: what somebody has stopped since is not started again [G1517].
 // UIPluginManager and PackageCoordinator as the shell module builds them; logosd and the Package Manager are played.
 #include "../support/PlayedLcnCall.h"
 #include "../support/PlayedLogosd.h"
@@ -29,6 +30,7 @@ namespace {
 const QString kNotes = QStringLiteral("logos-notes-ui"), kBoard = QStringLiteral("logos-board-ui");   // the board needs the notes' package
 const std::string kBackend = "notes_ui_backend", kIndex = "notes_index", kView = "notes_ui_view";     // no name is made from the app's
 const std::string kBoardBackend = "board_engine", kBoardView = "board_ui_view";
+const QString kBoardViewInstance = QStringLiteral("m-0123-4");
 const QString kClock = QStringLiteral("logos-clock-ui");   // has to do with none of them
 const std::string kClockView = "clock_ui_view", kClockBackend = "clock_ui_backend";
 const std::string kStore = "store_module";   // of another package, which has no view
@@ -295,6 +297,52 @@ private slots:
         QVERIFY(logos::lcn::workers::waitAll(1000));   // the window's end waits for 1.5 s
         QTest::qWait(300);
         QCOMPARE(did(), Did{});
+    }
+
+    void anAppThatCameByItself_data() {
+        QTest::addColumn<Did>("ran");     // when its view came
+        QTest::addColumn<Did>("ended");   // since then, by somebody else
+        QTest::addColumn<Did>("starts");
+        const Did start{"start_module " + kBoardBackend};
+        QTest::newRow("it runs") << Did{kBoardView, kBoardBackend} << Did{} << Did{};
+        QTest::newRow("somebody has started its view alone") << Did{kBoardView} << Did{} << start;
+        QTest::newRow("its backend was stopped") << Did{kBoardView, kBoardBackend} << Did{kBoardBackend} << Did{};
+        QTest::newRow("it was stopped") << Did{kBoardView, kBoardBackend} << Did{kBoardBackend, kBoardView} << Did{};
+        QTest::newRow("its view was started alone, and stopped") << Did{kBoardView} << Did{kBoardView} << Did{};
+    }
+    void anAppThatCameByItself() {
+        QFETCH(const Did, ran);
+        QFETCH(const Did, ended);
+        QFETCH(const Did, starts);
+        CameByItself came{kBoardViewInstance, {}};
+        for (const std::string& module : ran) {
+            m_logosd->starts(module);
+            came.ran << QString::fromStdString(module);
+        }
+        for (const std::string& module : ended) m_logosd->ends(module);
+        m_manager->openWhatCame(kBoard, came);
+        QTRY_VERIFY_WITH_TIMEOUT(isOpen(kBoard), 20000);
+        QCOMPARE(did(), starts);
+    }
+
+    // The person hears nothing of it, unless they have asked for the app meanwhile: then it opens.
+    void anAppThatCameAndIsGone_data() {
+        QTest::addColumn<bool>("asks");
+        QTest::newRow("") << false;
+        QTest::newRow("the person has clicked on it") << true;
+    }
+    void anAppThatCameAndIsGone() {
+        QFETCH(const bool, asks);
+        QSignalSpy notice(m_manager.get(), &UIPluginManager::pluginLoadFailedNotice);
+        m_manager->openWhatCame(kBoard, {kBoardViewInstance, {QString::fromStdString(kBoardView), QString::fromStdString(kBoardBackend)}});
+        if (asks) m_manager->loadUiModule(kBoard);
+        m_manager->whatCameIsGone(kBoard);
+        if (asks) QTRY_VERIFY_WITH_TIMEOUT(isOpen(kBoard), 20000);
+        else QTest::qWait(700);
+        QCOMPARE(isOpen(kBoard), asks);
+        QVERIFY(m_manager->loadingModules().isEmpty());
+        QCOMPARE(did(), Did{});
+        QCOMPARE(notice.count(), 0);
     }
 
     // After the second crash in a short time the window shows no app again: each is closed, as by the person.

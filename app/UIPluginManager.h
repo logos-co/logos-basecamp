@@ -1,5 +1,6 @@
 #pragma once
 
+#include "CameByItself.h"
 #include "RecentlyClosedStore.h"
 #include "utils/HostProfile.h"
 
@@ -81,7 +82,9 @@ public:
 public slots:
     void loadUiModule(const QString& moduleName);
     // An app whose view is there though nobody has asked for it in this window: by the same door, and the window is told [G1517].
-    void openWhatCame(const QString& appName);
+    void openWhatCame(const QString& appName, const CameByItself& came);
+    // Its view is gone again. An opening that is still on its way ends without a word, unless the person has asked for the app meanwhile.
+    void whatCameIsGone(const QString& appName);
     void unloadUiModule(const QString& moduleName);
     void restartUiModule(const QString& moduleName);
     void activateApp(const QString& appName);
@@ -174,7 +177,7 @@ private:
     QMap<QString, QPointer<QWidget>> m_uiModuleWidgets;
 
     QSet<QString> m_loadedApps;
-    QSet<QString> m_cameByItself;   // while their surfaces are made, and until the person asks for them
+    QHash<QString, CameByItself> m_cameByItself;   // while their surfaces are made, and until the person asks for them
     QStringList m_stoppedApps;
     QString m_currentVisibleApp;
     QString m_workspaceApp;
